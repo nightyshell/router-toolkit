@@ -67,4 +67,12 @@ func (xMod) Commands() []core.Command {
 * Журнал: рабочий способ — `POST /rci/show/log` с `{"once":true,"max-lines":N}`. `router log 20` вывел журнал. Простой GET `/rci/show/log` не работает (фоновый процесс; в журнале роутера была ошибка `not found: "show/log"` от предыдущего GET).
 * Компоненты: рабочий способ — `POST /rci/components/list` и опрос GET, пока в ответе есть `continued: true` (тело 67758 байт). В `rtk` этот способ первый, остальные запасные. Компактный вывод (без `script[]`) добавлен в 0.1.2-dev и на железе проверен.
 * Накопители: `storage diag` видит `/dev/sda1` (tfat, 3,7 ГиБ).
-* WAN (v0.1.3-dev): живой WAN — `WifiMaster1/WifiStation0` (192.168.1.38 ← 192.168.1.1). 0.1.2-dev ошибочно выбирал down `GigabitEthernet0/Vlan2` (ISP) из-за `defaultgw`+`priority`. Новый порядок: `show/internet/status.gateway.interface` (главный источник; `gateway.address` — next-hop, не адрес WAN) → `show/wans` `wan.id`/`wan.ip` (ответ может быть экранированной JSON-строкой) → default `0.0.0.0/0` из `show/ip/route` → ранжирование `show/interface` (живой с адресом всегда выше down). Linux-имя: `system-name` или совпадение IPv4, иначе `Linux: ?`. Юнит-тесты покрывают реальные JSON с железа и сценарий ISP down vs WifiStation up. На роутере 0.1.3-dev ещё не гоняли: после установки выполните `rtk router wan` и `rtk router wan --debug`.
+* WAN (v0.1.3-dev): живой WAN — `WifiMaster1/WifiStation0` (192.168.1.38 ← 192.168.1.1). 0.1.2-dev ошибочно выбирал down `GigabitEthernet0/Vlan2` (ISP) из-за `defaultgw`+`priority`. Новый порядок: `show/internet/status.gateway.interface` (главный источник; `gateway.address` — next-hop, не адрес WAN) → `show/wans` `wan.id`/`wan.ip` (ответ может быть экранированной JSON-строкой) → default `0.0.0.0/0` из `show/ip/route` → ранжирование `show/interface` (живой с адресом всегда выше down). Linux-имя: `system-name` или совпадение IPv4, иначе `Linux: ?`. Юнит-тесты покрывают реальные JSON с железа и сценарий ISP down vs WifiStation up. **Проверено на железе (v0.1.3-dev, 2026-12-03): `rtk router wan --debug` → `WifiMaster1/WifiStation0`, Linux `apcli1`, 192.168.1.38.**
+
+## Не проверено на железе (v0.1.4-dev, `rtk setup`)
+Проверено только на сборочной машине (юнит-тесты с мок-Telegram, PTY-запуск: скрытый ввод токена, реальный ответ api.telegram.org 401 на фиктивный токен):
+* весь сценарий на роутере: `rtk setup` с настоящим ботом, привязка кодом/ID, запись конфига на UBIFS, приветствие, `/status`;
+* запуск демона из `setup` (Setsid, поиск процесса по /proc) и автозапуск `S99rtk` после перезагрузки;
+* поле `hostname` в `show/system` на 5.1.10 (иначе берётся hostname системы);
+* скрытый ввод токена в SSH-терминале роутера (ioctl TCGETS/TCSETS на aarch64 и mipsel собираются, но на mipsel не запускались).
+

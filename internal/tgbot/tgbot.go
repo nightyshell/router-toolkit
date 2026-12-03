@@ -24,6 +24,7 @@ import (
 
 	"github.com/OWNER/router-toolkit/internal/core"
 	"github.com/OWNER/router-toolkit/internal/netx"
+	"github.com/OWNER/router-toolkit/internal/tgapi"
 	"github.com/OWNER/router-toolkit/internal/tgcheck"
 )
 
@@ -33,6 +34,11 @@ type Bot struct {
 	Routes  []netx.Route
 	Env     *core.Env
 	APIBase string // по умолчанию https://api.telegram.org (для тестов — фейковый сервер)
+
+	// Status — текст ответа на /status (если nil, команда отвечает кратко).
+	Status func(ctx context.Context) string
+	// OnReady вызывается один раз после первого успешного getUpdates (демон подтвердил связь с Telegram).
+	OnReady func(route string)
 
 	hc    *http.Client
 	route netx.Route
@@ -77,7 +83,7 @@ func (b *Bot) api(ctx context.Context, method string, params url.Values, out any
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	resp, err := b.hc.Do(req)
 	if err != nil {
-		return err
+		return tgapi.Scrub(b.Token, err) // url.Error содержит URL с токеном
 	}
 	defer resp.Body.Close()
 	var env struct {
@@ -86,7 +92,7 @@ func (b *Bot) api(ctx context.Context, method string, params url.Values, out any
 		Description string          `json:"description"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&env); err != nil {
-		return err
+		return tgapi.Scrub(b.Token, err)
 	}
 	if !env.OK {
 		return fmt.Errorf("telegram: %s", env.Description)
@@ -95,6 +101,13 @@ func (b *Bot) api(ctx context.Context, method string, params url.Values, out any
 		return json.Unmarshal(env.Result, out)
 	}
 	return nil
+}
+
+// Route — выбранный маршрут до Telegram ("" пока не выбран).
+func (b *Bot) Route() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return string(b.route)
 }
 
 func (b *Bot) base() string {
@@ -116,7 +129,9 @@ func (b *Bot) pickRoute(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	b.mu.Lock()
 	b.hc, b.route = hc, r
+	b.mu.Unlock()
 	log.Printf("tg: выбран маршрут %s", r)
 	return nil
 }
@@ -142,6 +157,7 @@ func (b *Bot) Run(ctx context.Context) error {
 	b.busy = map[int64]bool{}
 	b.pending = map[string]chan string{}
 	var offset int64
+	readySent := false
 	backoff := 5 * time.Second
 	for ctx.Err() == nil {
 		if b.hc == nil && b.APIBase != "" {
@@ -166,6 +182,16 @@ func (b *Bot) Run(ctx context.Context) error {
 			b.hc = nil
 			sleep(ctx, 3*time.Second)
 			continue
+		}
+		if !readySent {
+			readySent = true
+			if b.OnReady != nil {
+				r := b.Route()
+				if r == "" {
+					r = "direct"
+				}
+				b.OnReady(r)
+			}
 		}
 		for _, u := range ups {
 			offset = u.UpdateID + 1
@@ -221,7 +247,16 @@ func (b *Bot) mainMenu(ctx context.Context, chat int64) {
 		}
 		rows = append(rows, row)
 	}
+	rows = append(rows, []button{{"📟 Статус", "status:"}})
 	b.Send(ctx, chat, "Главное меню", rows)
+}
+
+func (b *Bot) sendStatus(ctx context.Context, chat int64) {
+	txt := "rtk работает"
+	if b.Status != nil {
+		txt = b.Status(ctx)
+	}
+	b.Send(ctx, chat, txt, [][]button{{{"⬅️ Меню", "home:"}}})
 }
 
 func (b *Bot) onText(ctx context.Context, chat int64, text string) {
@@ -234,6 +269,9 @@ func (b *Bot) onText(ctx context.Context, chat int64, text string) {
 	switch name {
 	case "start", "menu":
 		b.mainMenu(ctx, chat)
+		return
+	case "status":
+		b.sendStatus(ctx, chat)
 		return
 	case "help":
 		var sb strings.Builder
@@ -283,6 +321,8 @@ func (b *Bot) onButton(ctx context.Context, chat int64, data string) {
 		if ch != nil {
 			ch <- choice
 		}
+	case "status":
+		b.sendStatus(ctx, chat)
 	case "home":
 		b.mainMenu(ctx, chat)
 	}

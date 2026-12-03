@@ -5,7 +5,11 @@ package main
 import (
 	"context"
 	"errors"
+	"log"
+	"os"
 	"strconv"
+	"strings"
+	"time"
 
 	"github.com/OWNER/router-toolkit/internal/core"
 	"github.com/OWNER/router-toolkit/internal/tgbot"
@@ -54,5 +58,31 @@ func newBot(ctx context.Context, env *core.Env) (*tgbot.Bot, error) {
 	if len(allowed) == 0 {
 		return nil, errors.New("bot.allowed_users пуст — бот не будет принимать команды ни от кого")
 	}
-	return &tgbot.Bot{Token: tok, Allowed: allowed, Routes: tgRoutes(ctx, env), Env: env}, nil
+	b := &tgbot.Bot{Token: tok, Allowed: allowed, Routes: tgRoutes(ctx, env), Env: env}
+	b.Status = func(c context.Context) string { return statusText(c, env, b.Route()) }
+	b.OnReady = func(route string) { writeReady(env, route) }
+	return b, nil
+}
+
+// readyFile — отметка «демон опрашивает Telegram»; по ней rtk setup проверяет запуск.
+func readyFile(env *core.Env) string {
+	return env.Cfg.Str("state.ready_file", "/opt/var/run/rtk-bot.ready")
+}
+
+func writeReady(env *core.Env, route string) {
+	p := readyFile(env)
+	if err := os.WriteFile(p, []byte(route+"\n"), 0o644); err != nil {
+		log.Printf("ready-файл %s: %v", p, err)
+	}
+}
+
+// readReady: маршрут и признак «отметка свежее since» (since нулевое — любая).
+func readReady(env *core.Env, since time.Time) (string, bool) {
+	p := readyFile(env)
+	st, err := os.Stat(p)
+	if err != nil || st.ModTime().Before(since) {
+		return "", false
+	}
+	b, _ := os.ReadFile(p)
+	return strings.TrimSpace(string(b)), true
 }

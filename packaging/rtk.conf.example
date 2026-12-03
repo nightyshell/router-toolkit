@@ -1,10 +1,19 @@
 # /opt/etc/rtk/rtk.conf — плоский key = value
 # --- Telegram-бот ---
+# Заполняется командой `rtk setup` (интерактивно; токен вводится скрыто). Руками править не нужно.
 bot.enabled = false
 bot.token =
-# Telegram user ID через запятую (белый список); пусто = бот никого не слушает.
-# 187094744 — Роман (владелец)
-bot.allowed_users = 187094744
+bot.username =
+# Telegram user ID владельца (число). Белый список: сообщения и кнопки от других ID игнорируются.
+bot.allowed_users =
+bot.owner_id =
+
+# --- Этот роутер (rtk setup создаёт id и секрет; у одного владельца может быть несколько роутеров) ---
+router.id =
+router.name =
+router.secret =
+# Файл-отметка «демон опрашивает Telegram» (по нему rtk setup проверяет запуск)
+# state.ready_file = /opt/var/run/rtk-bot.ready
 
 # --- Доступ к Telegram: цепочка маршрутов ---
 # порядок: tg.routes, затем direct, затем поднятые интерфейсы, затем tg.proxies, затем WARP

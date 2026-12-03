@@ -53,4 +53,4 @@ fetch "$BASE/50-rtk-netfilter.sh" /opt/etc/ndm/netfilter.d/50-rtk.sh && chmod 75
 chmod 600 "$ETC/rtk.conf"
 
 say "установлено: $($BIN version)"
-say "дальше: впишите bot.token в $ETC/rtk.conf, bot.enabled = true, затем /opt/etc/init.d/S99rtk start"
+say "дальше: rtk setup  (создайте бота у @BotFather, введите токен, привяжите владельца; демон запустится сам)"

@@ -5,6 +5,8 @@ package config
 import (
 	"bufio"
 	"os"
+	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -78,3 +80,83 @@ func (c *Config) Dur(k string, def time.Duration) time.Duration {
 }
 
 func (c *Config) Set(k, v string) { c.kv[k] = v }
+
+// Has: ключ задан и непустой.
+func (c *Config) Has(k string) bool { return c.kv[k] != "" }
+
+// Update записывает значения в файл конфигурации, сохраняя остальные строки и комментарии:
+// существующая строка `key = ...` заменяется, новые ключи дописываются в конец.
+// Запись атомарная (временный файл + rename), права 0600 (в конфиге токен бота).
+// Значения не должны содержать перевод строки.
+func (c *Config) Update(kv map[string]string) error {
+	for k, v := range kv {
+		if strings.ContainsAny(k+v, "\r\n") {
+			return os.ErrInvalid
+		}
+	}
+	var lines []string
+	if b, err := os.ReadFile(c.Path); err == nil {
+		lines = strings.Split(strings.TrimRight(string(b), "\n"), "\n")
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	done := map[string]bool{}
+	for i, l := range lines {
+		t := strings.TrimSpace(l)
+		if t == "" || t[0] == '#' {
+			continue
+		}
+		k, _, ok := strings.Cut(t, "=")
+		if !ok {
+			continue
+		}
+		k = strings.TrimSpace(k)
+		if v, ok := kv[k]; ok {
+			lines[i] = k + " = " + v
+			done[k] = true
+		}
+	}
+	var keys []string
+	for k := range kv {
+		if !done[k] {
+			keys = append(keys, k)
+		}
+	}
+	sort.Strings(keys)
+	if len(keys) > 0 {
+		if len(lines) == 0 {
+			lines = append(lines, "# /opt/etc/rtk/rtk.conf — плоский key = value")
+		}
+		lines = append(lines, "", "# --- добавлено rtk setup ---")
+		for _, k := range keys {
+			lines = append(lines, k+" = "+kv[k])
+		}
+	}
+	data := []byte(strings.Join(lines, "\n") + "\n")
+	if err := os.MkdirAll(filepath.Dir(c.Path), 0o755); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(c.Path), ".rtk.conf.*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	if err := tmp.Chmod(0o600); err != nil {
+		tmp.Close()
+		return err
+	}
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp.Name(), c.Path); err != nil {
+		return err
+	}
+	for k, v := range kv {
+		c.kv[k] = v
+	}
+	return nil
+}

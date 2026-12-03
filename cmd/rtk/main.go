@@ -63,6 +63,12 @@ func main() {
 	case "daemon":
 		runDaemon(ctx, env)
 		return
+	case "setup":
+		if err := runSetup(ctx, env, args[1:]); err != nil {
+			fmt.Fprintln(os.Stderr, "ошибка:", err)
+			os.Exit(1)
+		}
+		return
 	}
 	if len(args) < 2 {
 		usage()
@@ -103,6 +109,7 @@ func usage() {
 	fmt.Fprintf(os.Stderr, `rtk %s — router toolkit для Entware
   rtk modules                 список модулей и команд
   rtk <модуль> <команда> ...  выполнить команду
+  rtk setup                   первичная настройка Telegram-бота (--status, --reset)
   rtk daemon                  фоновый режим (Telegram-бот, таймеры)
   rtk version
 флаги: -c %s
