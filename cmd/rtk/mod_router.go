@@ -30,7 +30,7 @@ func (routerMod) Commands() []core.Command {
 		})
 	}
 	cmds = append(cmds,
-		core.Command{Name: "wan", Help: "текущий WAN (без допущения eth3): id, Linux-имя, адрес", TG: true, Menu: "🌐 Интернет", Run: cmdWAN},
+		core.Command{Name: "wan", Help: "текущий WAN: id, Linux-имя, адрес; --debug — кандидаты и очки", TG: true, Menu: "🌐 Интернет", Run: cmdWAN},
 		core.Command{Name: "raw", Help: "CLI, отладка: raw <GET|POST|DELETE> <путь> [json] — сырой ответ RCI", Run: cmdRaw},
 		core.Command{Name: "rawget", Help: "сырой ответ RCI (только чтение): rawget show/<путь>", TG: true, Menu: "📊 Система", Run: cmdRawGet},
 		core.Command{Name: "ndmcraw", Help: "CLI, отладка: ndmcraw show <...> — сырой вывод ndmc (только show)", Run: cmdNdmcRaw},
@@ -145,15 +145,29 @@ func okMark(ok bool) string {
 }
 
 func cmdWAN(ctx context.Context, env *core.Env, a []string) error {
+	debug := false
 	id := env.Cfg.Str("remote.wan_id", "")
-	if len(a) > 0 {
-		id = a[0]
+	for _, x := range a {
+		if x == "--debug" || x == "debug" {
+			debug = true
+			continue
+		}
+		if !strings.HasPrefix(x, "-") && id == env.Cfg.Str("remote.wan_id", "") {
+			id = x
+		}
 	}
-	w, err := keenetic.New().DetectWAN(ctx, id)
-	if err != nil {
+	d, err := keenetic.New().ExplainWAN(ctx, id)
+	if debug {
+		fmt.Fprintln(env.Out, d.DebugString())
 		return err
 	}
-	fmt.Fprintln(env.Out, w)
+	if err != nil {
+		if d.DebugString() != "" {
+			fmt.Fprintln(env.Out, d.DebugString())
+		}
+		return err
+	}
+	fmt.Fprintln(env.Out, d.Chosen)
 	return nil
 }
 
