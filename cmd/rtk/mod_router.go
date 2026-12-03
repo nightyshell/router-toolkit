@@ -29,11 +29,47 @@ func (routerMod) Commands() []core.Command {
 			Run: func(ctx context.Context, env *core.Env, a []string) error { return runFeature(ctx, env, f, a) },
 		})
 	}
+	cmds = append(cmds,
+		core.Command{Name: "raw", Help: "CLI, отладка: raw <GET|POST|DELETE> <путь> [json] — сырой ответ RCI", Run: cmdRaw},
+		core.Command{Name: "rawget", Help: "сырой ответ RCI (только чтение): rawget show/<путь>", TG: true, Menu: "📊 Система", Run: cmdRawGet},
+		core.Command{Name: "ndmcraw", Help: "CLI, отладка: ndmcraw show <...> — сырой вывод ndmc (только show)", Run: cmdNdmcRaw},
+	)
 	cmds = append(cmds, core.Command{Name: "probe", Help: "проверить, какие функции реально отвечают на этом роутере", TG: true, Menu: "📊 Система", Run: cmdProbe})
 	return cmds
 }
 
 func runFeature(ctx context.Context, env *core.Env, f keenetic.Feature, a []string) error {
+	switch f.Custom {
+	case "log":
+		n := 50
+		if len(a) > 0 {
+			fmt.Sscan(a[0], &n)
+		}
+		lines, via, tried := keenetic.New().LogLines(ctx, n)
+		if len(lines) == 0 {
+			for _, t := range tried {
+				fmt.Fprintln(env.Out, t)
+			}
+			return errors.New("ни один способ не вернул журнал (см. выше); для отладки: rtk router raw POST show/log '{\"once\":true,\"max-lines\":5}'")
+		}
+		// в Telegram помещается ~4000 символов: берём хвост
+		txt := strings.Join(lines, "\n")
+		if len(txt) > 3300 {
+			txt = "…\n" + txt[len(txt)-3300:]
+		}
+		fmt.Fprintf(env.Out, "%s\n\n(способ: %s)\n", txt, via)
+		return nil
+	case "components":
+		out, via, tried := keenetic.New().Components(ctx)
+		if out == "" {
+			for _, t := range tried {
+				fmt.Fprintln(env.Out, t)
+			}
+			return errors.New("список компонентов получить не удалось")
+		}
+		fmt.Fprintf(env.Out, "%s\n\n(способ: %s)\n", out, via)
+		return nil
+	}
 	if f.Path != "" {
 		raw, err := keenetic.New().Raw(f.Path)
 		if err != nil {
@@ -59,6 +95,22 @@ func runFeature(ctx context.Context, env *core.Env, f keenetic.Feature, a []stri
 func cmdProbe(ctx context.Context, env *core.Env, _ []string) error {
 	r := keenetic.New()
 	for _, f := range keenetic.Features {
+		if f.Custom == "log" {
+			lines, via, tried := r.LogLines(ctx, 5)
+			fmt.Fprintf(env.Out, "%s %-12s журнал: сработал %q (%d строк)\n", okMark(len(lines) > 0), f.ID, via, len(lines))
+			for _, t := range tried {
+				fmt.Fprintln(env.Out, "      ", t)
+			}
+			continue
+		}
+		if f.Custom == "components" {
+			out, via, tried := r.Components(ctx)
+			fmt.Fprintf(env.Out, "%s %-12s компоненты: сработал %q (%d байт)\n", okMark(out != ""), f.ID, via, len(out))
+			for _, t := range tried {
+				fmt.Fprintln(env.Out, "      ", t)
+			}
+			continue
+		}
 		if f.Path == "" {
 			continue
 		}
@@ -70,4 +122,54 @@ func cmdProbe(ctx context.Context, env *core.Env, _ []string) error {
 		fmt.Fprintf(env.Out, "%s %-12s %s\n", mark, f.ID, f.Path)
 	}
 	return nil
+}
+
+func okMark(ok bool) string {
+	if ok {
+		return "✅"
+	}
+	return "❌"
+}
+
+// cmdRaw: сырой запрос для отладки. Только из консоли (не из Telegram).
+func cmdRaw(ctx context.Context, env *core.Env, a []string) error {
+	if len(a) < 2 {
+		return errors.New("использование: raw <GET|POST|DELETE> <путь> [json]")
+	}
+	var body []byte
+	if len(a) > 2 {
+		body = []byte(strings.Join(a[2:], " "))
+	}
+	code, b, err := keenetic.New().Do(ctx, strings.ToUpper(a[0]), a[1], body)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(env.Out, "HTTP %d, %d байт\n%s\n", code, len(b), b)
+	return nil
+}
+
+// cmdRawGet: только GET по show/... — безопасно для Telegram.
+func cmdRawGet(ctx context.Context, env *core.Env, a []string) error {
+	if len(a) == 0 || !strings.HasPrefix(a[0], "show/") || strings.Contains(a[0], "..") {
+		return errors.New("использование: rawget show/<путь>, например rawget show/ip/hotspot")
+	}
+	code, b, err := keenetic.New().Do(ctx, "GET", a[0], nil)
+	if err != nil {
+		return err
+	}
+	s := string(b)
+	if len(s) > 3500 {
+		s = s[:3500] + "\n…(обрезано)"
+	}
+	fmt.Fprintf(env.Out, "HTTP %d, %d байт\n%s\n", code, len(b), s)
+	return nil
+}
+
+func cmdNdmcRaw(ctx context.Context, env *core.Env, a []string) error {
+	if len(a) == 0 || a[0] != "show" {
+		return errors.New("разрешены только команды show: ndmcraw show log 10 once")
+	}
+	out, err := keenetic.Ndmc(ctx, strings.Join(a, " "))
+	fmt.Fprintln(env.Out, out)
+	return err
 }

@@ -31,6 +31,7 @@ type Feature struct {
 	Menu   string
 	Title  string
 	Path   string // RCI GET
+	Custom string // особый способ (фоновый процесс RCI): "log" | "components"
 	CLI    string // ndmc для изменений; %s — аргумент
 	Danger bool
 	Ev     Evidence
@@ -40,7 +41,7 @@ var Features = []Feature{
 	{ID: "version", Menu: "📊 Система", Title: "Модель и версия прошивки", Path: "show/version", Ev: UsedByOthers},
 	{ID: "system", Menu: "📊 Система", Title: "CPU, память, swap, аптайм", Path: "show/system", Ev: Documented},
 	{ID: "processes", Menu: "📊 Система", Title: "Процессы NDMS", Path: "show/processes", Ev: Documented},
-	{ID: "log", Menu: "📜 Журнал", Title: "Системный журнал (последние записи)", Path: "show/log", Ev: Documented},
+	{ID: "log", Menu: "📜 Журнал", Title: "Системный журнал (последние записи)", Custom: "log", Ev: Documented},
 	{ID: "ifaces", Menu: "🌐 Интернет", Title: "Интерфейсы", Path: "show/interface", Ev: UsedByOthers},
 	{ID: "wans", Menu: "🌐 Интернет", Title: "WAN-подключения", Path: "show/wans", Ev: UsedByOthers},
 	{ID: "internet", Menu: "🌐 Интернет", Title: "Статус интернета", Path: "show/internet/status", Ev: Documented},
@@ -51,7 +52,7 @@ var Features = []Feature{
 	{ID: "nat", Menu: "🔀 Правила", Title: "NAT / проброс портов", Path: "show/ip/nat", Ev: Documented},
 	{ID: "upnp", Menu: "🔀 Правила", Title: "UPnP-пробросы", Path: "show/upnp/redirect", Ev: Documented},
 	{ID: "usb", Menu: "💾 Накопители", Title: "USB-устройства (NDMS)", Path: "show/usb", Ev: Documented},
-	{ID: "components", Menu: "⬆️ Обновления", Title: "Компоненты и обновления", Path: "components/list", Ev: Documented},
+	{ID: "components", Menu: "⬆️ Обновления", Title: "Компоненты и обновления", Custom: "components", Ev: Documented},
 	{ID: "reboot", Menu: "📊 Система", Title: "Перезагрузить роутер", CLI: "system reboot", Danger: true, Ev: Documented},
 	{ID: "save", Menu: "📊 Система", Title: "Сохранить конфигурацию", CLI: "system configuration save", Ev: UsedByOthers},
 	{ID: "iface_up", Menu: "🌐 Интернет", Title: "Включить интерфейс: iface_up <id>", CLI: "interface %s up", Danger: true, Ev: Documented},
