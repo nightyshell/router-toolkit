@@ -58,3 +58,13 @@ func (xMod) Commands() []core.Command {
 ## Релиз
 `VERSION=v0.1.0 ./scripts/release.sh` → `release/` (gz + SHA256SUMS + install.sh + init/hook/конфиг) → загрузить в GitHub Release.
 Заменить `OWNER/router-toolkit` на реальный репозиторий (go.mod, install.sh, installer-fork).
+
+
+## Что проверено на реальном железе (Cudy WBR3000UAX, KeenOS 5.1.10, 2026-12-03)
+
+`rtk router probe` (v0.1.1-dev): все 15 эндпоинтов работают.
+
+* Журнал: рабочий способ — `POST /rci/show/log` с `{"once":true,"max-lines":N}`. `router log 20` вывел журнал. Простой GET `/rci/show/log` не работает (фоновый процесс; в журнале роутера была ошибка `not found: "show/log"` от предыдущего GET).
+* Компоненты: рабочий способ — `POST /rci/components/list` и опрос GET, пока в ответе есть `continued: true` (тело 67758 байт). В `rtk` этот способ первый, остальные запасные. Компактный вывод (без `script[]`) добавлен в 0.1.2-dev и на железе ещё не гонялся; `--raw` сохраняет полный JSON.
+* Накопители: `storage diag` видит `/dev/sda1` (tfat, 3,7 ГиБ).
+* WAN: на роутере интернет идёт через Wi-Fi-станцию `WifiMaster1/WifiStation0` (192.168.1.38 ← 192.168.1.1), не через eth3. Команда `rtk router wan` и автоопределение для IP/туннелей/Telegram добавлены в 0.1.2-dev, на железе не проверялись. После обновления имеет смысл выполнить `rtk router wan`.

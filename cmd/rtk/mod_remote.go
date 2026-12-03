@@ -56,7 +56,7 @@ func (remoteMod) Start(ctx context.Context, env *core.Env) error {
 		s.Prune(time.Now())
 		if len(s.Rules) != n {
 			s.Save()
-			if err := remote.FWApply(s, wanIf(env), log.Writer()); err != nil {
+			if err := remote.FWApply(s, wanIf(ctx, env), log.Writer()); err != nil {
 				log.Printf("remote fw: %v", err)
 			}
 		}
@@ -74,9 +74,8 @@ func (remoteMod) Start(ctx context.Context, env *core.Env) error {
 
 var tunExpiry = map[string]time.Time{}
 
-func wanIf(env *core.Env) string {
-	// TODO: определять через RCI (show/wans + system-name). Пока — из конфига.
-	return env.Cfg.Str("remote.wan_iface", "eth3")
+func wanIf(ctx context.Context, env *core.Env) string {
+	return wanLinux(ctx, env)
 }
 
 func cmdApps(ctx context.Context, env *core.Env, _ []string) error {
@@ -110,7 +109,7 @@ func cmdOpen(ctx context.Context, env *core.Env, a []string) error {
 	ttl := time.Duration(max(hours, 1)) * time.Hour
 	port := app.ActualPort()
 
-	res, err := ipcheck.Check(ctx, ipAddrFromCfg(env), env.Cfg.List("ip.services", ipcheck.DefaultServices))
+	res, err := ipcheck.Check(ctx, ipAddrFromCfg(ctx, env), env.Cfg.List("ip.services", ipcheck.DefaultServices))
 	if err != nil {
 		return fmt.Errorf("не удалось определить тип IP: %w", err)
 	}
@@ -125,7 +124,7 @@ func cmdOpen(ctx context.Context, env *core.Env, a []string) error {
 		if err := s.Save(); err != nil {
 			return err
 		}
-		if err := remote.FWApply(s, wanIf(env), env.Out); err != nil {
+		if err := remote.FWApply(s, wanIf(ctx, env), env.Out); err != nil {
 			return err
 		}
 		host := res.External.String()
@@ -167,8 +166,13 @@ func cmdOpen(ctx context.Context, env *core.Env, a []string) error {
 	return fmt.Errorf("ни один туннель не поднялся: %v", lastErr)
 }
 
-func ipAddrFromCfg(env *core.Env) netip.Addr {
-	a, _ := netip.ParseAddr(env.Cfg.Str("ip.wan_addr", ""))
+func ipAddrFromCfg(ctx context.Context, env *core.Env) netip.Addr {
+	if a := env.Cfg.Str("ip.wan_addr", ""); a != "" {
+		addr, _ := netip.ParseAddr(a)
+		return addr
+	}
+	s, _ := detectWANAddr(ctx, env)
+	a, _ := netip.ParseAddr(s)
 	return a
 }
 
@@ -185,7 +189,7 @@ func cmdClose(ctx context.Context, env *core.Env, a []string) error {
 	}
 	s.Rules = k
 	s.Save()
-	remote.FWApply(s, wanIf(env), env.Out)
+	remote.FWApply(s, wanIf(ctx, env), env.Out)
 	tunMu.Lock()
 	if ss := sessions[a[0]]; ss != nil {
 		ss.Stop()
@@ -211,5 +215,5 @@ func cmdRemoteStatus(ctx context.Context, env *core.Env, _ []string) error {
 func cmdFWApply(ctx context.Context, env *core.Env, _ []string) error {
 	s := remote.Load()
 	s.Prune(time.Now())
-	return remote.FWApply(s, wanIf(env), env.Out)
+	return remote.FWApply(s, wanIf(ctx, env), env.Out)
 }

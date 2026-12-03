@@ -19,13 +19,18 @@
 
 **Проверено на реальном железе** (Cudy WBR3000UAX, прошивка Keenetic 5.1.10, aarch64; запуск `rtk router probe` 2026-12-03):
 ✅ работают: `show/version`, `show/system`, `show/processes`, `show/interface`, `show/wans`, `show/internet/status`, `show/ip/route`, `show/ip/hotspot`, `show/ip/dhcp/bindings`, `show/associations`, `show/ip/nat`, `show/upnp/redirect`, `show/usb`.
-❌ не работали как простой GET: `show/log` и `components/list`. Причина (по документации и форуму Keenetic, на этой прошивке ещё не проверена): это «фоновые процессы» RCI — сначала POST, затем опрос GET.
-Теперь `rtk` перебирает варианты и в `probe` пишет, какой сработал:
-* журнал: (1) `POST /rci/show/log {"once":true,"max-lines":N}`; (2) `POST /rci/show [{"log":{...}}]`; (3) `POST /rci/ [{"show":{"log":{...}}}]`; (4) `POST` + опрос `GET` `show/log` (+DELETE); (5) `ndmc -c "show log N once"`; (6) `ndmc -c "show log"`;
-* компоненты: (1) `POST /rci/components/list {}` + опрос `GET` до ответа без `continued`; (2) `ndmc -c "components list"`; (3) запасной — установленные компоненты из `show/version` → `ndw.components` (этот путь работает).
-Источники: форум Keenetic «Как получить log через REST API» и «…через rci», Eralde/rci-tools docs/RCI_API.md §4, salatmaster/keenetic-mcp docs/rci-api.md (там `show/log` и `show/components/list` — 404 на 5.1.3).
-Отладка: `rtk router raw GET|POST|DELETE <путь> [json]` (только консоль), `rtk router ndmcraw show ...` (только консоль), в боте `/router_rawget show/<путь>` (только чтение).
-Накопители: `rtk storage diag` на реальном роутере определил `/dev/sda1` 3,7 ГиБ, тип ФС `tfat` (драйвер FAT прошивки), точку монтирования `/tmp/mnt/<UUID>`, USB 480 Мбит/с и выдал предупреждение «не ext4» — ✅ работает. Мастер форматирования/разметки на реальной флешке пока не запускался.
+✅ все 15 эндпоинтов `router probe` работают на этой сборке (повторная проверка v0.1.1-dev, 2026-12-03).
+
+**Журнал и компоненты** — это фоновые процессы RCI: простой GET даёт 404/пусто, нужен POST, для компонентов ещё опрос GET, пока в ответе есть `continued: true`.
+Проверено на этом железе:
+* журнал — рабочий способ: `POST /rci/show/log {"once":true,"max-lines":N}` (`probe` — 5 строк, `router log 20` вывел журнал нормально).
+* компоненты — рабочий способ: `POST /rci/components/list {}` + опрос GET до ответа без `continued` (67758 байт).
+Эти способы стоят первыми; остальные — запасные (другие POST, `ndmc`, для компонентов ещё `show/version` → `ndw.components`).
+Источники формата: форум Keenetic «Как получить log через REST API» и «…через rci», Eralde/rci-tools docs/RCI_API.md §4.
+`rtk router components` и кнопка бота показывают компактный список (установленные / доступные: имя, версия, size, group, описание RU иначе EN; поля `script[]` скрыты). Полный JSON: `rtk router components --raw` или `/router_components raw`.
+Отладка: `rtk router raw GET|POST|DELETE <путь> [json]` (консоль), `rtk router ndmcraw show ...` (консоль), в боте `/router_rawget show/<путь>` (только чтение).
+WAN: интернет на этом роутере идёт через `WifiMaster1/WifiStation0` (адрес 192.168.1.38 от 192.168.1.1), а не через eth3. `rtk router wan` определяет текущий WAN из `show/internet/status`, `show/wans` и `show/interface` (defaultgw / global+priority / connected), включая WifiStation. Этот интерфейс используется для белый/серый IP, iptables и пробы Telegram (`iface:<linux>`). Автоопределение WAN на железе ещё не гоняли — проверьте `rtk router wan`.
+Накопители: `rtk storage diag` определил `/dev/sda1` 3,7 ГиБ, ФС `tfat`, `/tmp/mnt/<UUID>`, USB 480 Мбит/с, предупреждение «не ext4» — ✅ работает. Мастер форматирования на реальной флешке пока не запускался.
 
 | Раздел | Функция | Путь/команда | Чем подтверждено | На роутере |
 |---|---|---|---|---|
@@ -34,7 +39,7 @@
 | Система | процессы | `show/processes` | справочник CLI | ✅ проверено на реальном железе (2026-12-03) |
 | Система | перезагрузка | `system reboot` | справочник CLI | не проверено |
 | Система | сохранить конфигурацию | `system configuration save` | установщик Entware (RCI POST) | не проверено |
-| Журнал | системный журнал | `show/log` | справочник CLI | ❌ GET show/log не работает; исправлено на POST (фоновый процесс), ждёт проверки |
+| Журнал | системный журнал | `POST /rci/show/log` (`once`, `max-lines`) | фоновый процесс RCI; на 5.1.10 сработал POST | ✅ проверено на реальном железе (2026-12-03), способ POST /rci/show/log |
 | Интернет | интерфейсы | `show/interface` | форум Keenetic, keenetic-white-ip | ✅ проверено на реальном железе (2026-12-03) |
 | Интернет | WAN | `show/wans` | keenetic-white-ip | ✅ проверено на реальном железе (2026-12-03) |
 | Интернет | статус интернета | `show/internet/status` | справочник CLI | ✅ проверено на реальном железе (2026-12-03) |
@@ -47,7 +52,7 @@
 | Правила | NAT/пробросы | `show/ip/nat` | справочник CLI | ✅ проверено на реальном железе (2026-12-03) |
 | Правила | UPnP | `show/upnp/redirect` | справочник CLI | ✅ проверено на реальном железе (2026-12-03) |
 | USB | устройства | `show/usb` | справочник CLI | ✅ проверено на реальном железе (2026-12-03) |
-| Обновления | компоненты | `components/list` | справочник CLI | ❌ GET components/list не работает; исправлено на POST+опрос GET, ждёт проверки |
+| Обновления | компоненты | `POST /rci/components/list` + опрос GET до конца `continued` | фоновый процесс RCI; на 5.1.10 сработал POST+GET-опрос (67758 байт) | ✅ проверено на реальном железе (2026-12-03) |
 | Часовой пояс | `show/clock/date/tz` | установщик Entware | не проверено |
 
 Не реализовано и не проверено: управление Wi-Fi (вкл/выкл, пароль), создание правил проброса/межсетевого экрана,
@@ -57,4 +62,5 @@
 
 ## Функции утилиты в боте
 Накопители (`storage list/diag/doctor/test`), пакеты (`pkg profiles/profile/install/remove/upgradable`),
-удалённый доступ (`remote apps/open/close/status`), диагностика (`net ip/tg/tgcidr/ifaces`), WARP (`warp register`), `sys info`.
+удалённый доступ (`remote apps/open/close/status`), диагностика (`net ip/tg/tgcidr/ifaces`, `router wan`),
+WARP (`warp register`), `sys info`.

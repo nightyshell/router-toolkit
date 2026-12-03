@@ -62,8 +62,11 @@ func (s *State) Prune(now time.Time) {
 }
 
 // FWApply пересоздаёт цепочку RTK_IN по состоянию. Идемпотентно.
-// wanIf — Linux-имя WAN (например eth3 или ppp0; определить через RCI).
+// wanIf — Linux-имя текущего WAN (DetectWAN: WifiStation, Ethernet, PPPoE…).
 func FWApply(s State, wanIf string, out io.Writer) error {
+	if wanIf == "" {
+		return fmt.Errorf("неизвестно Linux-имя WAN: rtk router wan, либо задайте remote.wan_iface")
+	}
 	ipt := func(args ...string) error {
 		cmd := exec.Command("iptables", append([]string{"-w"}, args...)...)
 		cmd.Stdout, cmd.Stderr = out, out

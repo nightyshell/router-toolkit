@@ -211,10 +211,11 @@ func ParseLog(b []byte) []string {
 	return out
 }
 
-// Components: список компонентов/проверка обновлений. Это фоновый процесс (POST, затем опрос GET).
-// Варианты: 1) POST /rci/components/list {} + опрос; 2) ndmc "components list";
-// 3) запасной — установленные компоненты из show/version (ndw.components), этот путь на роутере работает.
-func (r *RCI) Components(ctx context.Context) (out string, via string, tried []Attempt) {
+// Components: сырое тело списка. Это фоновый процесс (POST, затем опрос GET).
+// На KeenOS 5.1.10 (Cudy WBR3000UAX, 2026-12-03) сработал первый способ:
+// POST /rci/components/list {} + опрос GET до ответа без continued (67758 байт).
+// Остальные — запасные.
+func (r *RCI) Components(ctx context.Context) (raw []byte, via string, tried []Attempt) {
 	code, b, err := r.Do(ctx, "POST", "components/list", []byte("{}"))
 	switch {
 	case err != nil:
@@ -225,7 +226,7 @@ func (r *RCI) Components(ctx context.Context) (out string, via string, tried []A
 		fin, perr := r.poll(ctx, "components/list", b, 40*time.Second)
 		if perr == nil && validJSON(fin) {
 			tried = append(tried, Attempt{"POST+GET-опрос /rci/components/list", true, fmt.Sprintf("%d байт", len(fin))})
-			return Pretty(fin, 3500), "POST+GET-опрос /rci/components/list", tried
+			return fin, "POST+GET-опрос /rci/components/list", tried
 		}
 		note := "пустой/некорректный ответ"
 		if perr != nil {
@@ -235,10 +236,7 @@ func (r *RCI) Components(ctx context.Context) (out string, via string, tried []A
 	}
 	if o, err := Ndmc(ctx, "components list"); err == nil && strings.TrimSpace(o) != "" {
 		tried = append(tried, Attempt{`ndmc "components list"`, true, fmt.Sprintf("%d байт", len(o))})
-		if len(o) > 3500 {
-			o = o[:3500] + "\n…(обрезано)"
-		}
-		return o, `ndmc "components list"`, tried
+		return []byte(o), `ndmc "components list"`, tried
 	} else {
 		note := "пустой ответ"
 		if err != nil {
@@ -255,7 +253,8 @@ func (r *RCI) Components(ctx context.Context) (out string, via string, tried []A
 	}
 	if r.Get("show/version", &v) == nil && v.Ndw.Components != "" {
 		tried = append(tried, Attempt{"запасной: show/version → ndw.components", true, "только установленные компоненты, без проверки обновлений"})
-		return fmt.Sprintf("Прошивка %s (канал %s)\nУстановленные компоненты:\n%s", v.Title, v.Sandbox, strings.ReplaceAll(v.Ndw.Components, ",", ", ")), "show/version", tried
+		txt := fmt.Sprintf("Прошивка %s (канал %s)\nУстановленные компоненты:\n%s", v.Title, v.Sandbox, strings.ReplaceAll(v.Ndw.Components, ",", ", "))
+		return []byte(txt), "show/version", tried
 	}
-	return "", "", tried
+	return nil, "", tried
 }

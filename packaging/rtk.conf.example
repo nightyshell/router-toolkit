@@ -20,7 +20,11 @@ ip.services = https://api.ipify.org,https://ipv4.icanhazip.com,https://checkip.a
 # --- Удалённый доступ ---
 # auto = белый IP -> порт на WAN, серый -> туннель; tunnel = всегда туннель
 remote.mode = auto
-remote.wan_iface = eth3
+# Linux-имя WAN (для iptables). Пусто = определить автоматически (WifiStation, Ethernet, PPPoE…).
+# Не задавайте eth3 «на всякий случай»: на этом роутере интернет может идти через Wi-Fi-станцию.
+remote.wan_iface =
+# Явный id NDMS, если автоопределение ошибется (например WifiMaster1/WifiStation0)
+remote.wan_id =
 tunnel.providers = cloudflared,localhost.run,pinggy
 ddns.duckdns_domain =
 ddns.duckdns_token =

@@ -20,7 +20,7 @@ func (tgMod) Name() string { return "bot" }
 func (tgMod) Commands() []core.Command {
 	return []core.Command{
 		{Name: "run", Help: "запустить бота в переднем плане (отладка)", Run: func(ctx context.Context, env *core.Env, _ []string) error {
-			b, err := newBot(env)
+			b, err := newBot(ctx, env)
 			if err != nil {
 				return err
 			}
@@ -33,14 +33,14 @@ func (tgMod) Start(ctx context.Context, env *core.Env) error {
 	if !env.Cfg.Bool("bot.enabled", false) {
 		return nil
 	}
-	b, err := newBot(env)
+	b, err := newBot(ctx, env)
 	if err != nil {
 		return err
 	}
 	return b.Run(ctx)
 }
 
-func newBot(env *core.Env) (*tgbot.Bot, error) {
+func newBot(ctx context.Context, env *core.Env) (*tgbot.Bot, error) {
 	tok := env.Cfg.Str("bot.token", "")
 	if tok == "" {
 		return nil, errors.New("bot.token не задан")
@@ -54,5 +54,5 @@ func newBot(env *core.Env) (*tgbot.Bot, error) {
 	if len(allowed) == 0 {
 		return nil, errors.New("bot.allowed_users пуст — бот не будет принимать команды ни от кого")
 	}
-	return &tgbot.Bot{Token: tok, Allowed: allowed, Routes: tgRoutes(env), Env: env}, nil
+	return &tgbot.Bot{Token: tok, Allowed: allowed, Routes: tgRoutes(ctx, env), Env: env}, nil
 }

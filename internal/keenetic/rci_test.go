@@ -60,7 +60,7 @@ func TestComponentsPolling(t *testing.T) {
 	rc := New()
 	rc.Base = srv.URL + "/rci"
 	out, via, _ := rc.Components(context.Background())
-	if !strings.Contains(out, "installed") || !strings.HasPrefix(via, "POST+GET") {
+	if !strings.Contains(string(out), "installed") || !strings.HasPrefix(via, "POST+GET") {
 		t.Fatalf("via=%q out=%q", via, out)
 	}
 }

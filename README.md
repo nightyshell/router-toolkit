@@ -13,7 +13,7 @@
 | `warp` | Бесплатный профиль Cloudflare WARP как последний запасной путь |
 | `sys` | Сведения о системе и самом rtk |
 
-Статус: **каркас 0.1.0-dev**. Собирается и проходит тесты на машине разработки; на реальном роутере не запускался.
+Статус: **каркас 0.1.2-dev**. Собирается и проходит тесты; часть функций (`router probe`, журнал, компоненты, `storage diag`) проверена на Cudy WBR3000UAX с KeenOS 5.1.10.
 Что проверено, а что нет — `docs/ARCHITECTURE.md` (раздел «Статус проверки»).
 
 ## Установка (план, после публикации релиза)
@@ -29,7 +29,7 @@ opkg disk storage:/ https://<хостинг>/aarch64-installer-rtk.tar.gz
 ```sh
 ./scripts/build.sh                 # все архитектуры -> artifacts/<entware-arch>/rtk
 ./scripts/release.sh               # + release/ с .gz и SHA256SUMS
-./scripts/build-ipk.sh 0.1.0       # .ipk для opkg
+./scripts/build-ipk.sh 0.1.2-dev       # .ipk для opkg
 go test ./...
 ```
 Документация: `docs/ARCHITECTURE.md`, `docs/DEVELOPMENT.md`, `docs/STORAGE.md`, `docs/BOT.md`, `docs/SECURITY.md`, `docs/SOURCES.md`.

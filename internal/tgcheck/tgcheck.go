@@ -128,9 +128,10 @@ func FetchCIDR(ctx context.Context, r netx.Route, cache string) []string {
 	return BuiltinCIDR
 }
 
-// Candidates собирает цепочку маршрутов: явно заданные в конфиге, direct,
-// поднятые интерфейсы (кроме lo/br*), локальные прокси.
-func Candidates(configured []string, proxies []string) []netx.Route {
+// Candidates собирает цепочку: configured, затем preferred (обычно iface:<WAN>),
+// затем direct, поднятые интерфейсы (кроме lo/br*; предпочитаемый WAN не отфильтровывается),
+// затем локальные прокси.
+func Candidates(configured []string, preferred []string, proxies []string) []netx.Route {
 	seen := map[string]bool{}
 	var out []netx.Route
 	add := func(s string) {
@@ -142,17 +143,25 @@ func Candidates(configured []string, proxies []string) []netx.Route {
 	for _, s := range configured {
 		add(s)
 	}
+	for _, s := range preferred {
+		add(s)
+	}
 	add("direct")
+	skipExempt := map[string]bool{}
+	for _, s := range preferred {
+		if n, ok := strings.CutPrefix(s, "iface:"); ok {
+			skipExempt[n] = true
+		}
+	}
 	ifs, _ := net.Interfaces()
 	for _, i := range ifs {
 		if i.Flags&net.FlagUp == 0 || i.Flags&net.FlagLoopback != 0 {
 			continue
 		}
 		n := i.Name
-		// Эвристика: мосты LAN и Wi-Fi AP не являются выходами в интернет.
-		// TODO(проверить на устройстве): на Keenetic точнее брать список из RCI
-		// (show/interface + system-name), см. internal/keenetic.
-		if strings.HasPrefix(n, "br") || strings.HasPrefix(n, "ra") || strings.HasPrefix(n, "dummy") {
+		// Эвристика: мосты LAN и служебные ra*/dummy не считаем выходом.
+		// Исключение: Linux-имя, уже выбранное как WAN (WifiStation может называться ra*/apcli*).
+		if !skipExempt[n] && (strings.HasPrefix(n, "br") || strings.HasPrefix(n, "ra") || strings.HasPrefix(n, "dummy")) {
 			continue
 		}
 		if addrs, _ := i.Addrs(); len(addrs) == 0 {

@@ -30,6 +30,7 @@ func (routerMod) Commands() []core.Command {
 		})
 	}
 	cmds = append(cmds,
+		core.Command{Name: "wan", Help: "текущий WAN (без допущения eth3): id, Linux-имя, адрес", TG: true, Menu: "🌐 Интернет", Run: cmdWAN},
 		core.Command{Name: "raw", Help: "CLI, отладка: raw <GET|POST|DELETE> <путь> [json] — сырой ответ RCI", Run: cmdRaw},
 		core.Command{Name: "rawget", Help: "сырой ответ RCI (только чтение): rawget show/<путь>", TG: true, Menu: "📊 Система", Run: cmdRawGet},
 		core.Command{Name: "ndmcraw", Help: "CLI, отладка: ndmcraw show <...> — сырой вывод ndmc (только show)", Run: cmdNdmcRaw},
@@ -60,14 +61,26 @@ func runFeature(ctx context.Context, env *core.Env, f keenetic.Feature, a []stri
 		fmt.Fprintf(env.Out, "%s\n\n(способ: %s)\n", txt, via)
 		return nil
 	case "components":
-		out, via, tried := keenetic.New().Components(ctx)
-		if out == "" {
+		rawMode := false
+		for _, x := range a {
+			if x == "--raw" || x == "raw" {
+				rawMode = true
+			}
+		}
+		raw, via, tried := keenetic.New().Components(ctx)
+		if len(raw) == 0 {
 			for _, t := range tried {
 				fmt.Fprintln(env.Out, t)
 			}
 			return errors.New("список компонентов получить не удалось")
 		}
-		fmt.Fprintf(env.Out, "%s\n\n(способ: %s)\n", out, via)
+		var body string
+		if rawMode {
+			body = string(raw)
+		} else {
+			body = keenetic.FormatComponents(raw, 3500)
+		}
+		fmt.Fprintf(env.Out, "%s\n\n(способ: %s)\n", body, via)
 		return nil
 	}
 	if f.Path != "" {
@@ -105,7 +118,7 @@ func cmdProbe(ctx context.Context, env *core.Env, _ []string) error {
 		}
 		if f.Custom == "components" {
 			out, via, tried := r.Components(ctx)
-			fmt.Fprintf(env.Out, "%s %-12s компоненты: сработал %q (%d байт)\n", okMark(out != ""), f.ID, via, len(out))
+			fmt.Fprintf(env.Out, "%s %-12s компоненты: сработал %q (%d байт)\n", okMark(len(out) > 0), f.ID, via, len(out))
 			for _, t := range tried {
 				fmt.Fprintln(env.Out, "      ", t)
 			}
@@ -129,6 +142,19 @@ func okMark(ok bool) string {
 		return "✅"
 	}
 	return "❌"
+}
+
+func cmdWAN(ctx context.Context, env *core.Env, a []string) error {
+	id := env.Cfg.Str("remote.wan_id", "")
+	if len(a) > 0 {
+		id = a[0]
+	}
+	w, err := keenetic.New().DetectWAN(ctx, id)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintln(env.Out, w)
+	return nil
 }
 
 // cmdRaw: сырой запрос для отладки. Только из консоли (не из Telegram).

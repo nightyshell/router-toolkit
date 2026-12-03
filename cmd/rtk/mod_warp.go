@@ -25,7 +25,7 @@ func (warpMod) Commands() []core.Command {
 		{Name: "register", Help: "получить бесплатный профиль WARP (wgcf скачивается и удаляется)", TG: true, Menu: "🛡 Обход/WARP", Admin: true,
 			Run: func(ctx context.Context, env *core.Env, _ []string) error {
 				// GitHub может быть недоступен напрямую — используем первый рабочий маршрут.
-				r, _ := tgcheck.Select(ctx, tgRoutes(env))
+				r, _ := tgcheck.Select(ctx, tgRoutes(ctx, env))
 				if r == "" {
 					r = netx.Route("direct")
 				}

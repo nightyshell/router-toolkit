@@ -35,6 +35,8 @@ func cmdIP(ctx context.Context, env *core.Env, args []string) error {
 	var wan netip.Addr
 	if len(args) > 0 {
 		wan, _ = netip.ParseAddr(args[0])
+	} else if a, _ := detectWANAddr(ctx, env); a != "" {
+		wan, _ = netip.ParseAddr(a)
 	}
 	r, err := ipcheck.Check(ctx, wan, env.Cfg.List("ip.services", ipcheck.DefaultServices))
 	if err != nil {
@@ -45,7 +47,7 @@ func cmdIP(ctx context.Context, env *core.Env, args []string) error {
 }
 
 func cmdTG(ctx context.Context, env *core.Env, args []string) error {
-	routes := tgRoutes(env)
+	routes := tgRoutes(ctx, env)
 	if len(args) > 0 {
 		routes = nil
 		for _, a := range args {
