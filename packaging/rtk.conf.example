@@ -1,0 +1,32 @@
+# /opt/etc/rtk/rtk.conf — плоский key = value
+# --- Telegram-бот ---
+bot.enabled = false
+bot.token =
+# Telegram user ID через запятую (белый список); пусто = бот никого не слушает.
+# 187094744 — Роман (владелец)
+bot.allowed_users = 187094744
+
+# --- Доступ к Telegram: цепочка маршрутов ---
+# порядок: tg.routes, затем direct, затем поднятые интерфейсы, затем tg.proxies, затем WARP
+# примеры: iface:nwg0, socks5://127.0.0.1:1080, http://127.0.0.1:8080
+tg.routes =
+tg.proxies =
+tg.warp_iface =
+
+# --- Определение IP ---
+ip.services = https://api.ipify.org,https://ipv4.icanhazip.com,https://checkip.amazonaws.com
+# ip.wan_addr =
+
+# --- Удалённый доступ ---
+# auto = белый IP -> порт на WAN, серый -> туннель; tunnel = всегда туннель
+remote.mode = auto
+remote.wan_iface = eth3
+tunnel.providers = cloudflared,localhost.run,pinggy
+ddns.duckdns_domain =
+ddns.duckdns_token =
+
+warp.dir = /opt/etc/rtk/warp
+
+# --- Накопители ---
+# каталог для тестовых файлов health-теста (по умолчанию точка монтирования флешки)
+storage.test_mb = 64

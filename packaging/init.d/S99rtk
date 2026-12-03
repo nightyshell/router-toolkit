@@ -1,0 +1,11 @@
+#!/bin/sh
+# Entware init-скрипт (rc.func из пакета opt-ndmsv2/entware).
+ENABLED=yes
+PROCS=rtk
+ARGS="daemon"
+PREARGS=""
+DESC="router toolkit"
+PATH=/opt/sbin:/opt/bin:/opt/usr/sbin:/opt/usr/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export GOMEMLIMIT=${GOMEMLIMIT:-24MiB}
+
+. /opt/etc/init.d/rc.func

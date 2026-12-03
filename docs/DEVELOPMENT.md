@@ -1,0 +1,60 @@
+# Разработка
+
+## Окружение (любая Linux-машина, роутер не нужен для сборки)
+* Go ≥ 1.24 (проверено на 1.27.3). `git`. Для тестов накопителей — `e2fsprogs` (mkfs.ext4, tune2fs), иначе тест пропускается.
+* Опционально `qemu-user` (`qemu-aarch64`, `qemu-mipsel`) — запуск кросс-бинарников без роутера.
+
+```sh
+go test ./...
+./scripts/build.sh                    # все архитектуры
+./scripts/build.sh mipselsf-k3.4      # одна
+TAGS="no_warp no_remote" ./scripts/build.sh aarch64-k3.10   # без модулей
+qemu-mipsel artifacts/mipselsf-k3.4/rtk modules
+```
+
+## Продолжить разработку на другом роутере
+1. На роутере: Entware (`opkg disk <накопитель>:/ https://bin.entware.net/<arch>/installer/<arch>-installer.tar.gz`) и SSH.
+2. Узнать архитектуру: `opkg print-architecture` (`aarch64-3.10_kn` / `mipsel-3.4_kn` / `mips-3.4_kn`).
+3. На ПК: `git clone`, `./scripts/build.sh <entware-arch>`, затем
+   `scp -P 222 artifacts/<arch>/rtk root@192.168.1.1:/opt/bin/rtk` (или `cat rtk | ssh ... 'cat > /opt/bin/rtk'`, если нет sftp).
+4. `scp packaging/rtk.conf.example ...:/opt/etc/rtk/rtk.conf`, `rtk router probe`, `rtk storage diag`, `rtk bot run`.
+5. Результаты `router probe` на новой прошивке — в таблицу `docs/BOT.md`.
+
+## Добавить архитектуру
+1. Найти имя репозитория Entware (`https://bin.entware.net/` — каталоги `aarch64-k3.10`, `mipselsf-k3.4`, `mipssf-k3.4`, `armv7sf-k3.2`, `x64-k3.2` …)
+   и строку `opkg print-architecture` на устройстве.
+2. Сопоставить с GOARCH/переменными Go (`go tool dist list`), например:
+   | Entware | GOARCH | env |
+   |---|---|---|
+   | aarch64-k3.10 | arm64 | — |
+   | mipselsf-k3.4 | mipsle | GOMIPS=softfloat |
+   | mipssf-k3.4 | mips | GOMIPS=softfloat |
+   | armv7sf-k3.2 | arm | GOARM=7 (для softfloat-ядер без VFP — GOARM=5) |
+   | x64-k3.2 | amd64 | — |
+   Проверить требования Go к ядру (go.dev/wiki/MinimumRequirements, сейчас ≥3.2).
+3. Добавить строку в `TARGETS` в `scripts/build.sh`.
+4. Добавить `case` в `scripts/install.sh` (строка print-architecture → имя ассета) и в `scripts/build-ipk.sh` (Architecture пакета).
+5. Если модулю нужны внешние бинарники по архитектуре (например wgcf) — дополнить switch в `internal/warp/warp.go`.
+6. `./scripts/build.sh <новая>`, запуск под qemu (`qemu-<arch> rtk version`), затем на устройстве.
+
+## Добавить модуль
+```go
+// cmd/rtk/mod_x.go
+//go:build !no_x
+package main
+type xMod struct{}
+func init() { core.Register(xMod{}) }
+func (xMod) Name() string { return "x" }
+func (xMod) Start(ctx context.Context, env *core.Env) error { return nil } // фоновая часть в daemon
+func (xMod) Commands() []core.Command {
+	return []core.Command{{Name: "hello", Help: "пример", TG: true, Menu: "🧪 Пример",
+		Run: func(ctx context.Context, env *core.Env, a []string) error { fmt.Fprintln(env.Out, "hi"); return nil }}}
+}
+```
+Правила: писать в `env.Out`; спрашивать только через `env.UI.Choose/Confirm` (одинаково для CLI и бота);
+разрушительное — `Admin: true` и/или `env.UI.Confirm` с именем объекта; без новых внешних Go-зависимостей
+без обсуждения (каждая — это размер и RAM на роутере).
+
+## Релиз
+`VERSION=v0.1.0 ./scripts/release.sh` → `release/` (gz + SHA256SUMS + install.sh + init/hook/конфиг) → загрузить в GitHub Release.
+Заменить `OWNER/router-toolkit` на реальный репозиторий (go.mod, install.sh, installer-fork).

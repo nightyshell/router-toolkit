@@ -1,0 +1,110 @@
+// rtk — router toolkit: одна утилита из модулей для Entware на Keenetic и клонах.
+// Использование: rtk <модуль> <команда> [аргументы] | rtk daemon | rtk modules
+package main
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"log"
+	"os"
+	"os/signal"
+	"runtime/debug"
+	"syscall"
+
+	"github.com/OWNER/router-toolkit/internal/config"
+	"github.com/OWNER/router-toolkit/internal/core"
+)
+
+var version = "dev" // -ldflags "-X main.version=..."
+
+func main() {
+	// Экономия RAM на роутере: мягкий лимит кучи и более частый GC.
+	// Переопределяется переменными GOMEMLIMIT/GOGC.
+	if os.Getenv("GOMEMLIMIT") == "" {
+		debug.SetMemoryLimit(24 << 20)
+	}
+	if os.Getenv("GOGC") == "" {
+		debug.SetGCPercent(50)
+	}
+
+	cfgPath := flag.String("c", config.DefaultPath, "файл конфигурации")
+	flag.Usage = usage
+	flag.Parse()
+	args := flag.Args()
+	if len(args) == 0 {
+		usage()
+		os.Exit(2)
+	}
+	cfg, err := config.Load(*cfgPath)
+	if err != nil {
+		log.Fatalf("конфиг: %v", err)
+	}
+	env := &core.Env{Cfg: cfg, Out: os.Stdout, UI: core.NewCLIUI()}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	switch args[0] {
+	case "version":
+		fmt.Println("rtk", version)
+		return
+	case "modules":
+		for _, m := range core.Modules() {
+			fmt.Printf("%s:\n", m.Name())
+			for _, c := range m.Commands() {
+				tg := ""
+				if c.TG {
+					tg = " [tg]"
+				}
+				fmt.Printf("  %-14s %s%s\n", c.Name, c.Help, tg)
+			}
+		}
+		return
+	case "daemon":
+		runDaemon(ctx, env)
+		return
+	}
+	if len(args) < 2 {
+		usage()
+		os.Exit(2)
+	}
+	c, err := core.Find(args[0], args[1])
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(2)
+	}
+	if err := core.Exec(ctx, env, c, args[2:]); err != nil {
+		fmt.Fprintln(os.Stderr, "ошибка:", err)
+		os.Exit(1)
+	}
+}
+
+func runDaemon(ctx context.Context, env *core.Env) {
+	log.SetFlags(log.LstdFlags | log.Lmsgprefix)
+	log.Printf("rtk %s: старт демона", version)
+	errc := make(chan error, 8)
+	for _, m := range core.Modules() {
+		m := m
+		go func() {
+			if err := m.Start(ctx, env); err != nil && ctx.Err() == nil {
+				log.Printf("модуль %s: %v", m.Name(), err)
+			}
+		}()
+	}
+	select {
+	case <-ctx.Done():
+	case err := <-errc:
+		log.Print(err)
+	}
+	log.Print("остановка")
+}
+
+func usage() {
+	fmt.Fprintf(os.Stderr, `rtk %s — router toolkit для Entware
+  rtk modules                 список модулей и команд
+  rtk <модуль> <команда> ...  выполнить команду
+  rtk daemon                  фоновый режим (Telegram-бот, таймеры)
+  rtk version
+флаги: -c %s
+`, version, config.DefaultPath)
+}
