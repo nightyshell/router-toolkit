@@ -26,22 +26,57 @@ func (routerMod) Commands() []core.Command {
 	for _, f := range keenetic.Features {
 		f := f
 		cmds = append(cmds, core.Command{
-			Name: f.ID, Help: f.Title + " [" + string(f.Ev) + "]", Label: f.Label, TG: true, Admin: f.Danger, Menu: f.Menu,
+			Name: f.ID, Help: f.Title + " [" + string(f.Ev) + "]", Label: f.Label, TG: true, Admin: f.Danger, Menu: f.Menu, Warn: f.Warn,
+			Raw: f.Path != "" || f.Custom == "components",
 			Run: func(ctx context.Context, env *core.Env, a []string) error { return runFeature(ctx, env, f, a) },
 		})
 	}
 	cmds = append(cmds,
-		core.Command{Name: "wan", Help: "текущий WAN: id, Linux-имя, адрес; --debug — кандидаты и очки", Label: "Текущий WAN", TG: true, Menu: "🌐 Интернет", Run: cmdWAN},
+		core.Command{Name: "wan", Help: "текущий WAN: id, Linux-имя, адрес; --debug — кандидаты и очки", Label: "Какой WAN сейчас", TG: true, Menu: keenetic.MenuNet, Run: cmdWAN},
+		core.Command{Name: "wan_reconnect", Help: "переподключить WAN: interface <id> down/up", Label: "Переподключить WAN", TG: true, Admin: true, Menu: keenetic.MenuNet,
+			Warn: "Интернет пропадёт на несколько секунд. Если бот выходит в Telegram через этот WAN, он тоже пропадёт и вернётся сам.", Run: cmdWANReconnect},
 		core.Command{Name: "raw", Help: "CLI, отладка: raw <GET|POST|DELETE> <путь> [json] — сырой ответ RCI", Run: cmdRaw},
-		core.Command{Name: "rawget", Help: "сырой ответ RCI (только чтение): rawget show/<путь>", Label: "Сырой ответ RCI", TG: true, Menu: "📊 Система", Run: cmdRawGet},
+		core.Command{Name: "rawget", Help: "сырой ответ RCI (только чтение): rawget show/<путь>", Label: "Сырой ответ RCI", TG: true, Menu: keenetic.MenuAdvanced, Run: cmdRawGet,
+			Input: &core.Input{Prompt: "Пришлите путь, например show/ip/hotspot", Quick: []string{"show/ip/hotspot", "show/interface", "show/ip/route", "show/version", "show/system", "show/ip/dhcp/bindings", "show/internet/status"}}},
 		core.Command{Name: "ndmcraw", Help: "CLI, отладка: ndmcraw show <...> — сырой вывод ndmc (только show)", Run: cmdNdmcRaw},
 	)
-	cmds = append(cmds, core.Command{Name: "probe", Help: "проверить, какие функции реально отвечают на этом роутере", Label: "Проверка функций", TG: true, Menu: "📊 Система", Run: cmdProbe})
+	cmds = append(cmds, core.Command{Name: "probe", Help: "проверить, какие функции реально отвечают на этом роутере", Label: "Что отвечает на роутере", TG: true, Menu: keenetic.MenuAdvanced, Run: cmdProbe})
 	return cmds
+}
+
+func hasArg(a []string, names ...string) bool {
+	for _, x := range a {
+		for _, n := range names {
+			if x == n {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func runFeature(ctx context.Context, env *core.Env, f keenetic.Feature, a []string) error {
 	switch f.Custom {
+	case "events":
+		lines, _, tried := keenetic.New().LogLines(ctx, 400)
+		if len(lines) == 0 {
+			for _, t := range tried {
+				fmt.Fprintln(env.Out, t)
+			}
+			return errors.New("журнал получить не удалось")
+		}
+		ev := keenetic.Important(lines, 25)
+		if len(ev) == 0 {
+			fmt.Fprintf(env.Out, "✅ В последних %d записях журнала ошибок и важных событий нет.\n", len(lines))
+			return nil
+		}
+		fmt.Fprintf(env.Out, "Важные события (последние %d из %d записей журнала):\n\n", len(ev), len(lines))
+		for _, l := range ev {
+			fmt.Fprintln(env.Out, "• "+textx.TruncRunes(l, 200))
+		}
+		return nil
+	case "fwcheck":
+		return cmdFWCheck(ctx, env)
 	case "log":
 		n := 50
 		if len(a) > 0 {
@@ -97,6 +132,13 @@ func runFeature(ctx context.Context, env *core.Env, f keenetic.Feature, a []stri
 		if env.TG {
 			lim = 0
 		}
+		if !hasArg(a, "--raw", "raw") && env.TG {
+			if h, ok := formatFeature(f.ID, raw, a, env); ok {
+				env.SetHTML()
+				fmt.Fprintln(env.Out, h)
+				return nil
+			}
+		}
 		fmt.Fprintln(env.Out, keenetic.Pretty(raw, lim))
 		return nil
 	}
@@ -109,8 +151,24 @@ func runFeature(ctx context.Context, env *core.Env, f keenetic.Feature, a []stri
 	}
 	// подтверждение для Danger уже запрошено в core.Exec (Command.Admin)
 	out, err := keenetic.Ndmc(ctx, cmd)
-	fmt.Fprintln(env.Out, out)
-	return err
+	if err != nil {
+		fmt.Fprintln(env.Out, out)
+		return err
+	}
+	switch f.ID {
+	case "save":
+		fmt.Fprintln(env.Out, "✅ Настройки сохранены")
+		return nil
+	case "reboot":
+		fmt.Fprintln(env.Out, "🔄 Команда перезагрузки отправлена. Роутер вернётся примерно через 2 минуты.")
+		return nil
+	}
+	if out != "" {
+		fmt.Fprintln(env.Out, out)
+	} else {
+		fmt.Fprintln(env.Out, "✅ Готово")
+	}
+	return nil
 }
 
 // cmdProbe — опрос всех путей чтения; результат показывает, что работает в этой сборке.
@@ -200,7 +258,7 @@ func cmdRaw(ctx context.Context, env *core.Env, a []string) error {
 // cmdRawGet: только GET по show/... — безопасно для Telegram.
 func cmdRawGet(ctx context.Context, env *core.Env, a []string) error {
 	if len(a) == 0 || !strings.HasPrefix(a[0], "show/") || strings.Contains(a[0], "..") {
-		return errors.New("использование: rawget show/<путь>, например rawget show/ip/hotspot")
+		return errors.New("путь должен начинаться с show/, например: show/ip/hotspot")
 	}
 	code, b, err := keenetic.New().Do(ctx, "GET", a[0], nil)
 	if err != nil {

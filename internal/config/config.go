@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -16,6 +17,7 @@ const DefaultPath = "/opt/etc/rtk/rtk.conf"
 
 type Config struct {
 	Path string
+	mu   sync.RWMutex // конфиг читают демон, бот и монитор одновременно
 	kv   map[string]string
 }
 
@@ -45,7 +47,10 @@ func Load(path string) (*Config, error) {
 }
 
 func (c *Config) Str(k, def string) string {
-	if v, ok := c.kv[k]; ok && v != "" {
+	c.mu.RLock()
+	v, ok := c.kv[k]
+	c.mu.RUnlock()
+	if ok && v != "" {
 		return v
 	}
 	return def
@@ -79,10 +84,10 @@ func (c *Config) Dur(k string, def time.Duration) time.Duration {
 	return def
 }
 
-func (c *Config) Set(k, v string) { c.kv[k] = v }
+func (c *Config) Set(k, v string) { c.mu.Lock(); c.kv[k] = v; c.mu.Unlock() }
 
 // Has: ключ задан и непустой.
-func (c *Config) Has(k string) bool { return c.kv[k] != "" }
+func (c *Config) Has(k string) bool { return c.Str(k, "") != "" }
 
 // Update записывает значения в файл конфигурации, сохраняя остальные строки и комментарии:
 // существующая строка `key = ...` заменяется, новые ключи дописываются в конец.
@@ -155,8 +160,10 @@ func (c *Config) Update(kv map[string]string) error {
 	if err := os.Rename(tmp.Name(), c.Path); err != nil {
 		return err
 	}
+	c.mu.Lock()
 	for k, v := range kv {
 		c.kv[k] = v
 	}
+	c.mu.Unlock()
 	return nil
 }

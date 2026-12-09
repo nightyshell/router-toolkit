@@ -39,8 +39,16 @@ type Bot struct {
 	// OnReady вызывается один раз после первого успешного getUpdates (демон подтвердил связь с Telegram).
 	OnReady func(route string)
 
-	hc    *http.Client
-	route netx.Route
+	// StatePath — файл с id сообщений-меню (переживает перезапуск); пусто = только память.
+	StatePath string
+	// KBNoticeDelay — через сколько удалить служебное сообщение, снимающее старую клавиатуру (0 = 3 с, <0 = сразу).
+	KBNoticeDelay time.Duration
+	// SecretTTL — через сколько скрыть показанный пароль Wi-Fi (0 = 60 с, <0 = не скрывать).
+	SecretTTL time.Duration
+
+	hc     *http.Client
+	route  netx.Route
+	inited bool
 
 	mu      sync.Mutex
 	busy    map[int64]bool         // одна выполняемая команда на чат (RAM и порядок)
@@ -85,7 +93,11 @@ func (b *Bot) api(ctx context.Context, method string, params url.Values, out any
 	req, _ := http.NewRequestWithContext(ctx, "POST",
 		b.base()+"/bot"+b.Token+"/"+method, strings.NewReader(params.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	resp, err := b.hc.Do(req)
+	hc := b.httpc()
+	if hc == nil {
+		return fmt.Errorf("telegram: нет соединения")
+	}
+	resp, err := hc.Do(req)
 	if err != nil {
 		return tgapi.Scrub(b.Token, err) // url.Error содержит URL с токеном
 	}
@@ -105,6 +117,18 @@ func (b *Bot) api(ctx context.Context, method string, params url.Values, out any
 		return json.Unmarshal(env.Result, out)
 	}
 	return nil
+}
+
+func (b *Bot) httpc() *http.Client {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.hc
+}
+
+func (b *Bot) setHC(c *http.Client) {
+	b.mu.Lock()
+	b.hc = c
+	b.mu.Unlock()
 }
 
 // Route — выбранный маршрут до Telegram ("" пока не выбран).
@@ -164,10 +188,10 @@ func (b *Bot) Run(ctx context.Context) error {
 	readySent := false
 	backoff := 5 * time.Second
 	for ctx.Err() == nil {
-		if b.hc == nil && b.APIBase != "" {
-			b.hc = &http.Client{Timeout: 70 * time.Second}
+		if b.httpc() == nil && b.APIBase != "" {
+			b.setHC(&http.Client{Timeout: 70 * time.Second})
 		}
-		if b.hc == nil {
+		if b.httpc() == nil {
 			if err := b.pickRoute(ctx); err != nil {
 				log.Printf("tg: %v; повтор через %v", err, backoff)
 				sleep(ctx, backoff)
@@ -176,6 +200,11 @@ func (b *Bot) Run(ctx context.Context) error {
 			}
 			backoff = 5 * time.Second
 		}
+		if !b.inited {
+			b.inited = true
+			b.loadState()
+			b.initTelegram(ctx)
+		}
 		var ups []update
 		err := b.api(ctx, "getUpdates", url.Values{
 			"offset": {strconv.FormatInt(offset, 10)}, "timeout": {"50"},
@@ -183,7 +212,7 @@ func (b *Bot) Run(ctx context.Context) error {
 		}, &ups)
 		if err != nil {
 			log.Printf("tg getUpdates: %v", err)
-			b.hc = nil
+			b.setHC(nil)
 			sleep(ctx, 3*time.Second)
 			continue
 		}
@@ -212,7 +241,7 @@ func (b *Bot) dispatch(ctx context.Context, u update) {
 			log.Printf("tg: отклонён user %d", u.Message.From.ID)
 			return
 		}
-		b.onText(ctx, u.Message.Chat.ID, u.Message.Text)
+		b.onText(ctx, u.Message.Chat.ID, u.Message.MessageID, u.Message.Text)
 	case u.Callback != nil:
 		cb := u.Callback
 		b.answer(ctx, cb.ID, "") // всегда отвечаем, иначе у пользователя крутится «часики»
@@ -236,9 +265,13 @@ func menus() map[string][]string {
 	return m
 }
 
-// mainMenu: msg=0 — новое сообщение (/start, /menu), иначе редактируем экран.
+// mainMenu: msg=0 — новое «живое» меню (старое удаляется), иначе редактируем экран.
 func (b *Bot) mainMenu(ctx context.Context, chat, msg int64) {
-	t, rows := b.menuScreen()
+	if msg <= 0 {
+		b.liveMenu(ctx, chat, "")
+		return
+	}
+	t, rows := b.menuScreen("")
 	b.show(ctx, chat, msg, t, rows)
 }
 
@@ -250,86 +283,27 @@ func (b *Bot) statusText(ctx context.Context) string {
 }
 
 func (b *Bot) sendStatus(ctx context.Context, chat, msg int64) {
-	b.show(ctx, chat, msg, b.statusText(ctx), [][]button{{{"⬅️ Меню", "home:"}}})
+	rows := [][]button{{{"🔄 Обновить", "status:"}}, {{"⬅️ Меню", "home:"}}}
+	if b.Hooks.StatusCard != nil {
+		b.async(ctx, chat, msg, "⏳ Собираю данные…", func(c context.Context, _ *bytes.Buffer) (string, [][]button, bool, error) {
+			return b.Hooks.StatusCard(c), rows, true, nil
+		})
+		return
+	}
+	b.show(ctx, chat, msg, b.statusText(ctx), rows)
 }
 
-func (b *Bot) onText(ctx context.Context, chat int64, text string) {
-	st := b.state(chat)
-	b.mu.Lock()
-	await := st.await
-	b.mu.Unlock()
-	if await == "rename" && !strings.HasPrefix(strings.TrimSpace(text), "/") {
-		b.finishRename(ctx, chat, text)
-		return
-	}
-	f := strings.Fields(text)
-	if len(f) == 0 || !strings.HasPrefix(f[0], "/") {
-		b.mainMenu(ctx, chat, 0)
-		return
-	}
-	name := strings.TrimPrefix(strings.SplitN(f[0], "@", 2)[0], "/")
-	switch name {
-	case "start", "menu":
-		b.mainMenu(ctx, chat, 0)
-		return
-	case "status":
-		b.sendStatus(ctx, chat, 0)
-		return
-	case "help":
-		var sb strings.Builder
-		for _, m := range core.Modules() {
-			for _, c := range m.Commands() {
-				if c.TG {
-					fmt.Fprintf(&sb, "/%s_%s — %s\n", m.Name(), c.Name, c.Help)
-				}
+func helpText() string {
+	var sb strings.Builder
+	sb.WriteString("Команды:\n/start, /menu — главное меню\n/status — статус\n\nВсе остальные действия — кнопками в меню.\nДля опытных (можно вводить текстом):\n")
+	for _, m := range core.Modules() {
+		for _, c := range m.Commands() {
+			if c.TG {
+				fmt.Fprintf(&sb, "/%s_%s — %s\n", m.Name(), c.Name, c.Title())
 			}
 		}
-		b.showResult(ctx, chat, 0, sb.String(), "")
-		return
 	}
-	b.runCommand(ctx, chat, 0, name, f[1:])
-}
-
-func (b *Bot) onButton(ctx context.Context, chat, msg int64, data string) {
-	kind, rest, _ := strings.Cut(data, ":")
-	if kind != "rn" { // любое другое нажатие отменяет ожидание текста для переименования
-		st := b.state(chat)
-		b.mu.Lock()
-		st.await = ""
-		b.mu.Unlock()
-	}
-	switch kind {
-	case "m": // раздел меню
-		b.state(chat).section = rest
-		t, rows := b.sectionScreen(rest)
-		b.show(ctx, chat, msg, t, rows)
-	case "c":
-		b.onCommandButton(ctx, chat, msg, rest)
-	case "a": // ответ на вопрос: a:<token>:<choice>
-		tok, choice, _ := strings.Cut(rest, ":")
-		b.mu.Lock()
-		ch := b.pending[tok]
-		delete(b.pending, tok)
-		if b.pendMsg != nil {
-			b.pendMsg[tok] = msg
-		}
-		b.mu.Unlock()
-		if ch != nil {
-			ch <- choice
-		}
-	case "pg":
-		n, _ := strconv.Atoi(rest)
-		b.showPage(ctx, chat, msg, n)
-	case "noop":
-	case "status":
-		b.sendStatus(ctx, chat, msg)
-	case "home":
-		b.mainMenu(ctx, chat, msg)
-	case "rn":
-		b.startRename(ctx, chat, msg)
-	case "w":
-		b.wizardButton(ctx, chat, msg, rest)
-	}
+	return sb.String()
 }
 
 // sectionOf — раздел меню команды "mod_cmd" (для кнопки «◀ Назад»).
@@ -349,67 +323,6 @@ func backTo(sec string) string {
 		return ""
 	}
 	return "m:" + sec
-}
-
-// onCommandButton — нажата кнопка команды в разделе.
-func (b *Bot) onCommandButton(ctx context.Context, chat, msg int64, name string) {
-	switch name {
-	case "remote_open":
-		if b.Hooks.Apps != nil {
-			b.wizardOpenStart(ctx, chat, msg)
-			return
-		}
-	case "remote_close":
-		if b.Hooks.Opens != nil {
-			b.wizardCloseStart(ctx, chat, msg)
-			return
-		}
-	}
-	b.runCommand(ctx, chat, msg, name, nil)
-}
-
-// runCommand выполняет команду модуля в отдельной горутине (чтобы во время
-// выполнения приходили ответы на кнопки), не более одной на чат.
-// msg — экран, который редактируем (0 = команда из текста, новое сообщение).
-func (b *Bot) runCommand(ctx context.Context, chat, msg int64, name string, args []string) {
-	mod, cmd, _ := strings.Cut(name, "_")
-	c, err := core.Find(mod, cmd)
-	if err != nil || !c.TG {
-		b.show(ctx, chat, msg, "Неизвестная команда, см. /help", [][]button{{{"⬅️ Меню", "home:"}}})
-		return
-	}
-	b.mu.Lock()
-	if b.busy[chat] {
-		b.mu.Unlock()
-		if msg == 0 {
-			b.sendNew(ctx, chat, "Подождите: выполняется предыдущая команда", nil)
-		}
-		return
-	}
-	b.busy[chat] = true
-	b.mu.Unlock()
-	back := backTo(sectionOf(name))
-	if msg != 0 {
-		b.show(ctx, chat, msg, "⏳ Выполняю: "+ButtonLabel(c), nil)
-	}
-	go func() {
-		defer func() { b.mu.Lock(); delete(b.busy, chat); b.mu.Unlock() }()
-		var buf bytes.Buffer
-		env := *b.Env
-		env.Out = &buf
-		env.TG = true
-		env.UI = &tgUI{b: b, chat: chat, out: &buf, msg: msg}
-		cctx, cancel := context.WithTimeout(ctx, 30*time.Minute)
-		defer cancel()
-		if err := core.Exec(cctx, &env, c, args); err != nil {
-			fmt.Fprintf(&buf, "\nОшибка: %v", err)
-		}
-		target := msg
-		if u := env.UI.(*tgUI); u.msg != 0 {
-			target = u.msg
-		}
-		b.showResult(ctx, chat, target, buf.String(), back)
-	}()
 }
 
 // tgUI реализует core.UI кнопками.
@@ -472,7 +385,7 @@ func (u *tgUI) Choose(ctx context.Context, prompt string, opts []core.Choice) (s
 
 // Confirm — отдельный шаг с явной кнопкой, на которой написано, что будет сделано.
 func (u *tgUI) Confirm(ctx context.Context, prompt, token string) (bool, error) {
-	id, err := u.ask(ctx, prompt, []core.Choice{{ID: "yes", Label: "Да, выполнить для " + token, Danger: true}})
+	id, err := u.ask(ctx, prompt, []core.Choice{{ID: "yes", Label: "Да, выполнить", Danger: true}})
 	if err != nil {
 		return false, nil
 	}

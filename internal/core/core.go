@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"sort"
+	"strings"
 
 	"github.com/OWNER/router-toolkit/internal/config"
 )
@@ -17,6 +18,34 @@ type Env struct {
 	Out io.Writer
 	UI  UI   // интерактив: CLIUI, Telegram или NoUI
 	TG  bool // команда выполняется из Telegram-бота: вывод не обрезаем, бот сам разобьёт на страницы
+	// Flags — служебные пометки результата для бота (nil в CLI).
+	Flags *OutFlags
+}
+
+// OutFlags: команда сообщает боту, как показывать её вывод.
+type OutFlags struct {
+	HTML    bool        // вывод — HTML (каждая строка самодостаточна, значения экранированы)
+	Buttons [][2]string // доп. кнопки под результатом: {подпись, callback_data}
+}
+
+// SetHTML помечает вывод как HTML (только в Telegram).
+func (e *Env) SetHTML() {
+	if e.Flags != nil {
+		e.Flags.HTML = true
+	}
+}
+
+// AddButton добавляет кнопку под результатом (только в Telegram).
+func (e *Env) AddButton(label, data string) {
+	if e.Flags != nil {
+		e.Flags.Buttons = append(e.Flags.Buttons, [2]string{label, data})
+	}
+}
+
+// Input описывает команду, которой нужен текстовый аргумент: бот спросит его сообщением.
+type Input struct {
+	Prompt string   // «Пришлите путь, например show/ip/hotspot»
+	Quick  []string // быстрые варианты кнопками (значения аргумента)
 }
 
 // Command — подкоманда CLI (и команда Telegram-бота, если TG=true).
@@ -27,6 +56,9 @@ type Command struct {
 	Admin bool   // опасная операция: требует подтверждения
 	Menu  string // раздел меню бота (кнопка), пусто = только через /команду
 	Label string // короткая подпись кнопки в боте (без синтаксиса команд и пометок вида [cli-doc]); пусто = Help
+	Warn  string // предупреждение под вопросом подтверждения (для Admin-команд)
+	Raw   bool   // понимает аргумент --raw (сырой ответ); бот добавит кнопку «Сырой ответ»
+	Input *Input // нужен текстовый аргумент: бот попросит прислать его
 	Run   func(ctx context.Context, env *Env, args []string) error
 }
 
@@ -75,7 +107,7 @@ func Find(mod, cmd string) (*Command, error) {
 // для Admin-команд сначала обязательное подтверждение через UI.
 func Exec(ctx context.Context, env *Env, c *Command, args []string) error {
 	if c.Admin {
-		ok, err := env.UI.Confirm(ctx, "⚠️ Опасная операция: "+c.Help, c.Name)
+		ok, err := env.UI.Confirm(ctx, ConfirmText(c), c.Name)
 		if err != nil {
 			return err
 		}
@@ -84,4 +116,29 @@ func Exec(ctx context.Context, env *Env, c *Command, args []string) error {
 		}
 	}
 	return c.Run(ctx, env, args)
+}
+
+// Title — человеческое название команды для текстов пользователю: Label, иначе Help без
+// пометок в квадратных скобках и без «хвоста» с синтаксисом после двоеточия.
+func (c Command) Title() string {
+	t := c.Label
+	if t == "" {
+		t = c.Help
+		if i := strings.Index(t, " ["); i > 0 {
+			t = t[:i]
+		}
+		if i := strings.Index(t, ":"); i > 0 {
+			t = t[:i]
+		}
+	}
+	return strings.TrimSpace(t)
+}
+
+// ConfirmText — текст вопроса подтверждения для пользователя (без синтаксиса команд).
+func ConfirmText(c *Command) string {
+	t := "⚠️ Подтвердите действие: " + c.Title()
+	if c.Warn != "" {
+		t += "\n\n" + c.Warn
+	}
+	return t
 }

@@ -38,29 +38,44 @@ type Feature struct {
 	Custom string // особый способ (фоновый процесс RCI): "log" | "components"
 	CLI    string // ndmc для изменений; %s — аргумент
 	Danger bool
+	Warn   string // предупреждение в вопросе подтверждения
 	Ev     Evidence
 }
 
+// Названия разделов меню бота (см. docs/BOT.md). Основные — для обычного пользователя,
+// «Для опытных» — всё, что повторяет внутренности RCI.
+const (
+	MenuNet      = "🌐 Интернет"
+	MenuRemote   = "🔓 Удалённый доступ"
+	MenuStorage  = "💾 Флешка"
+	MenuApps     = "📦 Приложения"
+	MenuService  = "⚙️ Обслуживание"
+	MenuAdvanced = "🛠 Для опытных"
+)
+
 var Features = []Feature{
-	{ID: "version", Label: "Модель и версия", Menu: "📊 Система", Title: "Модель и версия прошивки", Path: "show/version", Ev: UsedByOthers},
-	{ID: "system", Label: "CPU, память, аптайм", Menu: "📊 Система", Title: "CPU, память, swap, аптайм", Path: "show/system", Ev: Documented},
-	{ID: "processes", Label: "Процессы NDMS", Menu: "📊 Система", Title: "Процессы NDMS", Path: "show/processes", Ev: Documented},
-	{ID: "log", Label: "Системный журнал", Menu: "📜 Журнал", Title: "Системный журнал (последние записи)", Custom: "log", Ev: OnHardware},
-	{ID: "ifaces", Label: "Интерфейсы", Menu: "🌐 Интернет", Title: "Интерфейсы", Path: "show/interface", Ev: UsedByOthers},
-	{ID: "wans", Label: "WAN-подключения", Menu: "🌐 Интернет", Title: "WAN-подключения", Path: "show/wans", Ev: UsedByOthers},
-	{ID: "internet", Label: "Статус интернета", Menu: "🌐 Интернет", Title: "Статус интернета", Path: "show/internet/status", Ev: Documented},
-	{ID: "routes", Label: "Таблица маршрутов", Menu: "🌐 Интернет", Title: "Таблица маршрутов", Path: "show/ip/route", Ev: Documented},
-	{ID: "clients", Label: "Устройства в сети", Menu: "👥 Клиенты", Title: "Устройства в сети (hotspot)", Path: "show/ip/hotspot", Ev: Documented},
-	{ID: "dhcp", Label: "Аренды DHCP", Menu: "👥 Клиенты", Title: "Аренды DHCP", Path: "show/ip/dhcp/bindings", Ev: Documented},
-	{ID: "wifi", Label: "Wi-Fi клиенты", Menu: "📶 Wi-Fi", Title: "Подключённые Wi-Fi клиенты", Path: "show/associations", Ev: Documented},
-	{ID: "nat", Label: "NAT и проброс портов", Menu: "🔀 Правила", Title: "NAT / проброс портов", Path: "show/ip/nat", Ev: Documented},
-	{ID: "upnp", Label: "UPnP-пробросы", Menu: "🔀 Правила", Title: "UPnP-пробросы", Path: "show/upnp/redirect", Ev: Documented},
-	{ID: "usb", Label: "USB-устройства", Menu: "💾 Накопители", Title: "USB-устройства (NDMS)", Path: "show/usb", Ev: Documented},
-	{ID: "components", Label: "Компоненты и обновления", Menu: "⬆️ Обновления", Title: "Компоненты и обновления", Custom: "components", Ev: OnHardware},
-	{ID: "reboot", Label: "Перезагрузить роутер", Menu: "📊 Система", Title: "Перезагрузить роутер", CLI: "system reboot", Danger: true, Ev: Documented},
-	{ID: "save", Label: "Сохранить конфигурацию", Menu: "📊 Система", Title: "Сохранить конфигурацию", CLI: "system configuration save", Ev: UsedByOthers},
-	{ID: "iface_up", Label: "Включить интерфейс", Menu: "🌐 Интернет", Title: "Включить интерфейс: iface_up <id>", CLI: "interface %s up", Danger: true, Ev: Documented},
-	{ID: "iface_down", Label: "Выключить интерфейс", Menu: "🌐 Интернет", Title: "Выключить интерфейс: iface_down <id>", CLI: "interface %s down", Danger: true, Ev: Unverified},
+	{ID: "version", Label: "Модель и версии", Menu: MenuService, Title: "Модель и версия прошивки", Path: "show/version", Ev: UsedByOthers},
+	{ID: "system", Label: "Нагрузка и память", Menu: MenuAdvanced, Title: "CPU, память, swap, аптайм", Path: "show/system", Ev: Documented},
+	{ID: "processes", Label: "Процессы роутера", Menu: MenuAdvanced, Title: "Процессы NDMS", Path: "show/processes", Ev: Documented},
+	{ID: "log", Label: "Полный журнал", Menu: MenuAdvanced, Title: "Системный журнал (последние записи)", Custom: "log", Ev: OnHardware},
+	{ID: "events", Label: "Важные события", Menu: MenuService, Title: "Важные события журнала", Custom: "events", Ev: Unverified},
+	{ID: "ifaces", Label: "Интерфейсы", Menu: MenuAdvanced, Title: "Интерфейсы", Path: "show/interface", Ev: UsedByOthers},
+	{ID: "wans", Label: "Подключение к провайдеру", Menu: MenuNet, Title: "WAN-подключения", Path: "show/wans", Ev: UsedByOthers},
+	{ID: "internet", Label: "Состояние интернета", Menu: MenuNet, Title: "Статус интернета", Path: "show/internet/status", Ev: Documented},
+	{ID: "routes", Label: "Таблица маршрутов", Menu: MenuAdvanced, Title: "Таблица маршрутов", Path: "show/ip/route", Ev: Documented},
+	{ID: "clients", Label: "Список клиентов", Menu: MenuAdvanced, Title: "Устройства в сети (hotspot)", Path: "show/ip/hotspot", Ev: Documented},
+	{ID: "dhcp", Label: "Аренды DHCP", Menu: MenuAdvanced, Title: "Аренды DHCP", Path: "show/ip/dhcp/bindings", Ev: Documented},
+	{ID: "wifi", Label: "Wi-Fi клиенты", Menu: MenuAdvanced, Title: "Подключённые Wi-Fi клиенты", Path: "show/associations", Ev: Documented},
+	{ID: "nat", Label: "NAT и проброс портов", Menu: MenuAdvanced, Title: "NAT / проброс портов", Path: "show/ip/nat", Ev: Documented},
+	{ID: "upnp", Label: "UPnP-пробросы", Menu: MenuAdvanced, Title: "UPnP-пробросы", Path: "show/upnp/redirect", Ev: Documented},
+	{ID: "usb", Label: "USB-устройства", Menu: MenuStorage, Title: "USB-устройства (NDMS)", Path: "show/usb", Ev: Documented},
+	{ID: "components", Label: "Компоненты прошивки", Menu: MenuApps, Title: "Компоненты и обновления", Custom: "components", Ev: OnHardware},
+	{ID: "fwcheck", Label: "Обновление прошивки", Menu: MenuService, Title: "Проверка обновлений прошивки", Custom: "fwcheck", Ev: Unverified},
+	{ID: "reboot", Label: "Перезагрузить роутер", Menu: MenuService, Title: "Перезагрузить роутер", CLI: "system reboot", Danger: true, Ev: Documented,
+		Warn: "Роутер перезагрузится, интернет и бот пропадут минуты на 2."},
+	{ID: "save", Label: "Сохранить настройки", Menu: MenuService, Title: "Сохранить конфигурацию", CLI: "system configuration save", Ev: UsedByOthers},
+	{ID: "iface_up", Label: "Включить интерфейс", Menu: "", Title: "Включить интерфейс", CLI: "interface %s up", Danger: true, Ev: Documented},
+	{ID: "iface_down", Label: "Выключить интерфейс", Menu: "", Title: "Выключить интерфейс", CLI: "interface %s down", Danger: true, Ev: Unverified},
 }
 
 // Ndmc выполняет команду CLI NDMS (ndmc есть в прошивке Keenetic; используется Flashkeen и др.).
@@ -68,7 +83,7 @@ func Ndmc(ctx context.Context, cmd string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, "ndmc", "-c", cmd).CombinedOutput()
-	return string(out), err
+	return textx.CleanCLI(string(out)), err
 }
 
 // Pretty превращает JSON RCI в компактный текст «ключ: значение»,

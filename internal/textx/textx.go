@@ -143,3 +143,15 @@ func Paginate(s string, maxRunes, maxLines int) []string {
 	flush()
 	return pages
 }
+
+var strayRe = regexp.MustCompile(`\[(?:[0-9;]*[Km])`)
+
+// CleanCLI чистит вывод ndmc/CLI: ESC-последовательности (в т.ч. «\x1b[K»), «\r», а также
+// «осиротевшие» хвосты вида «[K» / «[0m», которые остаются, если ESC потерялся по дороге.
+func CleanCLI(s string) string {
+	s = strings.ReplaceAll(s, "\r\n", "\n")
+	s = StripEscapes(s)
+	s = strayRe.ReplaceAllString(s, "")
+	s = strings.ReplaceAll(s, "\r", "")
+	return strings.TrimSpace(StripControls(s))
+}

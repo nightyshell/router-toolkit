@@ -70,3 +70,17 @@ func TestPaginate(t *testing.T) {
 		t.Fatal(p)
 	}
 }
+
+func TestCleanCLI(t *testing.T) {
+	in := "\x1b[KCore::System::StartupConfig: Saving (cli).\x1b[K\r\n"
+	if got := CleanCLI(in); got != "Core::System::StartupConfig: Saving (cli)." {
+		t.Fatalf("%q", got)
+	}
+	// ESC потерян: остались «[K»
+	if got := CleanCLI("[KCore::System: Saving.[K"); got != "Core::System: Saving." {
+		t.Fatalf("%q", got)
+	}
+	if got := CleanCLI("\x1b[1;32mOK\x1b[0m"); got != "OK" {
+		t.Fatalf("%q", got)
+	}
+}

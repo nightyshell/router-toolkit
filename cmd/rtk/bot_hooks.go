@@ -9,7 +9,7 @@ import (
 )
 
 // botHooks — функции для мастеров бота. Реализации remote подключаются в bot_hooks_remote.go.
-func botHooks(env *core.Env) tgbot.Hooks {
+func botHooks(env *core.Env, route func() string) tgbot.Hooks {
 	h := tgbot.Hooks{
 		Rename: func(name string) error {
 			name = setup.CleanName(name)
@@ -20,6 +20,7 @@ func botHooks(env *core.Env) tgbot.Hooks {
 		},
 	}
 	fillRemoteHooks(&h, env)
+	fillUIHooks(&h, env, route)
 	return h
 }
 

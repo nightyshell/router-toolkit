@@ -5,11 +5,7 @@ package main
 import (
 	"context"
 	"errors"
-	"log"
-	"os"
 	"strconv"
-	"strings"
-	"time"
 
 	"github.com/OWNER/router-toolkit/internal/core"
 	"github.com/OWNER/router-toolkit/internal/tgbot"
@@ -41,6 +37,7 @@ func (tgMod) Start(ctx context.Context, env *core.Env) error {
 	if err != nil {
 		return err
 	}
+	startMonitor(ctx, env, b)
 	return b.Run(ctx)
 }
 
@@ -61,29 +58,7 @@ func newBot(ctx context.Context, env *core.Env) (*tgbot.Bot, error) {
 	b := &tgbot.Bot{Token: tok, Allowed: allowed, Routes: tgRoutes(ctx, env), Env: env}
 	b.Status = func(c context.Context) string { return statusText(c, env, b.Route()) }
 	b.OnReady = func(route string) { writeReady(env, route) }
-	b.Hooks = botHooks(env)
+	b.Hooks = botHooks(env, b.Route)
+	b.StatePath = env.Cfg.Str("state.bot_file", "/opt/var/run/rtk-bot-state.json")
 	return b, nil
-}
-
-// readyFile — отметка «демон опрашивает Telegram»; по ней rtk setup проверяет запуск.
-func readyFile(env *core.Env) string {
-	return env.Cfg.Str("state.ready_file", "/opt/var/run/rtk-bot.ready")
-}
-
-func writeReady(env *core.Env, route string) {
-	p := readyFile(env)
-	if err := os.WriteFile(p, []byte(route+"\n"), 0o644); err != nil {
-		log.Printf("ready-файл %s: %v", p, err)
-	}
-}
-
-// readReady: маршрут и признак «отметка свежее since» (since нулевое — любая).
-func readReady(env *core.Env, since time.Time) (string, bool) {
-	p := readyFile(env)
-	st, err := os.Stat(p)
-	if err != nil || st.ModTime().Before(since) {
-		return "", false
-	}
-	b, _ := os.ReadFile(p)
-	return strings.TrimSpace(string(b)), true
 }

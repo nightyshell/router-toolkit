@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"html"
 	"log"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -28,7 +30,10 @@ type chatState struct {
 	pages    []string // страницы последнего длинного ответа
 	page     int
 	pageBack string // callback «назад» со страницы
-	await    string // ждём текст: "rename"
+	await    string // ждём текст: rename | arg:<команда> | pkgi | pkgr | devname:<n> | wpw:<n>
+	html     bool   // текущий результат — HTML
+	extra    [][]button
+	kbGone   bool // старая reply-клавиатура уже убрана в этом запуске
 }
 
 func (b *Bot) state(chat int64) *chatState {
@@ -58,15 +63,28 @@ func markup(rows [][]button) string {
 const noID = -1
 
 func (b *Bot) sendNew(ctx context.Context, chat int64, text string, rows [][]button) int64 {
+	return b.sendNewMode(ctx, chat, text, rows, false)
+}
+
+func (b *Bot) sendNewMode(ctx context.Context, chat int64, text string, rows [][]button, html bool) int64 {
 	text = prepText(text)
 	v := url.Values{"chat_id": {strconv.FormatInt(chat, 10)}, "text": {text}}
+	if html {
+		v.Set("parse_mode", "HTML")
+	}
 	if len(rows) > 0 {
 		v.Set("reply_markup", markup(rows))
 	}
 	var m struct {
 		MessageID int64 `json:"message_id"`
 	}
-	if err := b.api(ctx, "sendMessage", v, &m); err != nil {
+	err := b.api(ctx, "sendMessage", v, &m)
+	if err != nil && html && isParseErr(err) {
+		v.Del("parse_mode")
+		v.Set("text", prepText(stripTags(text)))
+		err = b.api(ctx, "sendMessage", v, &m)
+	}
+	if err != nil {
 		log.Printf("tg sendMessage: %v", err)
 		return 0
 	}
@@ -88,25 +106,47 @@ func prepText(text string) string {
 	return text
 }
 
-// show показывает экран: редактирует сообщение msg (если msg != 0), иначе шлёт новое.
+// show показывает экран: редактирует сообщение msg (если msg > 0), иначе шлёт новое.
 // Если редактирование невозможно (сообщение удалено/устарело) — шлёт новое.
 func (b *Bot) show(ctx context.Context, chat, msg int64, text string, rows [][]button) int64 {
+	return b.showMode(ctx, chat, msg, text, rows, false)
+}
+
+var tagRe = regexp.MustCompile(`<[^>]*>`)
+
+// stripTags превращает HTML-текст в простой (запасной путь, если Telegram не принял разметку).
+func stripTags(s string) string { return html.UnescapeString(tagRe.ReplaceAllString(s, "")) }
+
+func isParseErr(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "parse entities")
+}
+
+// showMode — как show; asHTML включает parse_mode=HTML (значения в text должны быть экранированы).
+func (b *Bot) showMode(ctx context.Context, chat, msg int64, text string, rows [][]button, asHTML bool) int64 {
 	text = prepText(text)
 	if msg > 0 {
 		v := url.Values{
 			"chat_id": {strconv.FormatInt(chat, 10)}, "message_id": {strconv.FormatInt(msg, 10)},
 			"text": {text}, "reply_markup": {markup(rows)},
 		}
+		if asHTML {
+			v.Set("parse_mode", "HTML")
+		}
 		err := b.api(ctx, "editMessageText", v, nil)
+		if err != nil && asHTML && isParseErr(err) {
+			v.Del("parse_mode")
+			v.Set("text", prepText(stripTags(text)))
+			err = b.api(ctx, "editMessageText", v, nil)
+		}
 		if err == nil || strings.Contains(err.Error(), "message is not modified") {
-			b.state(chat).panel = msg
+			b.setPanel(chat, msg)
 			return msg
 		}
 		log.Printf("tg editMessageText: %v", err)
 	}
-	id := b.sendNew(ctx, chat, text, rows)
+	id := b.sendNewMode(ctx, chat, text, rows, asHTML)
 	if id != 0 {
-		b.state(chat).panel = id
+		b.setPanel(chat, id)
 	}
 	return id
 }
@@ -141,49 +181,49 @@ func ButtonLabel(c *core.Command) string {
 	return prefix + textx.TruncRunes(l, labelMax)
 }
 
-var menuOrder = []string{
-	"📊 Система", "🌐 Интернет", "👥 Клиенты", "📶 Wi-Fi", "🔀 Правила", "💾 Накопители",
-	"⬆️ Обновления", "📜 Журнал", "📦 Пакеты", "🔓 Удалённый доступ", "🛡 Обход/WARP", "🧭 Диагностика",
+// Главное меню — задачи, а не внутренности RCI. Кнопка раздела показывается, если в нём есть пункты.
+type mainItem struct{ Title, Data, Section string }
+
+var mainMenu = []mainItem{
+	{"📟 Статус", "status:", ""},
+	{"👥 Устройства", "dv:", ""},
+	{"📶 Wi-Fi", "wl:", ""},
+	{"🌐 Интернет", "m:🌐 Интернет", "🌐 Интернет"},
+	{"🔓 Удалённый доступ", "m:🔓 Удалённый доступ", "🔓 Удалённый доступ"},
+	{"💾 Флешка", "m:💾 Флешка", "💾 Флешка"},
+	{"📦 Приложения", "m:📦 Приложения", "📦 Приложения"},
+	{"⚙️ Обслуживание", "m:⚙️ Обслуживание", "⚙️ Обслуживание"},
+	{"🛠 Для опытных", "m:🛠 Для опытных", "🛠 Для опытных"},
 }
 
-func orderedMenus() []string {
-	m := menus()
-	var out []string
-	seen := map[string]bool{}
-	for _, n := range menuOrder {
-		if _, ok := m[n]; ok {
-			out = append(out, n)
-			seen[n] = true
-		}
+func (b *Bot) menuItemShown(it mainItem) bool {
+	switch it.Data {
+	case "dv:":
+		return b.Hooks.Devices != nil
+	case "wl:":
+		return b.Hooks.Wifi != nil
+	case "status:":
+		return true
 	}
-	var rest []string
-	for n := range m {
-		if !seen[n] {
-			rest = append(rest, n)
-		}
-	}
-	// стабильный порядок для неизвестных разделов
-	for i := 0; i < len(rest); i++ {
-		for j := i + 1; j < len(rest); j++ {
-			if rest[j] < rest[i] {
-				rest[i], rest[j] = rest[j], rest[i]
-			}
-		}
-	}
-	return append(out, rest...)
+	return len(sectionItems(it.Section)) > 0 || b.sectionExtras(it.Section) > 0
 }
 
-func (b *Bot) menuScreen() (string, [][]button) {
-	names := orderedMenus()
+func (b *Bot) menuScreen(hint string) (string, [][]button) {
 	var rows [][]button
-	for i := 0; i < len(names); i += 2 {
-		row := []button{{names[i], "m:" + names[i]}}
-		if i+1 < len(names) {
-			row = append(row, button{names[i+1], "m:" + names[i+1]})
+	var row []button
+	for _, it := range mainMenu {
+		if !b.menuItemShown(it) {
+			continue
 		}
+		row = append(row, button{it.Title, it.Data})
+		if len(row) == 2 {
+			rows = append(rows, row)
+			row = nil
+		}
+	}
+	if len(row) > 0 {
 		rows = append(rows, row)
 	}
-	rows = append(rows, []button{{"📟 Статус", "status:"}})
 	name := ""
 	if b.Env != nil && b.Env.Cfg != nil {
 		name = b.Env.Cfg.Str("router.name", "")
@@ -191,6 +231,9 @@ func (b *Bot) menuScreen() (string, [][]button) {
 	title := "Главное меню"
 	if name != "" {
 		title = "Главное меню — «" + name + "»"
+	}
+	if hint != "" {
+		title += "\n\n" + hint
 	}
 	return title, rows
 }
@@ -217,15 +260,52 @@ func sectionItems(sec string) []struct {
 	return out
 }
 
+// sectionExtras — число особых (не из Command) пунктов раздела.
+func (b *Bot) sectionExtras(sec string) int {
+	n := 0
+	for _, r := range b.extraRows(sec) {
+		n += len(r)
+	}
+	return n
+}
+
+// extraRows — пункты раздела, которые открывают мастера бота.
+func (b *Bot) extraRows(sec string) [][]button {
+	var rows [][]button
+	h := b.Hooks
+	switch sec {
+	case "📦 Приложения":
+		if h.PkgCatalog != nil {
+			rows = append(rows, []button{{"⭐ Популярные приложения", "w:ka:"}})
+		}
+		if h.PkgFind != nil {
+			rows = append(rows, []button{{"🔎 Найти и установить", "w:pi:"}})
+		}
+		if h.PkgInstalled != nil {
+			rows = append(rows, []button{{"🗑 Удалить пакет", "w:pr:"}})
+		}
+	case "⚙️ Обслуживание":
+		if h.Rename != nil {
+			rows = append(rows, []button{{"✏️ Имя роутера", "rn:"}})
+		}
+		if h.Notify != nil {
+			rows = append(rows, []button{{"🔔 Уведомления", "w:nf:"}})
+		}
+	case "🛠 Для опытных":
+		if h.Ifaces != nil && h.IfaceSet != nil {
+			rows = append(rows, []button{{"🔌 Включить интерфейс", "w:iu:"}, {"⛔️ Выключить интерфейс", "w:id:"}})
+		}
+	}
+	return rows
+}
+
 func (b *Bot) sectionScreen(sec string) (string, [][]button) {
 	var rows [][]button
 	for _, it := range sectionItems(sec) {
 		c := it.Cmd
 		rows = append(rows, []button{{ButtonLabel(&c), "c:" + it.Key}})
 	}
-	if sec == "📊 Система" && b.Hooks.Rename != nil {
-		rows = append(rows, []button{{"✏️ Имя роутера", "rn:"}})
-	}
+	rows = append(rows, b.extraRows(sec)...)
 	rows = append(rows, []button{{"⬅️ Меню", "home:"}})
 	return sec, rows
 }
@@ -242,6 +322,7 @@ func (b *Bot) pageRows(st *chatState) [][]button {
 		nav = append(nav, button{"▶", "pg:" + strconv.Itoa(st.page+1)})
 	}
 	rows := [][]button{nav}
+	rows = append(rows, st.extra...)
 	back := []button{}
 	if st.pageBack != "" {
 		back = append(back, button{"◀ Назад", st.pageBack})
@@ -250,25 +331,35 @@ func (b *Bot) pageRows(st *chatState) [][]button {
 	return append(rows, back)
 }
 
-// showResult показывает результат команды: короткий — на экране, длинный — постранично.
+// resOpt — как показать результат команды.
+type resOpt struct {
+	HTML  bool
+	Extra [][]button // доп. кнопки (сырой ответ, «все», подробности)
+}
+
 func (b *Bot) showResult(ctx context.Context, chat, msg int64, text, back string) {
+	b.showResultO(ctx, chat, msg, text, back, resOpt{})
+}
+
+// showResultO показывает результат команды: короткий — на экране, длинный — постранично.
+func (b *Bot) showResultO(ctx context.Context, chat, msg int64, text, back string, o resOpt) {
 	st := b.state(chat)
 	pages := textx.Paginate(strings.TrimRight(text, "\n"), pageRunes, pageLines)
 	if len(pages) == 1 {
-		rows := [][]button{}
+		rows := append([][]button{}, o.Extra...)
 		row := []button{}
 		if back != "" {
 			row = append(row, button{"◀ Назад", back})
 		}
 		row = append(row, button{"⬅️ Меню", "home:"})
 		rows = append(rows, row)
-		b.show(ctx, chat, msg, pages[0], rows)
+		b.showMode(ctx, chat, msg, pages[0], rows, o.HTML)
 		return
 	}
 	b.mu.Lock()
-	st.pages, st.page, st.pageBack = pages, 0, back
+	st.pages, st.page, st.pageBack, st.html, st.extra = pages, 0, back, o.HTML, o.Extra
 	b.mu.Unlock()
-	b.show(ctx, chat, msg, pages[0], b.pageRows(st))
+	b.showMode(ctx, chat, msg, pages[0], b.pageRows(st), o.HTML)
 }
 
 func (b *Bot) showPage(ctx context.Context, chat, msg int64, n int) {
@@ -280,6 +371,7 @@ func (b *Bot) showPage(ctx context.Context, chat, msg int64, n int) {
 	}
 	st.page = n
 	txt := st.pages[n]
+	asHTML := st.html
 	b.mu.Unlock()
-	b.show(ctx, chat, msg, txt, b.pageRows(st))
+	b.showMode(ctx, chat, msg, txt, b.pageRows(st), asHTML)
 }

@@ -1,0 +1,276 @@
+package tgbot
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"log"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// «Одно живое меню»: у чата ровно одно сообщение-экран. Его id хранится в памяти и в файле
+// состояния (переживает перезапуск демона). Текст пользователя и /menu удаляют старое меню и
+// присылают одно новое — сообщения-меню не копятся.
+
+const defaultKBNoticeDelay = 3 * time.Second
+
+type stateFile struct {
+	Panels map[string]int64 `json:"panels"`
+}
+
+func (b *Bot) loadState() {
+	if b.StatePath == "" {
+		return
+	}
+	data, err := os.ReadFile(b.StatePath)
+	if err != nil {
+		return
+	}
+	var sf stateFile
+	if json.Unmarshal(data, &sf) != nil {
+		return
+	}
+	for k, id := range sf.Panels {
+		if chat, err := strconv.ParseInt(k, 10, 64); err == nil && id > 0 {
+			st := b.state(chat)
+			b.mu.Lock()
+			if st.panel == 0 {
+				st.panel = id
+			}
+			b.mu.Unlock()
+		}
+	}
+}
+
+func (b *Bot) saveState() {
+	if b.StatePath == "" {
+		return
+	}
+	sf := stateFile{Panels: map[string]int64{}}
+	b.mu.Lock()
+	for chat, st := range b.chats {
+		if st.panel > 0 {
+			sf.Panels[strconv.FormatInt(chat, 10)] = st.panel
+		}
+	}
+	b.mu.Unlock()
+	data, _ := json.Marshal(sf)
+	tmp := b.StatePath + ".tmp"
+	if err := os.MkdirAll(filepath.Dir(b.StatePath), 0o755); err == nil {
+		if err := os.WriteFile(tmp, data, 0o600); err == nil {
+			if err := os.Rename(tmp, b.StatePath); err != nil {
+				log.Printf("tg: файл состояния: %v", err)
+			}
+		}
+	}
+}
+
+// setPanel запоминает сообщение-экран чата.
+func (b *Bot) setPanel(chat, id int64) {
+	st := b.state(chat)
+	b.mu.Lock()
+	changed := st.panel != id
+	st.panel = id
+	b.mu.Unlock()
+	if changed && id > 0 {
+		b.saveState()
+	}
+}
+
+func (b *Bot) panelOf(chat int64) int64 {
+	st := b.state(chat)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return st.panel
+}
+
+// deleteMsg удаляет сообщение; любые ошибки (старше 48 ч, уже удалено, нет прав) игнорируются.
+func (b *Bot) deleteMsg(ctx context.Context, chat, id int64) {
+	if id <= 0 {
+		return
+	}
+	_ = b.api(ctx, "deleteMessage", url.Values{
+		"chat_id": {strconv.FormatInt(chat, 10)}, "message_id": {strconv.FormatInt(id, 10)},
+	}, nil)
+}
+
+// liveMenu присылает ОДНО новое главное меню и удаляет прежнее. hint — подсказка внутри меню.
+func (b *Bot) liveMenu(ctx context.Context, chat int64, hint string) {
+	old := b.panelOf(chat)
+	t, rows := b.menuScreen(hint)
+	id := b.sendNew(ctx, chat, t, rows)
+	if id == 0 {
+		return
+	}
+	b.setPanel(chat, id)
+	if old > 0 && id > 0 && old != id {
+		b.deleteMsg(ctx, chat, old)
+	}
+}
+
+// adoptPanel: нажатие пришло с сообщения msg. Если это не запомненное меню, старое удаляем:
+// рабочим становится то, с которым работает пользователь.
+func (b *Bot) adoptPanel(ctx context.Context, chat, msg int64) {
+	old := b.panelOf(chat)
+	if msg <= 0 || old == msg {
+		return
+	}
+	b.setPanel(chat, msg)
+	if old > 0 {
+		b.deleteMsg(ctx, chat, old)
+	}
+}
+
+// removeKeyboard убирает «залипшую» reply-клавиатуру прежнего бота на этом токене.
+// remove_keyboard можно отправить только отдельным сообщением (одно reply_markup на сообщение),
+// поэтому шлём короткое служебное и удаляем его через пару секунд.
+func (b *Bot) removeKeyboard(ctx context.Context, chat int64) {
+	st := b.state(chat)
+	b.mu.Lock()
+	st.kbGone = true
+	b.mu.Unlock()
+	var m struct {
+		MessageID int64 `json:"message_id"`
+	}
+	err := b.api(ctx, "sendMessage", url.Values{
+		"chat_id": {strconv.FormatInt(chat, 10)}, "text": {"🔄 Обновляю панель управления…"},
+		"reply_markup": {`{"remove_keyboard":true}`},
+	}, &m)
+	if err != nil {
+		log.Printf("tg remove_keyboard: %v", err)
+		return
+	}
+	if m.MessageID <= 0 {
+		return
+	}
+	d := b.KBNoticeDelay
+	if d == 0 {
+		d = defaultKBNoticeDelay
+	}
+	if d < 0 {
+		b.deleteMsg(ctx, chat, m.MessageID)
+		return
+	}
+	time.AfterFunc(d, func() { b.deleteMsg(context.Background(), chat, m.MessageID) })
+}
+
+func (b *Bot) kbRemoved(chat int64) bool {
+	st := b.state(chat)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return st.kbGone
+}
+
+// initTelegram: один раз после выбора маршрута. Снимаем webhook (он блокирует getUpdates, ошибка 409),
+// задаём команды и кнопку меню. Любые ошибки некритичны.
+func (b *Bot) initTelegram(ctx context.Context) {
+	var wh struct {
+		URL string `json:"url"`
+	}
+	if err := b.api(ctx, "getWebhookInfo", url.Values{}, &wh); err == nil && wh.URL != "" {
+		log.Printf("tg: найден webhook, снимаю (он мешает getUpdates)")
+		if err := b.api(ctx, "deleteWebhook", url.Values{}, nil); err != nil {
+			log.Printf("tg deleteWebhook: %v", err)
+		}
+	}
+	cmds, _ := json.Marshal([]map[string]string{
+		{"command": "start", "description": "Главное меню"},
+		{"command": "menu", "description": "Показать меню"},
+		{"command": "status", "description": "Статус роутера"},
+	})
+	if err := b.api(ctx, "setMyCommands", url.Values{"commands": {string(cmds)}}, nil); err != nil {
+		log.Printf("tg setMyCommands: %v", err)
+	}
+	if err := b.api(ctx, "setChatMenuButton", url.Values{"menu_button": {`{"type":"commands"}`}}, nil); err != nil {
+		log.Printf("tg setChatMenuButton: %v", err)
+	}
+}
+
+// Notify отправляет уведомление всем разрешённым пользователям (отдельным сообщением с кнопкой меню).
+// Возвращает ошибку, если не удалось доставить никому (нет связи с Telegram) — вызывающий повторит позже.
+func (b *Bot) Notify(ctx context.Context, text string) error {
+	if b.httpc() == nil {
+		return errors.New("нет связи с Telegram")
+	}
+	var last error
+	okAny := false
+	for id := range b.Allowed {
+		v := url.Values{"chat_id": {strconv.FormatInt(id, 10)}, "text": {prepText(text)}, "parse_mode": {"HTML"},
+			"reply_markup": {markup([][]button{{{"📟 Открыть меню", "nm:"}}})}}
+		if err := b.api(ctx, "sendMessage", v, nil); err != nil {
+			last = err
+			continue
+		}
+		okAny = true
+	}
+	if !okAny && last != nil {
+		return last
+	}
+	return nil
+}
+
+// ---- входящий текст ----
+
+func isCommandText(t string) bool { return strings.HasPrefix(strings.TrimSpace(t), "/") }
+
+func (b *Bot) onText(ctx context.Context, chat, msgID int64, text string) {
+	st := b.state(chat)
+	b.mu.Lock()
+	await := st.await
+	b.mu.Unlock()
+	trim := strings.TrimSpace(text)
+
+	if await != "" && !isCommandText(trim) {
+		b.mu.Lock()
+		st.await = ""
+		b.mu.Unlock()
+		b.onAwaited(ctx, chat, msgID, await, text)
+		return
+	}
+	if isCommandText(trim) {
+		b.mu.Lock()
+		st.await = ""
+		b.mu.Unlock()
+	}
+	f := strings.Fields(text)
+	name := ""
+	if len(f) > 0 && strings.HasPrefix(f[0], "/") {
+		name = strings.TrimPrefix(strings.SplitN(f[0], "@", 2)[0], "/")
+	}
+	// старая клавиатура: на /start всегда, на любое другое первое сообщение после запуска демона — один раз
+	if name == "start" || !b.kbRemoved(chat) {
+		b.removeKeyboard(ctx, chat)
+	}
+	switch name {
+	case "":
+		// произвольный текст: удаляем его и подсказываем прямо в меню (отдельного сообщения нет)
+		b.deleteMsg(ctx, chat, msgID)
+		hint := "ℹ️ Я понимаю кнопки. Выберите раздел ниже."
+		if p := b.panelOf(chat); p > 0 {
+			t, rows := b.menuScreen(hint)
+			b.show(ctx, chat, p, t, rows)
+			return
+		}
+		b.liveMenu(ctx, chat, hint)
+		return
+	case "start", "menu":
+		b.deleteMsg(ctx, chat, msgID)
+		b.liveMenu(ctx, chat, "")
+		return
+	case "status":
+		b.deleteMsg(ctx, chat, msgID)
+		b.sendStatus(ctx, chat, b.panelOf(chat))
+		return
+	case "help":
+		b.deleteMsg(ctx, chat, msgID)
+		b.showResult(ctx, chat, b.panelOf(chat), helpText(), "")
+		return
+	}
+	b.deleteMsg(ctx, chat, msgID)
+	b.runCommand(ctx, chat, b.panelOf(chat), name, f[1:])
+}

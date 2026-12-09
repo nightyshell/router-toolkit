@@ -20,7 +20,7 @@ func (pkgMod) Start(context.Context, *core.Env) error { return nil }
 
 func (pkgMod) Commands() []core.Command {
 	return []core.Command{
-		{Name: "profiles", Label: "Наборы пакетов", Help: "наборы пакетов", TG: true, Menu: "📦 Пакеты", Run: func(ctx context.Context, env *core.Env, _ []string) error {
+		{Name: "profiles", Label: "Наборы пакетов", Help: "наборы пакетов", TG: true, Menu: "📦 Приложения", Run: func(ctx context.Context, env *core.Env, _ []string) error {
 			for _, p := range pkg.Profiles {
 				heavy := ""
 				if p.Heavy {
@@ -30,7 +30,7 @@ func (pkgMod) Commands() []core.Command {
 			}
 			return nil
 		}},
-		{Name: "profile", Label: "Установить набор", Help: "установить набор: profile storage", TG: true, Menu: "📦 Пакеты", Admin: true, Run: func(ctx context.Context, env *core.Env, a []string) error {
+		{Name: "profile", Label: "Установить набор", Help: "установить набор: profile storage", TG: true, Admin: true, Warn: "Пакеты будут скачаны и установлены на флешку.", Run: func(ctx context.Context, env *core.Env, a []string) error {
 			if len(a) == 0 {
 				return errors.New("укажите профиль")
 			}
@@ -44,17 +44,48 @@ func (pkgMod) Commands() []core.Command {
 			}
 			return fmt.Errorf("нет профиля %q", a[0])
 		}},
-		{Name: "install", Label: "Установить пакет", Help: "opkg install <пакеты>", TG: true, Menu: "📦 Пакеты", Admin: true, Run: func(ctx context.Context, env *core.Env, a []string) error {
+		{Name: "install", Label: "Установить пакет", Help: "install <пакеты>", TG: true, Admin: true, Run: func(ctx context.Context, env *core.Env, a []string) error {
 			return pkg.Install(ctx, env.Out, a...)
 		}},
-		{Name: "remove", Label: "Удалить пакет", Help: "opkg remove <пакеты>", TG: true, Menu: "📦 Пакеты", Admin: true, Run: func(ctx context.Context, env *core.Env, a []string) error {
+		{Name: "remove", Label: "Удалить пакет", Help: "remove <пакеты>", TG: true, Admin: true, Run: func(ctx context.Context, env *core.Env, a []string) error {
 			return pkg.Remove(ctx, env.Out, a...)
 		}},
-		{Name: "upgradable", Label: "Доступные обновления", Help: "что можно обновить", TG: true, Menu: "📦 Пакеты", Run: func(ctx context.Context, env *core.Env, a []string) error {
+		{Name: "upgradable", Label: "Что можно обновить", Help: "что можно обновить", TG: true, Menu: "📦 Приложения", Run: func(ctx context.Context, env *core.Env, a []string) error {
 			if err := pkg.Update(ctx, env.Out); err != nil {
 				return err
 			}
 			return pkg.Upgradable(ctx, env.Out)
 		}},
+		{Name: "installed", Label: "Установленные пакеты", Help: "установленные пакеты", TG: true, Menu: "📦 Приложения", Run: func(ctx context.Context, env *core.Env, a []string) error {
+			q := ""
+			if len(a) > 0 {
+				q = a[0]
+			}
+			list, err := pkg.Installed(ctx, q)
+			if err != nil {
+				return err
+			}
+			fmt.Fprintf(env.Out, "Установлено пакетов: %d\n\n", len(list))
+			for _, p := range list {
+				fmt.Fprintf(env.Out, "• %s %s\n", p.Name, p.Version)
+			}
+			return nil
+		}},
+		{Name: "update", Label: "Обновить списки пакетов", Help: "обновить списки пакетов", TG: true, Run: func(ctx context.Context, env *core.Env, a []string) error {
+			if err := pkg.Update(ctx, env.Out); err != nil {
+				return err
+			}
+			fmt.Fprintln(env.Out, "✅ Списки пакетов обновлены")
+			return nil
+		}},
+		{Name: "upgrade", Label: "Обновить все пакеты", Help: "обновить все пакеты", TG: true, Menu: "📦 Приложения", Admin: true,
+			Warn: "Будут скачаны и обновлены все пакеты Entware. Это может занять несколько минут; обновление может перезапустить службы.",
+			Run: func(ctx context.Context, env *core.Env, a []string) error {
+				if err := pkg.UpgradeAll(ctx, env.Out); err != nil {
+					return err
+				}
+				fmt.Fprintln(env.Out, "✅ Пакеты обновлены")
+				return nil
+			}},
 	}
 }

@@ -43,3 +43,15 @@ warp.dir = /opt/etc/rtk/warp
 # --- Накопители ---
 # каталог для тестовых файлов health-теста (по умолчанию точка монтирования флешки)
 storage.test_mb = 64
+
+# --- уведомления бота (v0.1.6) ---
+# notify.enabled  = true          # фоновый монитор целиком
+# notify.interval = 60s           # период проверки (минимум 15s)
+# notify.new = true               # новое устройство в сети
+# notify.net = true               # интернет пропал / вернулся
+# notify.storage = true           # ошибки флешки в журнале ядра
+# notify.resources = true         # мало памяти или места
+# notify.updated = true           # rtk обновился
+# notify.quiet = 23:00-07:00      # тихие часы (пусто = выкл)
+# state.bot_file = /opt/var/run/rtk-bot-state.json   # id сообщения-меню
+# state.known_file = /opt/etc/rtk/known-macs.txt     # известные MAC

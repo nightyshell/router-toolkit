@@ -1,0 +1,84 @@
+//go:build !no_tgbot
+
+package main
+
+import (
+	"context"
+	"log"
+	"time"
+
+	"github.com/OWNER/router-toolkit/internal/core"
+	"github.com/OWNER/router-toolkit/internal/keenetic"
+	"github.com/OWNER/router-toolkit/internal/monitor"
+	"github.com/OWNER/router-toolkit/internal/render"
+	"github.com/OWNER/router-toolkit/internal/storage"
+	"github.com/OWNER/router-toolkit/internal/tgbot"
+)
+
+// startMonitor запускает фоновые уведомления (раз в notify.interval, по умолчанию 60 с).
+// Выключается ключом notify.enabled = false; отдельные виды — notify.<вид> = false.
+func startMonitor(ctx context.Context, env *core.Env, b *tgbot.Bot) {
+	if !env.Cfg.Bool("notify.enabled", true) {
+		return
+	}
+	probes := monitor.Probes{
+		Hosts: func(context.Context) ([]monitor.Host, error) {
+			cl, err := hotspotClients()
+			if err != nil {
+				return nil, err
+			}
+			var out []monitor.Host
+			for _, c := range cl {
+				out = append(out, monitor.Host{MAC: c.MAC, Name: c.Name, IP: c.IP, Wifi: c.Wifi})
+			}
+			return out, nil
+		},
+		Internet: func(context.Context) (bool, bool) {
+			raw, err := keenetic.New().Raw("show/internet/status")
+			if err != nil {
+				return false, false
+			}
+			s := render.ParseInternet(raw)
+			return s.Internet, s.HasInternet
+		},
+		Mem: func() (int, bool) {
+			p, _, _, ok := readMem()
+			return p, ok
+		},
+		Disk: func() (int, int, bool) {
+			f := optFlash()
+			if f == nil || f.Total == 0 {
+				return 0, 0, false
+			}
+			return int(f.Free >> 20), int(f.Total >> 20), true
+		},
+		Storage: func() []monitor.Problem {
+			var out []monitor.Problem
+			for _, f := range storage.ScanKernelLog("") {
+				if f.Severity == storage.Info {
+					continue
+				}
+				out = append(out, monitor.Problem{Key: f.Code, Text: f.Text, Evidence: f.Evidence})
+			}
+			return out
+		},
+	}
+	m := monitor.New(probes, monitor.Options{
+		Enabled:     func(kind string) bool { return env.Cfg.Bool("notify."+kind, true) },
+		Quiet:       func() string { return env.Cfg.Str("notify.quiet", "") },
+		KnownFile:   env.Cfg.Str("state.known_file", "/opt/etc/rtk/known-macs.txt"),
+		VersionFile: env.Cfg.Str("state.version_file", "/opt/etc/rtk/last-version"),
+		Version:     version,
+	})
+	interval := env.Cfg.Dur("notify.interval", 60*time.Second)
+	go func() {
+		// первые минуты даём боту подключиться к Telegram
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(20 * time.Second):
+		}
+		log.Printf("notify: монитор запущен, период %v", interval)
+		m.Run(ctx, interval, b.Notify)
+	}()
+}

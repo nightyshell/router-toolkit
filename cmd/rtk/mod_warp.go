@@ -22,7 +22,7 @@ func (warpMod) Start(context.Context, *core.Env) error { return nil }
 
 func (warpMod) Commands() []core.Command {
 	return []core.Command{
-		{Name: "register", Label: "Получить профиль WARP", Help: "получить бесплатный профиль WARP (wgcf скачивается и удаляется)", TG: true, Menu: "🛡 Обход/WARP", Admin: true,
+		{Name: "register", Label: "Получить профиль WARP", Help: "получить бесплатный профиль WARP (wgcf скачивается и удаляется)", TG: true, Menu: "🛠 Для опытных", Admin: true,
 			Run: func(ctx context.Context, env *core.Env, _ []string) error {
 				// GitHub может быть недоступен напрямую — используем первый рабочий маршрут.
 				r, _ := tgcheck.Select(ctx, tgRoutes(ctx, env))

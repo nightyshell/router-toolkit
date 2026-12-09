@@ -2,6 +2,7 @@ package tgbot
 
 import (
 	"context"
+	"io"
 	"time"
 )
 
@@ -23,11 +24,70 @@ type OpenAccess struct {
 	Expires time.Time
 }
 
+// IfaceInfo — интерфейс для мастера «Включить/выключить интерфейс».
+type IfaceInfo struct {
+	ID, Title, Type, Addr string
+	Up                    bool
+	// Warn — почему интерфейс опасно выключать («это ваше подключение к интернету»); пусто = обычный.
+	Warn string
+}
+
+// PkgInfo — пакет Entware для мастеров установки/удаления.
+type PkgInfo struct {
+	Name, Version, Desc string
+	Installed           bool
+}
+
+// Device — устройство домашней сети.
+type Device struct {
+	Name, IP, MAC string
+	Online, Wifi  bool
+	Denied        bool   // интернет заблокирован правилом
+	Icon          string // 📶 / 🔌 / ⚪️ / ⛔️
+	Card          string // готовая HTML-карточка
+}
+
+// WifiNet — точка доступа Wi-Fi.
+type WifiNet struct {
+	ID, Title, SSID string
+	Up, Guest       bool
+}
+
+// NotifyKind — вид уведомления.
+type NotifyKind struct {
+	ID, Title string
+	On        bool
+}
+
 // Hooks — внешние функции, которые бот использует для мастеров и настроек.
+// Любая может быть nil — соответствующий пункт меню скрывается или сообщает «недоступно».
 type Hooks struct {
 	Apps   func() []AppInfo
 	IPKind func(ctx context.Context) (white bool, text string)
 	Opens  func() []OpenAccess
 	// Rename сохраняет новое имя роутера (в конфиг).
 	Rename func(name string) error
+
+	// StatusCard — карточка «📟 Статус» (HTML).
+	StatusCard func(ctx context.Context) string
+
+	Ifaces   func(ctx context.Context) ([]IfaceInfo, error)
+	IfaceSet func(ctx context.Context, id string, up bool) error
+
+	PkgFind      func(ctx context.Context, q string) ([]PkgInfo, error)
+	PkgInstalled func(ctx context.Context, q string) ([]PkgInfo, error)
+	PkgCatalog   func(ctx context.Context) []PkgInfo
+	PkgDo        func(ctx context.Context, install bool, name string, out io.Writer) error
+
+	Devices  func(ctx context.Context) ([]Device, error)
+	DeviceOp func(ctx context.Context, mac, op, arg string) error // op: rename | deny | permit
+
+	Wifi       func(ctx context.Context) ([]WifiNet, error)
+	WifiOp     func(ctx context.Context, id, op, arg string) error // op: on | off | password
+	WifiSecret func(ctx context.Context, id string) (ssid, pass string, err error)
+
+	Notify      func() []NotifyKind
+	NotifySet   func(id string, on bool) error
+	NotifyQuiet func() string // "" | "23:00-07:00"
+	SetQuiet    func(spec string) error
 }

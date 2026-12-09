@@ -21,9 +21,9 @@ func (storageMod) Start(context.Context, *core.Env) error { return nil }
 
 func (storageMod) Commands() []core.Command {
 	return []core.Command{
-		{Name: "list", Label: "Диски и разделы", Help: "диски, разделы, свободное место", TG: true, Menu: "💾 Накопители", Run: cmdStorageList},
-		{Name: "diag", Label: "Диагностика флешки", Help: "диагностика флешки: ФС, журнал ядра, выравнивание, USB", TG: true, Menu: "💾 Накопители", Run: cmdStorageDiag},
-		{Name: "doctor", Label: "Мастер накопителей", Help: "мастер: что вижу → варианты → выполнить (с подтверждением)", TG: true, Menu: "💾 Накопители", Run: cmdStorageDoctor},
+		{Name: "list", Label: "Диски и свободное место", Help: "диски, разделы, свободное место", TG: true, Menu: "💾 Флешка", Run: cmdStorageList},
+		{Name: "diag", Label: "Проверить флешку", Help: "диагностика флешки: ФС, журнал ядра, выравнивание, USB", TG: true, Menu: "💾 Флешка", Run: cmdStorageDiag},
+		{Name: "doctor", Label: "Мастер: исправить флешку", Help: "мастер: что вижу → варианты → выполнить (с подтверждением)", TG: true, Menu: "💾 Флешка", Run: cmdStorageDoctor},
 		{Name: "test", Help: "тест записи/чтения: test <точка монтирования> [МБ]", TG: true, Run: func(ctx context.Context, env *core.Env, a []string) error {
 			if len(a) == 0 {
 				return errors.New("укажите каталог на флешке")

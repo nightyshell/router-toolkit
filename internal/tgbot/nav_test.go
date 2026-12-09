@@ -23,6 +23,8 @@ type mockTG struct {
 	calls []call
 	next  int64
 	srv   *httptest.Server
+	res   map[string]string // готовые ответы по методам (result); "ERR:<текст>" — ошибка API
+	fail  func(call) string // если вернёт непустое — ответ ok:false с этим описанием
 }
 
 type call struct {
@@ -44,7 +46,19 @@ func newMock(t *testing.T) *mockTG {
 		m.calls = append(m.calls, call{method, f})
 		m.next++
 		id := m.next
+		res, hasRes := m.res[method]
+		fail := m.fail
 		m.mu.Unlock()
+		if fail != nil {
+			if d := fail(call{method, f}); d != "" {
+				fmt.Fprintf(w, `{"ok":false,"description":%q}`, d)
+				return
+			}
+		}
+		if hasRes {
+			fmt.Fprintf(w, `{"ok":true,"result":%s}`, res)
+			return
+		}
 		if method == "sendMessage" {
 			fmt.Fprintf(w, `{"ok":true,"result":{"message_id":%d}}`, id)
 			return
@@ -141,14 +155,28 @@ func registerFake() {
 		return core.Command{Name: name, Label: label, Help: label + " [cli-doc]", TG: true, Menu: menu, Admin: admin, Run: run}
 	}
 	core.Register(fakeMod{"router", []core.Command{
-		c("version", "Модель и версия", "📊 Система", out("model"), false),
-		c("log", "Системный журнал", "📜 Журнал", out(bigText(300)), false),
-		c("components", "Компоненты и обновления", "⬆️ Обновления", out(bigText(120)), false),
-		c("clients", "Устройства в сети", "👥 Клиенты", out(bigText(80)), false),
-		c("ifaces", "Интерфейсы", "🌐 Интернет", out("ifaces"), false),
-		c("wifi", "Wi-Fi клиенты", "📶 Wi-Fi", out("wifi"), false),
-		c("nat", "NAT и проброс портов", "🔀 Правила", out("nat"), false),
-		c("usb", "USB-устройства", "💾 Накопители", out("usb"), false),
+		c("version", "Модель и версия", "⚙️ Обслуживание", out("model"), false),
+		{Name: "rawget", Label: "Сырой ответ RCI", Help: "rawget show/<путь>", TG: true, Menu: "🛠 Для опытных", Run: func(_ context.Context, env *core.Env, a []string) error {
+			fmt.Fprintf(env.Out, "RAW %v", a)
+			return nil
+		}, Input: &core.Input{Prompt: "Пришлите путь, например show/ip/hotspot", Quick: []string{"show/ip/hotspot", "show/interface"}}},
+		{Name: "fancy", Label: "Красивый вывод", Help: "fancy", TG: true, Menu: "🛠 Для опытных", Raw: true, Run: func(_ context.Context, env *core.Env, a []string) error {
+			if hasFlag(a, "--raw") {
+				fmt.Fprint(env.Out, "{raw}")
+				return nil
+			}
+			env.SetHTML()
+			env.AddButton("Подробнее", "cx:router_fancy --more")
+			fmt.Fprint(env.Out, "<b>Карточка</b> &lt;ok&gt;")
+			return nil
+		}},
+		c("log", "Системный журнал", "🛠 Для опытных", out(bigText(300)), false),
+		c("components", "Компоненты и обновления", "📦 Приложения", out(bigText(120)), false),
+		c("clients", "Устройства в сети", "🛠 Для опытных", out(bigText(80)), false),
+		c("ifaces", "Интерфейсы", "🛠 Для опытных", out("ifaces"), false),
+		c("wifi", "Wi-Fi клиенты", "🛠 Для опытных", out("wifi"), false),
+		c("nat", "NAT и проброс портов", "🛠 Для опытных", out("nat"), false),
+		c("usb", "USB-устройства", "💾 Флешка", out("usb"), false),
 	}})
 	core.Register(fakeMod{"remote", []core.Command{
 		c("open", "Открыть доступ", "🔓 Удалённый доступ", func(_ context.Context, env *core.Env, a []string) error {
@@ -161,19 +189,19 @@ func registerFake() {
 		}, false),
 		c("status", "Открытые доступы", "🔓 Удалённый доступ", out("none"), false),
 	}})
-	core.Register(fakeMod{"warp", []core.Command{c("register", "Получить профиль WARP", "🛡 Обход/WARP", out("warp"), true)}})
+	core.Register(fakeMod{"warp", []core.Command{c("register", "Получить профиль WARP", "🛠 Для опытных", out("warp"), true)}})
 	core.Register(fakeMod{"net", []core.Command{
-		c("ip", "Белый или серый IP", "🧭 Диагностика", out("СЕРЫЙ"), false),
-		c("tg", "Доступ к Telegram", "🧭 Диагностика", out("tg"), false),
+		c("ip", "Белый или серый IP", "🌐 Интернет", out("СЕРЫЙ"), false),
+		c("tg", "Доступ к Telegram", "🌐 Интернет", out("tg"), false),
 	}})
-	core.Register(fakeMod{"pkg", []core.Command{c("profiles", "Наборы пакетов", "📦 Пакеты", out("profiles"), false)}})
+	core.Register(fakeMod{"pkg", []core.Command{c("profiles", "Наборы пакетов", "📦 Приложения", out("profiles"), false)}})
 }
 
 func newTestBot(t *testing.T, m *mockTG) *Bot {
 	registerFake()
 	cfg, _ := config.Load("/nonexistent")
 	b := &Bot{Token: "T", Allowed: map[int64]bool{1: true}, APIBase: m.srv.URL, Env: &core.Env{Cfg: cfg},
-		hc: &http.Client{Timeout: 5 * time.Second}}
+		hc: &http.Client{Timeout: 5 * time.Second}, KBNoticeDelay: -1, SecretTTL: -1}
 	b.busy = map[int64]bool{}
 	b.pending = map[string]chan string{}
 	return b
@@ -219,14 +247,15 @@ func TestNavigationEditsSameMessage(t *testing.T) {
 	b := newTestBot(t, m)
 	ctx := context.Background()
 	b.dispatch(ctx, txt(10, "/menu"))
-	if m.count("sendMessage") != 1 {
+	// первое сообщение: служебное (снятие старой клавиатуры) + меню
+	if m.count("sendMessage") != 2 {
 		t.Fatalf("меню должно быть новым сообщением: %d", m.count("sendMessage"))
 	}
 	// нажатия: раздел, назад, статус — только editMessageText
-	for _, d := range []string{"m:📊 Система", "home:", "status:", "home:", "m:🧭 Диагностика"} {
-		b.dispatch(ctx, cb(10, 101, d))
+	for _, d := range []string{"m:⚙️ Обслуживание", "home:", "status:", "home:", "m:🛠 Для опытных"} {
+		b.dispatch(ctx, cb(10, 102, d))
 	}
-	if m.count("sendMessage") != 1 {
+	if m.count("sendMessage") != 2 {
 		t.Fatalf("навигация отправила новые сообщения: send=%d", m.count("sendMessage"))
 	}
 	if m.count("editMessageText") != 5 {
@@ -236,7 +265,7 @@ func TestNavigationEditsSameMessage(t *testing.T) {
 		t.Fatalf("каждый callback должен получить answerCallbackQuery: %d", m.count("answerCallbackQuery"))
 	}
 	for _, c := range m.all() {
-		if c.Method == "editMessageText" && c.Form["message_id"] != "101" {
+		if c.Method == "editMessageText" && c.Form["message_id"] != "102" {
 			t.Fatalf("редактируется не то сообщение: %s", c.Form["message_id"])
 		}
 	}
@@ -254,7 +283,7 @@ func TestAllMenuSectionsLabels(t *testing.T) {
 			sections = append(sections, strings.TrimPrefix(bt.Data, "m:"))
 		}
 	}
-	if len(sections) < 10 {
+	if len(sections) < 6 {
 		t.Fatalf("разделов мало: %v", sections)
 	}
 	for _, sec := range sections {
@@ -288,7 +317,7 @@ func TestLongResultPaginated(t *testing.T) {
 	m := newMock(t)
 	b := newTestBot(t, m)
 	ctx := context.Background()
-	b.dispatch(ctx, cb(10, 101, "m:📜 Журнал"))
+	b.dispatch(ctx, cb(10, 101, "m:🛠 Для опытных"))
 	b.dispatch(ctx, cb(10, 101, "c:router_log"))
 	waitIdle(b, 10)
 	c, _ := m.last("editMessageText")
@@ -407,10 +436,10 @@ func TestRenameFlow(t *testing.T) {
 	var saved string
 	b.Hooks = Hooks{Rename: func(n string) error { saved = n; return nil }}
 	ctx := context.Background()
-	b.dispatch(ctx, cb(10, 101, "m:📊 Система"))
+	b.dispatch(ctx, cb(10, 101, "m:⚙️ Обслуживание"))
 	c, _ := m.last("editMessageText")
 	if !strings.Contains(c.Form["reply_markup"], "rn:") {
-		t.Fatal("нет кнопки «Имя роутера» в разделе Система")
+		t.Fatal("нет кнопки «Имя роутера» в разделе Обслуживание")
 	}
 	b.dispatch(ctx, cb(10, 101, "rn:"))
 	// пользователь набрал по-русски, стёр и ввёл новое имя; в потоке остались DEL

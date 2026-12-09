@@ -23,6 +23,18 @@ type wizState struct {
 	ipText  string
 	opens   []OpenAccess
 	running bool
+
+	ifs       []IfaceInfo
+	ifUp      bool // мастер интерфейсов: true = включаем
+	pkgs      []PkgInfo
+	pkgInst   bool // true = ставим, false = удаляем
+	pkgBack   string
+	devs      []Device
+	devPage   int
+	wifis     []WifiNet
+	pendPW    string
+	pendNet   int
+	secretMsg int64
 }
 
 func (b *Bot) wiz(chat int64) *wizState {
@@ -135,6 +147,8 @@ func (b *Bot) wizardButton(ctx context.Context, chat, msg int64, rest string) {
 		b.wizardClosePick(ctx, chat, msg, arg)
 	case "cc": // закрыть: подтверждено
 		b.wizardCloseDo(ctx, chat, msg, arg)
+	default:
+		b.wizardMore(ctx, chat, msg, step, arg)
 	}
 }
 
