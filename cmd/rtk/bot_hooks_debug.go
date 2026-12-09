@@ -31,6 +31,7 @@ func fillDebugHooks(h *tgbot.Hooks, env *core.Env) {
 		log.Printf("отладка: ключ %s удалён через бота", fp)
 		return debugssh.RemoveKey(debugKeysPath, fp)
 	}
+	h.IsDetached = func(chat, msg int64) bool { st := loadDebug(); return st.Chat == chat && st.Msg == msg && msg > 0 }
 	h.DebugState = func() (bool, string) {
 		st := loadDebug()
 		return st.Open, debugText(st)

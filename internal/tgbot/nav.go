@@ -302,6 +302,9 @@ func (b *Bot) extraRows(sec string) [][]button {
 	case menu.Access:
 		rows = append(rows, b.debugRows()...)
 	case menu.Entware:
+		if h.UpdateCheck != nil && h.UpdateRun != nil {
+			rows = append(rows, []button{{"🔄 Обновить rtk", "w:su:"}})
+		}
 		if h.Notify != nil {
 			rows = append(rows, []button{{"🔔 Уведомления", "w:nf:"}})
 		}

@@ -70,8 +70,50 @@ func (b *Bot) saveState() {
 	}
 }
 
+// markDetached помечает сообщение как отдельное (сообщение сессии отладки, доступа): оно никогда не становится
+// «живым» меню, меню его не удаляет, а нажатия чужих кнопок под ним открывают новое сообщение, не правя это.
+func (b *Bot) markDetached(chat, msg int64) {
+	if msg <= 0 {
+		return
+	}
+	st := b.state(chat)
+	b.mu.Lock()
+	if b.detached == nil {
+		b.detached = map[[2]int64]bool{}
+	}
+	b.detached[[2]int64{chat, msg}] = true
+	if st.panel == msg {
+		st.panel = 0
+	}
+	b.mu.Unlock()
+}
+
+func (b *Bot) detachedMem(chat, msg int64) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.detached[[2]int64{chat, msg}]
+}
+
+// isDetached — отдельное ли это сообщение (в памяти или по данным демона: файл сессии, сохранённые доступы).
+func (b *Bot) isDetached(chat, msg int64) bool {
+	if msg <= 0 {
+		return false
+	}
+	if b.detachedMem(chat, msg) {
+		return true
+	}
+	if b.Hooks.IsDetached != nil && b.Hooks.IsDetached(chat, msg) {
+		b.markDetached(chat, msg)
+		return true
+	}
+	return false
+}
+
 // setPanel запоминает сообщение-экран чата.
 func (b *Bot) setPanel(chat, id int64) {
+	if b.detachedMem(chat, id) {
+		return
+	}
 	st := b.state(chat)
 	b.mu.Lock()
 	changed := st.panel != id
@@ -100,7 +142,7 @@ func (b *Bot) deleteMsg(ctx context.Context, chat, id int64) {
 }
 
 // liveMenu присылает ОДНО новое главное меню и удаляет прежнее. hint — подсказка внутри меню.
-func (b *Bot) liveMenu(ctx context.Context, chat int64, hint string) {
+func (b *Bot) liveMenu(ctx context.Context, chat int64, hint string, keep ...int64) {
 	old := b.panelOf(chat)
 	t, rows := b.menuScreen(hint)
 	id := b.sendNew(ctx, chat, t, rows)
@@ -108,7 +150,7 @@ func (b *Bot) liveMenu(ctx context.Context, chat int64, hint string) {
 		return
 	}
 	b.setPanel(chat, id)
-	if old > 0 && id > 0 && old != id {
+	if old > 0 && id > 0 && old != id && !(len(keep) > 0 && keep[0] == old) && !b.isDetached(chat, old) {
 		b.deleteMsg(ctx, chat, old)
 	}
 }
@@ -117,11 +159,11 @@ func (b *Bot) liveMenu(ctx context.Context, chat int64, hint string) {
 // рабочим становится то, с которым работает пользователь.
 func (b *Bot) adoptPanel(ctx context.Context, chat, msg int64) {
 	old := b.panelOf(chat)
-	if msg <= 0 || old == msg {
+	if msg <= 0 || old == msg || b.isDetached(chat, msg) {
 		return
 	}
 	b.setPanel(chat, msg)
-	if old > 0 {
+	if old > 0 && !b.isDetached(chat, old) {
 		b.deleteMsg(ctx, chat, old)
 	}
 }
@@ -201,7 +243,7 @@ func (b *Bot) Notify(ctx context.Context, text string) error {
 	okAny := false
 	for id := range b.Allowed {
 		v := url.Values{"chat_id": {strconv.FormatInt(id, 10)}, "text": {prepText(text)}, "parse_mode": {"HTML"},
-			"reply_markup": {markup([][]button{{{"📟 Открыть меню", "nm:"}}})}}
+			"reply_markup": {markup([][]button{{{"🏠 Меню", "nm:"}}})}}
 		if err := b.api(ctx, "sendMessage", v, nil); err != nil {
 			last = err
 			continue
@@ -223,7 +265,7 @@ func (b *Bot) NotifyMsgs(ctx context.Context, text string) (map[int64]int64, err
 	var last error
 	for id := range b.Allowed {
 		v := url.Values{"chat_id": {strconv.FormatInt(id, 10)}, "text": {prepText(text)}, "parse_mode": {"HTML"},
-			"reply_markup": {markup([][]button{{{"📟 Открыть меню", "nm:"}}})}}
+			"reply_markup": {markup([][]button{{{"🏠 Меню", "nm:"}}})}}
 		var m struct {
 			MessageID int64 `json:"message_id"`
 		}
@@ -247,7 +289,7 @@ func (b *Bot) NotifyEdit(ctx context.Context, ids map[int64]int64, text string) 
 			continue
 		}
 		v := url.Values{"chat_id": {strconv.FormatInt(chat, 10)}, "message_id": {strconv.FormatInt(msg, 10)},
-			"text": {prepText(text)}, "parse_mode": {"HTML"}, "reply_markup": {markup([][]button{{{"📟 Открыть меню", "nm:"}}})}}
+			"text": {prepText(text)}, "parse_mode": {"HTML"}, "reply_markup": {markup([][]button{{{"🏠 Меню", "nm:"}}})}}
 		if err := b.api(ctx, "editMessageText", v, nil); err != nil && !strings.Contains(err.Error(), "not modified") {
 			last = err
 		}

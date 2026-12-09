@@ -62,6 +62,13 @@ type NotifyKind struct {
 	On        bool
 }
 
+// UpdateInfo — итог проверки новой версии rtk.
+type UpdateInfo struct {
+	Current, Latest string
+	Notes           string
+	Newer           bool
+}
+
 // Hooks — внешние функции, которые бот использует для мастеров и настроек.
 // Любая может быть nil — соответствующий пункт меню скрывается или сообщает «недоступно».
 type Hooks struct {
@@ -106,6 +113,12 @@ type Hooks struct {
 	Wifi       func(ctx context.Context) ([]WifiNet, error)
 	WifiOp     func(ctx context.Context, id, op, arg string) error // op: on | off | password
 	WifiSecret func(ctx context.Context, id string) (ssid, pass string, err error)
+
+	// Самообновление rtk (только владелец — по DebugAllowed): проверка и установка выпуска tag с перезапуском.
+	UpdateCheck func(ctx context.Context) (UpdateInfo, error)
+	UpdateRun   func(ctx context.Context, tag string, out io.Writer) error
+	// IsDetached — сообщение chat/msg отдельное (сессия отладки): по данным демона, на случай перезапуска бота.
+	IsDetached func(chat, msg int64) bool
 
 	Notify      func() []NotifyKind
 	NotifySet   func(id string, on bool) error

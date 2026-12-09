@@ -5,12 +5,14 @@ package main
 import (
 	"context"
 	"log"
+	"strings"
 	"time"
 
 	"github.com/nightyshell/router-toolkit/internal/core"
 	"github.com/nightyshell/router-toolkit/internal/keenetic"
 	"github.com/nightyshell/router-toolkit/internal/monitor"
 	"github.com/nightyshell/router-toolkit/internal/render"
+	"github.com/nightyshell/router-toolkit/internal/selfupdate"
 	"github.com/nightyshell/router-toolkit/internal/storage"
 	"github.com/nightyshell/router-toolkit/internal/tgbot"
 )
@@ -63,11 +65,14 @@ func startMonitor(ctx context.Context, env *core.Env, b *tgbot.Bot) {
 			return out
 		},
 	}
+	probes.Release = updReleaseProbe(env)
+	probes.Newer = selfupdate.Newer
 	m := monitor.New(probes, monitor.Options{
 		Enabled:     func(kind string) bool { return env.Cfg.Bool("notify."+kind, true) },
 		Quiet:       func() string { return env.Cfg.Str("notify.quiet", "") },
 		KnownFile:   env.Cfg.Str("state.known_file", "/opt/etc/rtk/known-macs.txt"),
 		VersionFile: env.Cfg.Str("state.version_file", "/opt/etc/rtk/last-version"),
+		ReleaseFile: env.Cfg.Str("state.release_file", "/opt/etc/rtk/last-release"),
 		Version:     version,
 	})
 	interval := env.Cfg.Dur("notify.interval", 60*time.Second)
@@ -77,6 +82,11 @@ func startMonitor(ctx context.Context, env *core.Env, b *tgbot.Bot) {
 		case <-ctx.Done():
 			return
 		case <-time.After(20 * time.Second):
+		}
+		// Откат после неудачного самообновления: сообщить один раз.
+		if r := selfupdate.TakeResult(updDir()); r != "" {
+			_ = b.Notify(ctx, "⚠️ <b>Обновление rtk не удалось</b>\nНовая версия ("+strings.TrimPrefix(r, "rollback ")+
+				") не запустилась, возвращена прежняя: "+version+". Журнал: "+selfupdate.LogFile(updDir()))
 		}
 		log.Printf("notify: монитор запущен, период %v", interval)
 		m.Run(ctx, interval, b.Notify)

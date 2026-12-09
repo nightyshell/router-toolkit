@@ -57,27 +57,36 @@
 В каждом разделе внизу «◀️ Назад» (в блок или в главное меню) и «⬅️ Меню». Кнопки старых сообщений с прежними разделами
 («💾 Флешка», «⚙️ Обслуживание», «🛠 Для опытных») открывают новые («💾 Накопители и USB», «⚙️ Управление», «🩺 Диагностика»).
 
+Сообщения вне меню (сессия отладки, открытый доступ, уведомления) всегда несут кнопку «🏠 Меню» (`nm:` — новое сообщение-меню).
+**Инвариант:** такое сообщение «отдельное» (`Bot.markDetached`, `Hooks.IsDetached`): оно никогда не становится живым меню (`setPanel`), меню его не
+удаляет (`liveMenu`, `adoptPanel`), чужие кнопки под ним отвечают новым сообщением; его правят только `Bot.EditDetached` (не чаще раза в 5 с, без копий).
+Нарушение этого давало дубли «🛠 Доступ для отладки открыт» — не использовать `EditMessage`/`show` для фоновых правок.
+
+Самообновление: `internal/selfupdate` (релиз → SHA256SUMS → место → `version` нового бинарника → `rtk.bak` жёсткой ссылкой → атомарная замена →
+отдельный процесс `rtk-selfupdate.sh` перезапускает демон, ждёт ready-файл, при неудаче откатывает), CLI `rtk self-update`, экран «🔄 Обновить rtk»
+(`internal/tgbot/update.go`), уведомление `release` (`internal/monitor`). Журнал перезапуска `/opt/tmp/rtk-selfupdate.log`.
+
 Новая команда для бота: `Menu: menu.<Раздел>` (см. `internal/menu`); особые пункты — `extraRows`/`preRows` в `internal/tgbot/nav.go`.
 
 ## Сборка и тесты
 ```sh
 go test ./...                                          # юнит-тесты (роутер не нужен)
 go vet ./...
-VERSION=v0.1.16-dev ./scripts/build.sh aarch64-k3.10 mipselsf-k3.4   # artifacts/<arch>/rtk
+VERSION=v0.1.17-dev ./scripts/build.sh aarch64-k3.10 mipselsf-k3.4   # artifacts/<arch>/rtk
 TAGS="no_tgbot" ./scripts/build.sh aarch64-k3.10       # проверка сборки без модуля
 ```
 Go ≥ 1.24, `CGO_ENABLED=0`, `-trimpath -ldflags "-s -w"`. Новая внешняя Go-зависимость = рост бинарника на роутере: обсуждать.
 
 ## Релиз (предрелизы `vX.Y.Z-dev`)
 ```sh
-VERSION=v0.1.16-dev ./scripts/release.sh aarch64-k3.10 mipselsf-k3.4    # release/: rtk-*.gz, S99rtk, хук, пример конфига, install.sh
-./scripts/build-ipk.sh 0.1.16-dev aarch64-k3.10 mipselsf-k3.4         # .ipk
+VERSION=v0.1.17-dev ./scripts/release.sh aarch64-k3.10 mipselsf-k3.4    # release/: rtk-*.gz, S99rtk, хук, пример конфига, install.sh
+./scripts/build-ipk.sh 0.1.17-dev aarch64-k3.10 mipselsf-k3.4         # .ipk
 RTK_REPO=nightyshell/router-toolkit installer-fork/make-installer.sh  # установщики (или скопировать прежние — они не зависят от версии)
 cp installer-fork/out-installer/*-installer-rtk.tar.gz release/
-VERSION=v0.1.16-dev ./scripts/build.sh x64-k3.2                      # клиент для помощников (amd64)
+VERSION=v0.1.17-dev ./scripts/build.sh x64-k3.2                      # клиент для помощников (amd64)
 cp artifacts/x64-k3.2/rtk release/rtk-linux-amd64 && cp artifacts/aarch64-k3.10/rtk release/rtk-linux-arm64
 ./scripts/sums.sh                                                     # SHA256SUMS на все файлы — последним
-gh release create v0.1.16-dev --prerelease --title "…" --notes "…" release/*
+gh release create v0.1.17-dev --prerelease --title "…" --notes "…" release/*
 ```
 В релизе 11 стандартных файлов + клиенты для помощников `rtk-linux-amd64`, `rtk-linux-arm64` (не сжаты, их скачивает строка подключения;
 собираются `scripts/build.sh x64-k3.2` и `aarch64-k3.10` — это тот же статический бинарник). Стандартные: `50-rtk-netfilter.sh`, `S99rtk`, `SHA256SUMS`, `install.sh`, `rtk-aarch64-k3.10.gz`, `rtk-mipselsf-k3.4.gz`,

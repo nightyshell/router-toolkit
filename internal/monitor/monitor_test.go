@@ -159,3 +159,45 @@ func TestRunRetries(t *testing.T) {
 		t.Fatalf("повторов не было: %d", calls.Load())
 	}
 }
+
+func TestReleaseNotifiedOnce(t *testing.T) {
+	dir := t.TempDir()
+	tag := "v0.1.17-dev"
+	m := New(Probes{
+		Release: func(context.Context) (string, string, bool) { return tag, "**Новое**", true },
+		Newer:   func(cur, t string) bool { return cur != t },
+	}, Options{Version: "v0.1.16-dev", ReleaseFile: dir + "/rel", VersionFile: dir + "/ver"})
+	ev := m.Tick(context.Background())
+	var got []Event
+	for _, e := range ev {
+		if e.Kind == KindRelease {
+			got = append(got, e)
+		}
+	}
+	if len(got) != 1 || !strings.Contains(got[0].Text, "v0.1.17-dev") || !strings.Contains(got[0].Text, "Обновить rtk") {
+		t.Fatalf("%v", ev)
+	}
+	for _, e := range m.Tick(context.Background()) {
+		if e.Kind == KindRelease {
+			t.Fatal("повторное уведомление о той же версии")
+		}
+	}
+	// новая версия — новое уведомление; равная текущей — нет
+	tag = "v0.1.18-dev"
+	n := 0
+	for _, e := range m.Tick(context.Background()) {
+		if e.Kind == KindRelease {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Fatal("нет уведомления о следующей версии")
+	}
+	m2 := New(Probes{Release: func(context.Context) (string, string, bool) { return "v0.1.16-dev", "", true }, Newer: func(c, t string) bool { return c != t }},
+		Options{Version: "v0.1.16-dev", ReleaseFile: dir + "/rel2"})
+	for _, e := range m2.Tick(context.Background()) {
+		if e.Kind == KindRelease {
+			t.Fatal("уведомление о текущей версии")
+		}
+	}
+}

@@ -70,6 +70,8 @@ func main() {
 			}
 		}
 		return
+	case "self-update":
+		os.Exit(runSelfUpdate(ctx, env, args[1:]))
 	case "daemon":
 		runDaemon(ctx, env)
 		return
@@ -135,6 +137,7 @@ func usage() {
   rtk <модуль> <команда> ...  выполнить команду
   rtk setup                   первичная настройка Telegram-бота (--status, --reset)
   rtk daemon                  фоновый режим (Telegram-бот, таймеры)
+  rtk self-update             обновить rtk из релиза GitHub (--version vX, --check, --no-restart, --force)
   rtk version
 флаги: -c %s
 `, version, config.DefaultPath)

@@ -128,6 +128,7 @@ func debugButtons() [][][2]string {
 	return [][][2]string{
 		{{"🔄 Обновить", "dr:"}, {"⏳ Продлить на 1 ч", "dx:"}},
 		{{"⛔ Закрыть доступ для отладки", "dc:"}},
+		{{"🏠 Меню", "nm:"}}, // новое сообщение-меню; само сообщение сессии остаётся как есть
 	}
 }
 
@@ -601,7 +602,7 @@ func debugText(st debugState) string {
 	}
 	var bad, wait []string
 	for _, p := range st.Pending {
-		name, _, _ := strings.Cut(strings.TrimSpace(p[strings.Index(p, " ")+1:]), ":")
+		name, _, _ := strings.Cut(strings.TrimSpace(p[strings.Index(p, " ")+1:]), ": ") // метка сама содержит «:» (ssh://)
 		switch {
 		case strings.HasPrefix(p, "❌"):
 			bad = append(bad, name)
@@ -667,7 +668,7 @@ func debugPublishState(st debugState, text string) {
 	}
 	btns := debugButtons()
 	if !st.Open {
-		btns = [][][2]string{{{"🛠 Открыть снова", "w:xg:"}}, {{"⬅️ Меню", "home:"}}}
+		btns = [][][2]string{{{"🛠 Открыть снова", "w:xg:"}}, {{"🏠 Меню", "nm:"}}}
 	}
 	dbgPubMu.Lock()
 	defer dbgPubMu.Unlock()

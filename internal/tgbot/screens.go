@@ -56,6 +56,8 @@ func (b *Bot) wizardMore(ctx context.Context, chat, msg int64, step, arg string)
 		b.deviceStep(ctx, chat, msg, step, arg)
 	case "wn", "wo", "ws", "wsc", "wq", "wqc", "wi", "wic", "wp", "wy":
 		b.wifiStep(ctx, chat, msg, step, arg)
+	case "su", "suy":
+		b.updateStep(ctx, chat, msg, step, arg)
 	case "nf", "nt", "nq":
 		b.notifyStep(ctx, chat, msg, step, arg)
 	}

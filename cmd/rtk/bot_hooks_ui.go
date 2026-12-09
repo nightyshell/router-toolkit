@@ -139,6 +139,7 @@ func fillUIHooks(h *tgbot.Hooks, env *core.Env, route func() string) {
 	}
 
 	fillNotifyHooks(h, env)
+	fillUpdateHooks(h, env)
 }
 
 func toPkgInfo(l []pkg.Pkg, installed bool) []tgbot.PkgInfo {
@@ -414,6 +415,17 @@ var notifyKinds = []struct{ ID, Title string }{
 	{"storage", "Ошибки флешки"},
 	{"resources", "Мало памяти или места"},
 	{"updated", "rtk обновился"},
+	{"release", "Вышла новая версия rtk"},
+}
+
+func fillUpdateHooks(h *tgbot.Hooks, env *core.Env) {
+	h.UpdateCheck = func(ctx context.Context) (tgbot.UpdateInfo, error) {
+		i, err := updCheck(ctx, env, true)
+		return tgbot.UpdateInfo{Current: i.Current, Latest: i.Latest, Notes: i.Notes, Newer: i.Newer}, err
+	}
+	h.UpdateRun = func(ctx context.Context, tag string, out io.Writer) error {
+		return updApply(ctx, env, tag, true, out)
+	}
 }
 
 func fillNotifyHooks(h *tgbot.Hooks, env *core.Env) {

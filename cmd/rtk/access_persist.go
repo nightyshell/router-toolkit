@@ -89,7 +89,7 @@ func SetBotEditor(f func(chat, msg int64, text string, buttons [][][2]string)) {
 func accessButtons(app string) [][][2]string {
 	return [][][2]string{
 		{{"🔄 Обновить", "ar:" + app}, {"⛔ Закрыть доступ", "ac:" + app}},
-		{{"◀️ Назад", "m:🔓 Удалённый доступ"}},
+		{{"◀️ Назад", "m:🔓 Удалённый доступ"}, {"🏠 Меню", "nm:"}},
 	}
 }
 

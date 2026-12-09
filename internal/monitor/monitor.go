@@ -22,6 +22,7 @@ const (
 	KindStorage   = "storage"   // ошибки флешки в журнале ядра
 	KindResources = "resources" // мало памяти или места
 	KindUpdated   = "updated"   // rtk обновился
+	KindRelease   = "release"   // вышла новая версия rtk
 )
 
 // Host — устройство из списка клиентов.
@@ -40,6 +41,11 @@ type Probes struct {
 	Disk     func() (freeMB, totalMB int, ok bool)
 	Mem      func() (usedPct int, ok bool)
 	Storage  func() []Problem
+	// Release — новейшая версия rtk и описание (ok=false — проверить не удалось). Опрашивать можно часто:
+	// реальная проверка редкая, это зависит от функции.
+	Release func(ctx context.Context) (tag, notes string, ok bool)
+	// Newer — тег новее текущей версии (по умолчанию «не равна»).
+	Newer func(cur, tag string) bool
 }
 
 // Options — настройки и файлы состояния.
@@ -48,6 +54,7 @@ type Options struct {
 	Quiet       func() string // "23:00-07:00" или ""
 	KnownFile   string        // известные MAC, по одному в строке
 	VersionFile string        // последняя запущенная версия rtk
+	ReleaseFile string        // версия, о которой уже сообщали («вышла новая»)
 	Version     string
 	Now         func() time.Time
 	MaxKnown    int
@@ -121,6 +128,7 @@ func InQuiet(spec string, t time.Time) bool {
 func (m *Monitor) Tick(ctx context.Context) []Event {
 	var ev []Event
 	ev = append(ev, m.checkVersion()...)
+	ev = append(ev, m.checkRelease(ctx)...)
 	ev = append(ev, m.checkHosts(ctx)...)
 	ev = append(ev, m.checkNet(ctx)...)
 	ev = append(ev, m.checkResources()...)
@@ -152,6 +160,39 @@ func (m *Monitor) checkVersion() []Event {
 		return nil
 	}
 	return []Event{{KindUpdated, fmt.Sprintf("✅ <b>rtk обновлён</b>\n%s → %s", esc(prev), esc(m.O.Version))}}
+}
+
+// checkRelease сообщает о новой версии rtk один раз на версию (запоминает её в файле, даже если вид выключен).
+func (m *Monitor) checkRelease(ctx context.Context) []Event {
+	if m.P.Release == nil || m.O.ReleaseFile == "" || m.O.Version == "" {
+		return nil
+	}
+	tag, notes, ok := m.P.Release(ctx)
+	if !ok || tag == "" {
+		return nil
+	}
+	newer := m.P.Newer
+	if newer == nil {
+		newer = func(cur, t string) bool { return cur != t }
+	}
+	if !newer(m.O.Version, tag) {
+		return nil
+	}
+	if b, err := os.ReadFile(m.O.ReleaseFile); err == nil && strings.TrimSpace(string(b)) == tag {
+		return nil
+	}
+	_ = os.MkdirAll(filepath.Dir(m.O.ReleaseFile), 0o755)
+	_ = os.WriteFile(m.O.ReleaseFile, []byte(tag+"\n"), 0o644)
+	t := fmt.Sprintf("🆕 <b>Вышла новая версия rtk</b>\n%s (у вас %s)", esc(tag), esc(m.O.Version))
+	if n := strings.TrimSpace(notes); n != "" {
+		r := []rune(n)
+		if len(r) > 300 {
+			n = string(r[:300]) + "…"
+		}
+		t += "\n\n" + esc(n)
+	}
+	t += "\n\nОбновить: 🧩 Entware и rtk → 🔄 Обновить rtk."
+	return []Event{{KindRelease, t}}
 }
 
 func (m *Monitor) loadKnown() {

@@ -72,11 +72,27 @@ func TestDebugLoginNotesAggregate(t *testing.T) {
 }
 
 func TestDebugTextCollapsesFailures(t *testing.T) {
-	st := debugState{Open: true, Pending: []string{"❌ bore.pub (TCP): сервис недоступен — повторю позже", "❌ cloudflared (HTTPS): x — повторю позже", "⏳ pinggy (TCP): поднимается…"},
+	st := debugState{Open: true, Pending: []string{"❌ bore.pub (TCP): сервис недоступен — повторю позже", "❌ cloudflared (HTTPS): x — повторю позже", "❌ cloudflared (ssh://): y — повторю позже", "⏳ pinggy (TCP): поднимается…"},
 		Addrs: []debugAddr{{Name: "https-cloudpub", URL: "https://a.cloudpub.ru/ws/t"}}}
 	s := debugText(st)
-	if !strings.Contains(s, "❌ Не поднялись (повторяю): bore.pub (TCP), cloudflared (HTTPS)") || !strings.Contains(s, "⏳ Поднимаются: pinggy (TCP)") ||
+	if !strings.Contains(s, "❌ Не поднялись (повторяю): bore.pub (TCP), cloudflared (HTTPS), cloudflared (ssh://)") || !strings.Contains(s, "⏳ Поднимаются: pinggy (TCP)") ||
 		strings.Contains(s, "сервис недоступен") {
 		t.Fatal(s)
+	}
+}
+
+func TestSessionButtonsHaveMenu(t *testing.T) {
+	has := func(b [][][2]string, data string) bool {
+		for _, r := range b {
+			for _, x := range r {
+				if x[1] == data {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	if !has(debugButtons(), "nm:") || !has(accessButtons("x"), "nm:") {
+		t.Fatal("под сообщением сессии/доступа нет кнопки «🏠 Меню»")
 	}
 }

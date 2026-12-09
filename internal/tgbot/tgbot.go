@@ -54,12 +54,13 @@ type Bot struct {
 	route  netx.Route
 	inited bool
 
-	mu      sync.Mutex
-	busy    map[int64]bool         // одна выполняемая команда на чат (RAM и порядок)
-	pending map[string]chan string // token -> ответ на кнопку
-	pendMsg map[string]int64       // token -> сообщение с вопросом (редактируем его)
-	chats   map[int64]*chatState
-	wizs    map[int64]*wizState
+	mu       sync.Mutex
+	detached map[[2]int64]bool      // отдельные сообщения (сессия отладки, доступ): не меню, меню их не трогает
+	busy     map[int64]bool         // одна выполняемая команда на чат (RAM и порядок)
+	pending  map[string]chan string // token -> ответ на кнопку
+	pendMsg  map[string]int64       // token -> сообщение с вопросом (редактируем его)
+	chats    map[int64]*chatState
+	wizs     map[int64]*wizState
 
 	Hooks Hooks
 }
@@ -506,6 +507,7 @@ func (s *tgScreen) Ref() (int64, int64) {
 // «живым» меню и не шлёт копию при ошибке. Если сообщения больше нет (удалено, слишком старое для правки) и
 // resend=true — отправляет одно новое и возвращает его id (вызывающий обязан запомнить id). Иначе возвращает msg.
 func (b *Bot) EditDetached(chat, msg int64, text string, buttons [][][2]string, resend bool) int64 {
+	b.markDetached(chat, msg)
 	var rows [][]button
 	for _, r := range buttons {
 		var row []button
@@ -532,6 +534,7 @@ func (b *Bot) EditDetached(chat, msg int64, text string, buttons [][][2]string, 
 		return msg
 	}
 	if id := b.sendNew(ctx, chat, text, rows); id > 0 {
+		b.markDetached(chat, id)
 		return id
 	}
 	return msg

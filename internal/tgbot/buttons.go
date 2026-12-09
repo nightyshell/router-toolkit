@@ -54,7 +54,7 @@ func (b *Bot) async(ctx context.Context, chat, msg int64, wait string,
 func (b *Bot) onButton(ctx context.Context, chat, msg int64, data string) {
 	kind, rest, _ := strings.Cut(data, ":")
 	if kind == "nm" { // кнопка под уведомлением: новое живое меню
-		b.liveMenu(ctx, chat, "")
+		b.liveMenu(ctx, chat, "", msg) // сообщение, под которым нажали, остаётся (сессия отладки, доступ, уведомление)
 		return
 	}
 	if kind == "ar" || kind == "ac" { // кнопки под сообщением о доступе: не трогаем «живое» меню
@@ -68,6 +68,14 @@ func (b *Bot) onButton(ctx context.Context, chat, msg int64, data string) {
 	if kind == "dm" { // «Скрыть сейчас» под присланной картинкой/файлом с паролем: убрать это сообщение
 		b.deleteMsg(ctx, chat, msg)
 		return
+	}
+	if b.isDetached(chat, msg) {
+		// Нажатие под отдельным сообщением (сессия, доступ): оно остаётся как есть, ответ — новым сообщением.
+		if old := b.panelOf(chat); old > 0 && !b.isDetached(chat, old) {
+			b.deleteMsg(ctx, chat, old)
+			b.setPanel(chat, 0)
+		}
+		msg = 0
 	}
 	// любое нажатие отменяет ожидание текста (нужные обработчики включают его заново)
 	st := b.state(chat)
@@ -221,7 +229,7 @@ func (b *Bot) runCommand(ctx context.Context, chat, msg int64, name string, args
 	if b.busy[chat] {
 		b.mu.Unlock()
 		if msg == 0 {
-			b.sendNew(ctx, chat, "Подождите: выполняется предыдущая команда", nil)
+			b.sendNew(ctx, chat, "Подождите: выполняется предыдущая команда", [][]button{{{"🏠 Меню", "nm:"}}})
 		}
 		return
 	}

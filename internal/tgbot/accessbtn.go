@@ -9,7 +9,7 @@ func (b *Bot) accessButton(ctx context.Context, chat, msg int64, kind, app strin
 	if kind == "ar" {
 		if b.Hooks.AccessRefresh == nil || !b.Hooks.AccessRefresh(app) {
 			b.EditMessage(chat, msg, "⚠️ Бот перезапускался — доступ закрыт, откройте заново.",
-				[][][2]string{{{"🔓 Открыть доступ", "c:remote_open"}}, {{"◀️ Назад", "m:🔓 Удалённый доступ"}}})
+				[][][2]string{{{"🔓 Открыть доступ", "c:remote_open"}}, {{"◀️ Назад", "m:🔓 Удалённый доступ"}, {"🏠 Меню", "nm:"}}})
 		}
 		return
 	}
@@ -18,5 +18,5 @@ func (b *Bot) accessButton(ctx context.Context, chat, msg int64, kind, app strin
 	if !closed {
 		text = "Доступ уже закрыт."
 	}
-	b.EditMessage(chat, msg, text, [][][2]string{{{"🔓 Открыть доступ", "c:remote_open"}}, {{"◀️ Назад", "m:🔓 Удалённый доступ"}}})
+	b.EditMessage(chat, msg, text, [][][2]string{{{"🔓 Открыть доступ", "c:remote_open"}}, {{"◀️ Назад", "m:🔓 Удалённый доступ"}, {"🏠 Меню", "nm:"}}})
 }

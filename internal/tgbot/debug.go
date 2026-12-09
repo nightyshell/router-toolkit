@@ -64,6 +64,7 @@ func (b *Bot) debugStep(ctx context.Context, chat, msg int64, step, arg string) 
 		}
 		// Сессия живёт в отдельном сообщении: его можно переслать помощнику, а меню остаётся меню.
 		id := b.sendNew(ctx, chat, "⏳ Открываю доступ для отладки…", nil)
+		b.markDetached(chat, id)
 		if err := h.DebugOpen(chat, id, hours); err != nil {
 			b.show(ctx, chat, msg, "❌ "+err.Error(), [][]button{{{"🔑 Ключи для отладки", "w:xk:"}}, menuBack(dbgSec)})
 			return
@@ -73,6 +74,7 @@ func (b *Bot) debugStep(ctx context.Context, chat, msg int64, step, arg string) 
 	case "xgs":
 		if on, _ := h.DebugState(); on {
 			id := b.sendNew(ctx, chat, "⏳ …", nil)
+			b.markDetached(chat, id)
 			h.DebugAct(chat, id, "refresh")
 		}
 		b.debugStep(ctx, chat, msg, "xg", "")
@@ -159,6 +161,7 @@ func (b *Bot) debugButton(ctx context.Context, chat, msg int64, kind string) {
 	}
 	act := map[string]string{"dr": "refresh", "dx": "extend", "dc": "close"}[kind]
 	if act != "" {
+		b.markDetached(chat, msg)
 		b.Hooks.DebugAct(chat, msg, act)
 	}
 }

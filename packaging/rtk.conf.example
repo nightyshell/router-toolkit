@@ -70,6 +70,10 @@ storage.test_mb = 64
 # notify.storage = true           # ошибки флешки в журнале ядра
 # notify.resources = true         # мало памяти или места
 # notify.updated = true           # rtk обновился
+# notify.release = true           # вышла новая версия rtk (бот пришлёт один раз)
 # notify.quiet = 23:00-07:00      # тихие часы (пусто = выкл)
 # state.bot_file = /opt/var/run/rtk-bot-state.json   # id сообщения-меню
 # state.known_file = /opt/etc/rtk/known-macs.txt     # известные MAC
+# state.release_file = /opt/etc/rtk/last-release      # о какой версии уже сообщали
+# update.repo = nightyshell/router-toolkit            # откуда брать релизы для самообновления
+# update.bin = /opt/bin/rtk                            # какой бинарник заменять

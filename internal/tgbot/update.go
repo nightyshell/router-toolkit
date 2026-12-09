@@ -1,0 +1,107 @@
+package tgbot
+
+import (
+	"context"
+	"strings"
+	"time"
+
+	"github.com/nightyshell/router-toolkit/internal/menu"
+)
+
+// Экран «🔄 Обновить rtk»: проверка новейшей релиза, подтверждение, установка с перезапуском. Только владелец.
+
+func (b *Bot) updateDenied(ctx context.Context, chat, msg int64) bool {
+	if b.Hooks.DebugAllowed != nil && b.Hooks.DebugAllowed(chat) {
+		return false
+	}
+	b.show(ctx, chat, msg, "🔄 Обновлять rtk может только владелец бота.", [][]button{menuBack(menu.Entware)})
+	return true
+}
+
+// shortNotes — начало описания релиза без разметки.
+func shortNotes(s string, n int) string {
+	r := strings.NewReplacer("**", "", "`", "", "__", "", "\r", "")
+	var out []string
+	for _, l := range strings.Split(r.Replace(s), "\n") {
+		l = strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(l), "#"))
+		if l != "" {
+			out = append(out, l)
+		}
+	}
+	t := strings.Join(out, "\n")
+	if rs := []rune(t); len(rs) > n {
+		t = string(rs[:n]) + "…"
+	}
+	return t
+}
+
+func (b *Bot) updateStep(ctx context.Context, chat, msg int64, step, arg string) {
+	h := b.Hooks
+	if h.UpdateCheck == nil || h.UpdateRun == nil || b.updateDenied(ctx, chat, msg) {
+		return
+	}
+	switch step {
+	case "su":
+		b.show(ctx, chat, msg, "🔄 Обновление rtk\n\n⏳ Проверяю новую версию на GitHub…", nil)
+		go func() {
+			cctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+			defer cancel()
+			info, err := h.UpdateCheck(cctx)
+			again := button{"🔄 Проверить снова", "w:su:"}
+			if err != nil {
+				b.show(ctx, chat, msg, "🔄 Обновление rtk\n\n❌ Не удалось проверить: "+err.Error()+"\n\nСейчас: "+info.Current,
+					[][]button{{again}, menuBack(menu.Entware)})
+				return
+			}
+			if !info.Newer {
+				b.show(ctx, chat, msg, "🔄 Обновление rtk\n\n✅ Установлена новейшая версия: "+info.Current,
+					[][]button{{again}, menuBack(menu.Entware)})
+				return
+			}
+			t := "🔄 Обновление rtk\n\nСейчас: " + info.Current + "\nДоступна: " + info.Latest
+			if n := shortNotes(info.Notes, 700); n != "" {
+				t += "\n\nЧто нового:\n" + n
+			}
+			t += "\n\nСкачаю сборку для этого роутера, сверю контрольную сумму, заменю rtk (прежняя версия сохранится) и перезапущу. " +
+				"Бот ненадолго замолчит и напишет, когда вернётся. Если новая версия не запустится, вернётся прежняя."
+			b.show(ctx, chat, msg, t, [][]button{{{"⬇️ Обновить до " + info.Latest, "w:suy:" + info.Latest}}, {again}, menuBack(menu.Entware)})
+		}()
+	case "suy":
+		tag := arg
+		if tag == "" {
+			return
+		}
+		var lines []string
+		show := func(extra string) {
+			t := "🔄 Обновление rtk до " + tag + "\n\n" + strings.Join(lines, "\n")
+			if extra != "" {
+				t += "\n\n" + extra
+			}
+			b.show(ctx, chat, msg, t, nil)
+		}
+		show("⏳ Работаю…")
+		go func() {
+			cctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+			defer cancel()
+			err := h.UpdateRun(cctx, tag, lineWriter(func(l string) { lines = append(lines, "• "+l); show("⏳ Работаю…") }))
+			if err != nil {
+				b.show(ctx, chat, msg, "🔄 Обновление rtk до "+tag+"\n\n"+strings.Join(lines, "\n")+"\n\n❌ "+err.Error()+"\n\nУстановленная версия не изменилась.",
+					[][]button{{{"🔄 Повторить", "w:su:"}}, menuBack(menu.Entware)})
+				return
+			}
+			b.show(ctx, chat, msg, "🔄 Обновление rtk до "+tag+"\n\n"+strings.Join(lines, "\n")+"\n\n✅ Скачано и проверено. rtk перезапускается — бот вернётся через полминуты и напишет «rtk обновлён».",
+				[][]button{{{"⬅️ Меню", "home:"}}})
+		}()
+	}
+}
+
+type lineWriter func(string)
+
+func (f lineWriter) Write(p []byte) (int, error) {
+	for _, l := range strings.Split(strings.TrimRight(string(p), "\n"), "\n") {
+		if l = strings.TrimSpace(l); l != "" {
+			f(l)
+		}
+	}
+	return len(p), nil
+}
