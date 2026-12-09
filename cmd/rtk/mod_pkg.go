@@ -6,8 +6,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/OWNER/router-toolkit/internal/core"
+	"github.com/OWNER/router-toolkit/internal/deps"
 	"github.com/OWNER/router-toolkit/internal/pkg"
 )
 
@@ -43,6 +45,29 @@ func (pkgMod) Commands() []core.Command {
 				}
 			}
 			return fmt.Errorf("нет профиля %q", a[0])
+		}},
+		{Name: "ensure", Help: "ensure <программа...>: поставить пакеты, дающие недостающие программы (parted, mkfs.ext4, tune2fs, ssh …); --dry — только показать", Run: func(ctx context.Context, env *core.Env, a []string) error {
+			dry := false
+			var bins []string
+			for _, x := range a {
+				if x == "--dry" {
+					dry = true
+				} else {
+					bins = append(bins, x)
+				}
+			}
+			if len(bins) == 0 {
+				return errors.New("укажите программы, например: ensure parted mkfs.ext4")
+			}
+			needs, unknown := deps.ForBins(bins...)
+			if len(unknown) > 0 {
+				return fmt.Errorf("не знаю пакет для: %s", strings.Join(unknown, ", "))
+			}
+			if dry {
+				fmt.Fprintf(env.Out, "не хватает пакетов: %v\n", deps.Missing(needs...))
+				return nil
+			}
+			return deps.Ensure(ctx, env.Out, needs...)
 		}},
 		{Name: "install", Label: "Установить пакет", Help: "install <пакеты>", TG: true, Admin: true, Run: func(ctx context.Context, env *core.Env, a []string) error {
 			return pkg.Install(ctx, env.Out, a...)

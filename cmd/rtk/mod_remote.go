@@ -17,6 +17,7 @@ import (
 
 	"github.com/OWNER/router-toolkit/internal/apps"
 	"github.com/OWNER/router-toolkit/internal/core"
+	"github.com/OWNER/router-toolkit/internal/deps"
 	"github.com/OWNER/router-toolkit/internal/ipcheck"
 	"github.com/OWNER/router-toolkit/internal/remote"
 	"github.com/OWNER/router-toolkit/internal/tunnel"
@@ -286,6 +287,24 @@ func cmdOpen(ctx context.Context, env *core.Env, a []string) error {
 	return nil
 }
 
+// ensureTunnelDeps ставит клиента провайдера, если его нет: OpenSSH для ssh-провайдеров (dbclient с этими
+// сервисами не работает), cloudflared для Cloudflare. Тяжёлый cloudflared (~25 МБ) ставится только если
+// хватает места — иначе Ensure честно скажет, сколько нужно.
+func ensureTunnelDeps(ctx context.Context, p tunnel.Provider, out io.Writer) error {
+	var need deps.Need
+	switch {
+	case p.SSH:
+		need = deps.Need{Name: "ssh (OpenSSH)", Pkg: "openssh-client", OK: tunnel.HaveOpenSSH}
+	default:
+		n, ok := deps.Bin(p.Binary)
+		if !ok {
+			return nil
+		}
+		need = n
+	}
+	return deps.Ensure(ctx, out, need)
+}
+
 // tunnelOrder — порядок провайдеров (tunnel.providers), по умолчанию все известные.
 func tunnelOrder(env *core.Env) []string {
 	return env.Cfg.List("tunnel.providers", tunnel.IDs())
@@ -301,7 +320,11 @@ func startTunnel(ctx context.Context, env *core.Env, port int, out io.Writer) (s
 		if !ok {
 			continue
 		}
-		s, e := tunnel.Start(ctx, pr, port, 60*time.Second)
+		e := ensureTunnelDeps(ctx, pr, out)
+		var s *tunnel.Session
+		if e == nil {
+			s, e = tunnel.Start(ctx, pr, port, 60*time.Second)
+		}
 		if e == nil {
 			var verified bool
 			verified, e = tunnel.WaitReachable(ctx, s, 45*time.Second)

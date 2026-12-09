@@ -30,16 +30,18 @@ import (
 
 // Provider — один бесплатный сервис туннелей.
 type Provider struct {
-	ID      string
-	SSH     bool                    // SSH reverse tunnel: клиент выбирается сам (OpenSSH, затем dbclient)
-	Binary  string                  // внешняя программа (для не-SSH провайдеров)
-	Args    func(port int) []string // аргументы Binary (не-SSH)
-	Remote  func(port int) (host string, sshPort int, fwd string, kbd bool)
-	URLExpr *regexp.Regexp
-	Skip    *regexp.Regexp // URL-ы из вывода, которые не являются адресом туннеля (дашборды, API)
-	Ready   *regexp.Regexp // строка готовности после URL (cloudflared: соединение с edge); nil = готов сразу
-	Limits  string
-	Hint    string // что сказать пользователю, если туннель «мёртвый»
+	ID          string
+	SSH         bool                    // SSH reverse tunnel: клиент выбирается сам (OpenSSH, затем dbclient)
+	Binary      string                  // внешняя программа (для не-SSH провайдеров)
+	Args        func(port int) []string // аргументы Binary (не-SSH)
+	Remote      func(port int) (host string, sshPort int, fwd string, kbd bool)
+	URLExpr     *regexp.Regexp
+	Skip        *regexp.Regexp // URL-ы из вывода, которые не являются адресом туннеля (дашборды, API)
+	Ready       *regexp.Regexp // строка готовности после URL (cloudflared: соединение с edge); nil = готов сразу
+	Limits      string
+	Attempts    int           // сколько раз перезапускать клиента, если он не вышел на связь (0/1 = один раз)
+	AttemptWait time.Duration // сколько ждать готовности в одной попытке при Attempts > 1
+	Hint        string        // что сказать пользователю, если туннель «мёртвый»
 }
 
 // CFSubnets — подсети edge Cloudflare Tunnel (порт 7844). На части российских провайдеров соединения
@@ -58,7 +60,10 @@ var Providers = []Provider{
 		URLExpr: regexp.MustCompile(`https://[a-z0-9-]+\.trycloudflare\.com`),
 		Skip:    regexp.MustCompile(`^https://api\.trycloudflare\.com`),
 		Ready:   regexp.MustCompile(`Registered tunnel connection`),
-		Limits:  "временный домен, до 200 одновременных запросов, без SSE",
+		// Первое соединение с edge нередко зависает на TLS (ТСПУ режет часть адресов 198.41.x.x) —
+		// новый запуск берёт другие адреса и обычно проходит.
+		Attempts: 2, AttemptWait: 25 * time.Second,
+		Limits: "временный домен, до 200 одновременных запросов, без SSE",
 		Hint: "Если адрес отвечает ошибкой 530 или страница «зависает» — провайдер режет соединения с Cloudflare. " +
 			"Помогает маршрут подсетей " + strings.Join(CFSubnets, " и ") + " через VPN на вышестоящем роутере.",
 	},
@@ -149,6 +154,12 @@ func (p Provider) Command(port int) (string, []string, error) {
 	return "", nil, fmt.Errorf("%s: нужен SSH-клиент (opkg install openssh-client)", p.ID)
 }
 
+// HaveOpenSSH — в PATH есть настоящий OpenSSH-клиент (не ссылка на dropbear).
+func HaveOpenSSH() bool {
+	bin, err := lookPath("ssh")
+	return err == nil && !isDropbear(bin)
+}
+
 // isDropbear: на Entware ssh бывает ссылкой на dropbear (multi-call), с ним сервисы не работают.
 func isDropbear(bin string) bool {
 	out, _ := exec.Command(bin, "-V").CombinedOutput()
@@ -201,7 +212,30 @@ func (s *Session) Stop() {
 }
 
 // Start запускает провайдера и ждёт публичный URL (и строку готовности, если она у провайдера есть).
+// Провайдеры с Attempts > 1 перезапускаются, если за AttemptWait не вышли на связь.
 func Start(ctx context.Context, p Provider, port int, wait time.Duration) (*Session, error) {
+	if p.Attempts <= 1 {
+		return startOnce(ctx, p, port, wait)
+	}
+	deadline := time.Now().Add(wait * time.Duration(p.Attempts))
+	var err error
+	for i := 0; i < p.Attempts; i++ {
+		w := p.AttemptWait
+		if w <= 0 || w > wait {
+			w = wait
+		}
+		var s *Session
+		if s, err = startOnce(ctx, p, port, w); err == nil {
+			return s, nil
+		}
+		if ctx.Err() != nil || time.Now().After(deadline) {
+			break
+		}
+	}
+	return nil, err
+}
+
+func startOnce(ctx context.Context, p Provider, port int, wait time.Duration) (*Session, error) {
 	bin, args, err := p.Command(port)
 	if err != nil {
 		return nil, err
@@ -319,10 +353,14 @@ func Probe(ctx context.Context, hc *http.Client, url string) (int, error) {
 		}
 		return 0, fmt.Errorf("%w: %v", ErrDead, err)
 	}
-	io.Copy(io.Discard, io.LimitReader(resp.Body, 64*1024))
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 64*1024))
 	resp.Body.Close()
 	if resp.StatusCode == 530 {
 		return resp.StatusCode, fmt.Errorf("%w: HTTP 530", ErrDead)
+	}
+	// localhost.run отвечает «502 … no tunnel», пока имя не привязано к живому SSH-соединению
+	if resp.StatusCode >= 502 && resp.StatusCode <= 504 && strings.Contains(strings.ToLower(string(body)), "no tunnel") {
+		return resp.StatusCode, fmt.Errorf("%w: HTTP %d no tunnel", ErrDead, resp.StatusCode)
 	}
 	return resp.StatusCode, nil
 }

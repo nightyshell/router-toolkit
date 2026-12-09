@@ -76,6 +76,14 @@ func TestProbe(t *testing.T) {
 	if _, err := Probe(context.Background(), nil, srv.URL); !errors.Is(err, ErrDead) {
 		t.Fatal(err)
 	}
+	srv2 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(502)
+		w.Write([]byte("no tunnel"))
+	}))
+	defer srv2.Close()
+	if _, err := Probe(context.Background(), nil, srv2.URL); !errors.Is(err, ErrDead) {
+		t.Fatal("502 no tunnel = мёртвый", err)
+	}
 }
 
 func TestShort(t *testing.T) {

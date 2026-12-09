@@ -7,6 +7,7 @@ import (
 	"bufio"
 	"context"
 	"fmt"
+	"github.com/OWNER/router-toolkit/internal/deps"
 	"io"
 	"os"
 	"os/exec"
@@ -96,8 +97,8 @@ func FormatExt4(ctx context.Context, dev, label string, out io.Writer) error {
 	if IsMounted(dev) {
 		return fmt.Errorf("%s смонтирован — сначала извлеките накопитель в веб-интерфейсе", dev)
 	}
-	if _, err := exec.LookPath("mkfs.ext4"); err != nil {
-		return fmt.Errorf("нет mkfs.ext4: opkg install e2fsprogs")
+	if err := deps.EnsureBins(ctx, out, "mkfs.ext4"); err != nil {
+		return err
 	}
 	a := mkfsArgs(dev, label, true)
 	cmd := exec.CommandContext(ctx, a[0], a[1:]...)

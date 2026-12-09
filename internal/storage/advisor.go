@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"fmt"
+	"github.com/OWNER/router-toolkit/internal/deps"
 	"io"
 	"os/exec"
 	"strings"
@@ -140,6 +141,16 @@ func Run(ctx context.Context, p *PartInfo, opt Option, out io.Writer) error {
 	if opt.Internal != nil {
 		return opt.Internal(ctx, out)
 	}
+	// Нужные программы проверяем и при необходимости ставим ДО первого шага: после Release накопитель уже
+	// отмонтирован, и останавливаться на «нет parted» посреди плана нельзя.
+	var bins []string
+	for _, s := range opt.Steps {
+		bins = append(bins, s.Cmd[0])
+	}
+	needs, _ := deps.ForBins(bins...)
+	if err := deps.Ensure(ctx, out, needs...); err != nil {
+		return fmt.Errorf("не хватает программ для этого действия, накопитель не тронут: %w", err)
+	}
 	unmounted := false
 	for _, s := range opt.Steps {
 		if s.NeedUnmounted && !unmounted {
@@ -153,7 +164,7 @@ func Run(ctx context.Context, p *PartInfo, opt Option, out io.Writer) error {
 		}
 		fmt.Fprintf(out, "▶ %s: %s\n", s.Desc, strings.Join(s.Cmd, " "))
 		if _, err := exec.LookPath(s.Cmd[0]); err != nil {
-			return fmt.Errorf("нет %s — поставьте: rtk pkg profile storage (+ tune2fs/parted)", s.Cmd[0])
+			return fmt.Errorf("нет %s: установите пакет Entware, который его даёт (rtk pkg ensure %s)", s.Cmd[0], s.Cmd[0])
 		}
 		cmd := exec.CommandContext(ctx, s.Cmd[0], s.Cmd[1:]...)
 		cmd.Stdout, cmd.Stderr = out, out

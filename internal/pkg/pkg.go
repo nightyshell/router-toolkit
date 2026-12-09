@@ -22,8 +22,8 @@ type Profile struct {
 
 // Размеры (Installed-Size) сверены с bin.entware.net/aarch64-k3.10/Packages 2026-12-03.
 var Profiles = []Profile{
-	{ID: "storage", Help: "разметка и форматирование USB (fdisk ~180К, e2fsprogs ~480К, blkid, lsblk)",
-		Pkgs: []string{"fdisk", "e2fsprogs", "blkid", "lsblk"}},
+	{ID: "storage", Help: "разметка и форматирование USB (parted, fdisk ~180К, e2fsprogs ~480К, blkid, lsblk)",
+		Pkgs: []string{"parted", "fdisk", "e2fsprogs", "tune2fs", "blkid", "lsblk"}},
 	{ID: "storage-extra", Help: "SMART, hdparm, NTFS", Pkgs: []string{"smartmontools", "hdparm", "ntfs-3g"}},
 	{ID: "tools", Help: "curl, ca-bundle, jq, socat", Pkgs: []string{"curl", "ca-bundle", "jq", "socat"}},
 	{ID: "tunnel-cloudflared", Help: "Cloudflare Quick Tunnel (~25 МБ на aarch64, ~29 МБ на mipsel)",
