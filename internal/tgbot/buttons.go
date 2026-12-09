@@ -182,6 +182,9 @@ func (b *Bot) onAwaited(ctx context.Context, chat, msgID int64, await, text stri
 		b.pkgSearch(ctx, chat, panel, kind == "pkgi", text)
 	case "devname":
 		b.deviceRename(ctx, chat, panel, arg, text)
+	case "cpk":
+		b.deleteMsg(ctx, chat, msgID) // в сообщении токен CloudPub — удаляем сразу, до проверки
+		b.cloudpubSecret(ctx, chat, panel, text)
 	case "wpw":
 		b.deleteMsg(ctx, chat, msgID) // в сообщении пароль — не оставляем в чате
 		b.wifiPassword(ctx, chat, panel, arg, text)

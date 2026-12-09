@@ -26,6 +26,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nightyshell/router-toolkit/internal/cloudpub"
 	"github.com/nightyshell/router-toolkit/internal/textx"
 )
 
@@ -48,6 +49,19 @@ type Provider struct {
 	Native    NativeStart // встроенный клиент на Go вместо внешней программы (localtunnel, bore)
 	Strict404 bool        // 404 от сервиса = туннеля нет (у обычного приложения за ключом 404 не бывает)
 	Plain     bool        // трафик до сервиса идёт без шифрования (http) — сказать об этом в сообщении
+
+	RF      bool                            // сервис в России: ссылки открываются из РФ без VPN (CloudPub)
+	Label   string                          // имя для пользователя (пусто = ID)
+	Env     func() []string                 // окружение внешней программы (nil = как у rtk)
+	Prepare func(ctx context.Context) error // перед каждым запуском: скачать клиента, проверить настройку
+}
+
+// Name — как показывать провайдера пользователю.
+func (p Provider) Name() string {
+	if p.Label != "" {
+		return p.Label
+	}
+	return p.ID
 }
 
 // CFSubnets — подсети edge Cloudflare Tunnel (порт 7844). На части российских провайдеров соединения
@@ -59,6 +73,17 @@ var CFSubnets = []string{"198.41.192.0/24", "198.41.200.0/24"}
 // хостингах (pinggy — Akamai, localhost.run — AWS, serveo — Hetzner), cloudflared последним: Cloudflare чаще
 // всего режет ТСПУ. Реальных замеров из РФ у нас нет, поэтому запускаются все, а не один по приоритету.
 var Providers = []Provider{
+	{
+		// CloudPub: серверы в России (Selectel, Москва) — единственный из списка, что открывается из РФ без VPN.
+		// Нужен бесплатный аккаунт (токен подключается в боте); клиент clo скачивается при первом запуске.
+		// Вывод: «Сервис опубликован: [rtk] http://127.0.0.1:<порт> -> https://<имя>.cloudpub.ru:443/».
+		ID: cloudpub.ID, Label: "🇷🇺 CloudPub", RF: true, Binary: cloudpub.BinPath,
+		Args: cloudpub.PublishArgs, Env: func() []string { return cloudpub.Env() }, Prepare: cloudpub.Prepare,
+		URLExpr: regexp.MustCompile(`https://[a-z0-9-]+\.cloudpub\.ru`),
+		Skip:    regexp.MustCompile(`^https://(www\.)?cloudpub\.ru`),
+		Limits:  "серверы в России, бесплатно 250 ГБ в месяц",
+		Hint:    "Проверьте подключение CloudPub: «🔓 Удалённый доступ» → «🇷🇺 CloudPub».",
+	},
 	{
 		// srv.us: SSH-туннель без регистрации; адрес выводится из публичного ключа, поэтому ключ постоянный
 		// (/opt/etc/rtk/srv_ed25519) и ссылка не меняется между перезапусками. Вывод: «1: https://<хеш>.srv.us/, …».
@@ -160,7 +185,9 @@ func (p Provider) Command(port int) (string, []string, error) {
 		return "", nil, fmt.Errorf("%s: встроенный клиент, внешней программы нет", p.ID)
 	}
 	if !p.SSH {
-		if _, err := lookPath(p.Binary); err != nil {
+		if _, err := lookPath(p.Binary); err != nil && p.Prepare != nil {
+			return "", nil, fmt.Errorf("%s: клиент %s не установлен", p.ID, p.Binary)
+		} else if err != nil {
 			return "", nil, fmt.Errorf("%s: не найден %s (opkg install %s)", p.ID, p.Binary, p.Binary)
 		}
 		return p.Binary, p.Args(port), nil
@@ -278,6 +305,11 @@ func (s *Session) Stop() {
 // Start запускает провайдера и ждёт публичный URL (и строку готовности, если она у провайдера есть).
 // Провайдеры с Attempts > 1 перезапускаются, если за AttemptWait не вышли на связь.
 func Start(ctx context.Context, p Provider, port int, wait time.Duration) (*Session, error) {
+	if p.Prepare != nil {
+		if err := p.Prepare(ctx); err != nil {
+			return nil, fmt.Errorf("%s: %w", p.ID, err)
+		}
+	}
 	if p.Native != nil {
 		return startNative(ctx, p, port, wait)
 	}
@@ -308,6 +340,9 @@ func startOnce(ctx context.Context, p Provider, port int, wait time.Duration) (*
 		return nil, err
 	}
 	cmd := exec.Command(bin, args...)
+	if p.Env != nil {
+		cmd.Env = p.Env()
+	}
 	pr, pw := io.Pipe()
 	cmd.Stdout, cmd.Stderr = pw, pw
 	// SSH-клиент без -N держит сессионный канал: srv.us, localhost.run и serveo закрывают туннель, как только

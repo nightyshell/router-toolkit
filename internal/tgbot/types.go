@@ -68,6 +68,11 @@ type Hooks struct {
 	// AccessRefresh / AccessClose — кнопки «🔄 Обновить» и «⛔ Закрыть доступ» под сообщением об открытом доступе.
 	AccessRefresh func(app string) bool
 	AccessClose   func(app string) bool
+	// CloudPub — подключён ли CloudPub (и что показать: «токен ••••abcd»); CloudPubConnect проверяет и сохраняет
+	// присланный токен или «email пароль»; CloudPubOff удаляет токен.
+	CloudPub        func() (on bool, info string)
+	CloudPubConnect func(ctx context.Context, secret string) (string, error)
+	CloudPubOff     func() error
 	// Rename сохраняет новое имя роутера (в конфиг).
 	Rename func(name string) error
 

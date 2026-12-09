@@ -26,12 +26,13 @@ import (
 // cmdTunnelTest: rtk remote tunnel-test [провайдер|all]. Поднимает встроенную тестовую страницу на
 // 127.0.0.1:<случайный порт>, публикует её через провайдера, проверяет снаружи и закрывает туннель.
 func cmdTunnelTest(ctx context.Context, env *core.Env, a []string) error {
+	bindCloudPub(env)
 	ids := []string{"all"}
 	if len(a) > 0 {
 		ids = a
 	}
 	if len(ids) == 1 && ids[0] == "all" {
-		ids = tunnel.IDs()
+		ids = tunnelOrder(env)
 	}
 	tok := make([]byte, 8)
 	rand.Read(tok)
@@ -123,6 +124,7 @@ func cmdWebTest(ctx context.Context, env *core.Env, a []string) error {
 		}
 		port = app.ActualPort()
 	}
+	bindCloudPub(env)
 	p, ok := tunnel.Find(a[1])
 	if !ok {
 		return fmt.Errorf("неизвестный провайдер %q (есть: %s)", a[1], strings.Join(tunnel.IDs(), ", "))

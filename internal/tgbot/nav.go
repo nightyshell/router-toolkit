@@ -274,6 +274,10 @@ func (b *Bot) extraRows(sec string) [][]button {
 	var rows [][]button
 	h := b.Hooks
 	switch sec {
+	case "🔓 Удалённый доступ":
+		if r := b.cloudpubRow(); r != nil {
+			rows = append(rows, r)
+		}
 	case "📦 Приложения":
 		if h.PkgCatalog != nil {
 			rows = append(rows, []button{{"⭐ Популярные приложения", "w:ka:"}})

@@ -110,6 +110,7 @@ func maxTunnels(env *core.Env) int {
 
 // openTunnels запускает туннели всех провайдеров к прокси приложения. Возвращает сразу; ход дел — a.wake.
 func openTunnels(env *core.Env, app, title string, port int, px *webproxy.Proxy, exp time.Time) *access {
+	bindCloudPub(env)
 	order := tunnelOrder(env)
 	ctx, cancel := context.WithCancel(context.Background())
 	a := &access{App: app, Title: title, Port: port, Proxy: px, Expiry: exp, ctx: ctx, cancel: cancel,
@@ -357,6 +358,7 @@ type linkView struct {
 	Name, URL, Why, Note, Limits, Retry string
 	Extra                               string // пароль loca.lt и т.п. — рядом со ссылкой
 	Plain                               bool   // http без шифрования
+	RF                                  bool   // сервис в России (открывается из РФ без VPN)
 	State                               linkState
 	Died                                bool
 }
@@ -364,7 +366,7 @@ type linkView struct {
 func viewOf(a *access) []linkView {
 	var v []linkView
 	for _, l := range a.Links {
-		lv := linkView{Name: l.P.ID, State: l.State, Died: l.died, Why: l.Why, Note: l.Note, Limits: l.P.Limits, Retry: retryText(l)}
+		lv := linkView{Name: l.P.Name(), RF: l.P.RF, State: l.State, Died: l.died, Why: l.Why, Note: l.Note, Limits: l.P.Limits, Retry: retryText(l)}
 		if l.State == linkUp {
 			lv.URL = a.url(l)
 			lv.Plain = l.P.Plain
@@ -391,15 +393,27 @@ func renderAccess(title string, exp time.Time, gate bool, v []linkView, final bo
 	} else {
 		fmt.Fprintf(&b, "✅ Доступ открыт: %s\nДействует до %s\n", title, tz.Label(exp))
 	}
+	rf := false // среди провайдеров есть российский (CloudPub подключён)
+	for _, l := range v {
+		rf = rf || l.RF
+	}
 	if up > 0 {
-		b.WriteString("\nОдна и та же страница по нескольким ссылкам — откройте любую, какая откроется у вас (из России часть сервисов может не работать):\n")
+		if rf {
+			b.WriteString("\nОдна и та же страница по нескольким ссылкам. Из России открывайте 🇷🇺 CloudPub; остальные сервисы зарубежные — из России они обычно открываются только через VPN:\n")
+		} else {
+			b.WriteString("\nОдна и та же страница по нескольким ссылкам — откройте любую, какая откроется у вас:\n")
+		}
 		n := 0
 		for _, l := range v {
 			if l.State != linkUp {
 				continue
 			}
 			n++
-			fmt.Fprintf(&b, "\n%d. ✅ %s\n%s\n", n, l.Name, l.URL)
+			name := l.Name
+			if l.RF {
+				name += " — работает из РФ"
+			}
+			fmt.Fprintf(&b, "\n%d. ✅ %s\n%s\n", n, name, l.URL)
 			if l.Plain {
 				b.WriteString("⚠️ без шифрования (http): ключ и страница идут открытым текстом — только для проверки\n")
 			}
@@ -454,6 +468,9 @@ func renderAccess(title string, exp time.Time, gate bool, v []linkView, final bo
 			b.WriteString("\n⚠️ Ключ доступа выключен (remote.gate = false): адрес открыт всем, кто его знает. Защищает только пароль приложения.\n")
 		}
 		b.WriteString("\nЕсли ссылка перестанет открываться, сторожок перезапустит этот туннель — актуальные адреса в «Открытые доступы».")
+	}
+	if final && !rf {
+		b.WriteString("\n\n🇷🇺 Из России эти (зарубежные) ссылки обычно не открываются без VPN. Подключите CloudPub — он работает из РФ: «🔓 Удалённый доступ» → «🇷🇺 Подключить CloudPub».")
 	}
 	return strings.TrimRight(b.String(), "\n")
 }

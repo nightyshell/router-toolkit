@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/nightyshell/router-toolkit/internal/apps"
+	"github.com/nightyshell/router-toolkit/internal/cloudpub"
 	"github.com/nightyshell/router-toolkit/internal/core"
 	"github.com/nightyshell/router-toolkit/internal/deps"
 	"github.com/nightyshell/router-toolkit/internal/ipcheck"
@@ -38,12 +39,14 @@ func (remoteMod) Commands() []core.Command {
 		{Name: "tunnel-test", Help: "tunnel-test [провайдер|all]: поднять тестовый туннель к встроенной странице, проверить снаружи и закрыть", Run: cmdTunnelTest},
 		{Name: "access-test", Help: "access-test <приложение|порт> [секунд]: открыть доступ как кнопка «Открыть доступ» (все туннели сразу), показать ссылки и память, закрыть", Run: cmdAccessTest},
 		{Name: "web-test", Help: "web-test <приложение|порт> <провайдер> [секунд]: открыть веб-интерфейс через прокси и туннель на время проверки", Run: cmdWebTest},
+		{Name: "cloudpub", Help: "cloudpub [status|connect|disconnect]: CloudPub (работает из России); connect читает токен или «email пароль» со стандартного ввода", Admin: true, Run: cmdCloudPub},
 		{Name: "fw-apply", Help: "восстановить правила (вызывается ndm-хуком netfilter.d)", Run: cmdFWApply},
 	}
 }
 
 // Start: фоновая очистка истёкших доступов и обновление DDNS.
 func (remoteMod) Start(ctx context.Context, env *core.Env) error {
+	bindCloudPub(env)
 	t := time.NewTicker(time.Minute)
 	defer t.Stop()
 	tick := 0
@@ -219,8 +222,18 @@ func ensureTunnelDeps(ctx context.Context, p tunnel.Provider, out io.Writer) err
 }
 
 // tunnelOrder — порядок провайдеров (tunnel.providers), по умолчанию все известные.
+// CloudPub участвует, только когда подключён, и всегда первым (из России открывается только он).
 func tunnelOrder(env *core.Env) []string {
-	return env.Cfg.List("tunnel.providers", tunnel.IDs())
+	var r []string
+	if cloudpubOn(env) {
+		r = append(r, cloudpub.ID)
+	}
+	for _, id := range env.Cfg.List("tunnel.providers", tunnel.IDs()) {
+		if id != cloudpub.ID {
+			r = append(r, id)
+		}
+	}
+	return r
 }
 
 func ipAddrFromCfg(ctx context.Context, env *core.Env) netip.Addr {

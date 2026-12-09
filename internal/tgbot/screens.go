@@ -27,6 +27,8 @@ func iconUp(up bool) string {
 
 func (b *Bot) wizardMore(ctx context.Context, chat, msg int64, step, arg string) {
 	switch step {
+	case "cp", "cpr", "cpd", "cpy":
+		b.cloudpubStep(ctx, chat, msg, step)
 	case "iu", "id":
 		b.ifaceStart(ctx, chat, msg, step == "iu")
 	case "ip":

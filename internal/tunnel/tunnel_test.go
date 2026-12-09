@@ -106,3 +106,21 @@ func TestCloseAfterResponse(t *testing.T) {
 		t.Fatal("не-HTTP не трогаем")
 	}
 }
+
+func TestCloudPubURL(t *testing.T) {
+	p, ok := Find("cloudpub")
+	if !ok || !p.RF || p.Prepare == nil || Providers[0].ID != "cloudpub" {
+		t.Fatal("cloudpub должен быть первым и российским")
+	}
+	line := "Сервис опубликован: [rtk] http://127.0.0.1:8080 -> https://wildly-suitable-fish.cloudpub.ru:443/"
+	if u := FindURL(p, line); u != "https://wildly-suitable-fish.cloudpub.ru" {
+		t.Fatalf("URL: %q", u)
+	}
+	if u := FindURL(p, "см. https://cloudpub.ru/docs"); u != "" {
+		t.Fatalf("сайт сервиса принят за туннель: %q", u)
+	}
+	args := strings.Join(p.Args(8080), " ")
+	if !strings.Contains(args, "publish -n rtk http 127.0.0.1:8080") || !strings.Contains(args, "-l warn") {
+		t.Fatal(args)
+	}
+}

@@ -73,3 +73,19 @@ func TestSettled(t *testing.T) {
 		t.Fatal("все закончили")
 	}
 }
+
+func TestRenderAccessRF(t *testing.T) {
+	exp := time.Now().Add(time.Hour)
+	v := []linkView{
+		{Name: "🇷🇺 CloudPub", RF: true, State: linkUp, URL: "https://a.cloudpub.ru/?k=x"},
+		{Name: "srv.us", State: linkUp, URL: "https://b.srv.us/?k=x"},
+	}
+	s := renderAccess("Веб", exp, true, v, true)
+	if !strings.Contains(s, "1. ✅ 🇷🇺 CloudPub — работает из РФ") || strings.Contains(s, "Подключите CloudPub") {
+		t.Fatal(s)
+	}
+	s = renderAccess("Веб", exp, true, v[1:], true)
+	if !strings.Contains(s, "Подключите CloudPub") {
+		t.Fatal(s)
+	}
+}

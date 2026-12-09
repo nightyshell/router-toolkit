@@ -88,7 +88,19 @@ type update struct {
 
 type button struct {
 	Text string `json:"text"`
-	Data string `json:"callback_data"`
+	Data string `json:"callback_data"` // "url:<адрес>" — кнопка-ссылка (открывает страницу, боту не приходит)
+}
+
+// MarshalJSON: кнопка-ссылка уходит в Telegram полем url вместо callback_data.
+func (bt button) MarshalJSON() ([]byte, error) {
+	if u, ok := strings.CutPrefix(bt.Data, "url:"); ok {
+		return json.Marshal(struct {
+			Text string `json:"text"`
+			URL  string `json:"url"`
+		}{bt.Text, u})
+	}
+	type plain button
+	return json.Marshal(plain(bt))
 }
 
 func (b *Bot) api(ctx context.Context, method string, params url.Values, out any) error {
