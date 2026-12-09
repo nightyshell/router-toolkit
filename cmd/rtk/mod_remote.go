@@ -39,7 +39,7 @@ func (remoteMod) Commands() []core.Command {
 		{Name: "tunnel-test", Help: "tunnel-test [провайдер|all]: поднять тестовый туннель к встроенной странице, проверить снаружи и закрыть", Run: cmdTunnelTest},
 		{Name: "access-test", Help: "access-test <приложение|порт> [секунд]: открыть доступ как кнопка «Открыть доступ» (все туннели сразу), показать ссылки и память, закрыть", Run: cmdAccessTest},
 		{Name: "web-test", Help: "web-test <приложение|порт> <провайдер> [секунд]: открыть веб-интерфейс через прокси и туннель на время проверки", Run: cmdWebTest},
-		{Name: "cloudpub", Help: "cloudpub [status|connect|disconnect]: CloudPub (работает из России); connect читает токен или «email пароль» со стандартного ввода", Admin: true, Run: cmdCloudPub},
+		{Name: "cloudpub", Help: "cloudpub [status|connect|disconnect]: CloudPub (работает из России); connect читает токен или «email пароль» со стандартного ввода", Run: cmdCloudPub},
 		{Name: "fw-apply", Help: "восстановить правила (вызывается ndm-хуком netfilter.d)", Run: cmdFWApply},
 	}
 }
