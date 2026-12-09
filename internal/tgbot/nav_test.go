@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -30,27 +31,46 @@ type mockTG struct {
 type call struct {
 	Method string
 	Form   map[string]string
+	Files  map[string][]byte // загруженные файлы (multipart) по имени поля
 }
 
 func newMock(t *testing.T) *mockTG {
 	m := &mockTG{next: 100}
 	m.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		r.ParseForm()
 		parts := strings.Split(r.URL.Path, "/")
 		method := parts[len(parts)-1]
 		f := map[string]string{}
-		for k := range r.Form {
-			f[k] = r.Form.Get(k)
+		var files map[string][]byte
+		if strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/") {
+			r.ParseMultipartForm(8 << 20)
+			if r.MultipartForm != nil {
+				for k, v := range r.MultipartForm.Value {
+					f[k] = v[0]
+				}
+				files = map[string][]byte{}
+				for k, fh := range r.MultipartForm.File {
+					fl, _ := fh[0].Open()
+					b, _ := io.ReadAll(fl)
+					fl.Close()
+					files[k] = b
+					f["file:"+k] = fh[0].Filename + "|" + fh[0].Header.Get("Content-Type")
+				}
+			}
+		} else {
+			r.ParseForm()
+			for k := range r.Form {
+				f[k] = r.Form.Get(k)
+			}
 		}
 		m.mu.Lock()
-		m.calls = append(m.calls, call{method, f})
+		m.calls = append(m.calls, call{method, f, files})
 		m.next++
 		id := m.next
 		res, hasRes := m.res[method]
 		fail := m.fail
 		m.mu.Unlock()
 		if fail != nil {
-			if d := fail(call{method, f}); d != "" {
+			if d := fail(call{method, f, files}); d != "" {
 				fmt.Fprintf(w, `{"ok":false,"description":%q}`, d)
 				return
 			}
@@ -59,7 +79,7 @@ func newMock(t *testing.T) *mockTG {
 			fmt.Fprintf(w, `{"ok":true,"result":%s}`, res)
 			return
 		}
-		if method == "sendMessage" {
+		if method == "sendMessage" || method == "sendPhoto" || method == "sendDocument" {
 			fmt.Fprintf(w, `{"ok":true,"result":{"message_id":%d}}`, id)
 			return
 		}

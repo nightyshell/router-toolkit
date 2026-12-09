@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"runtime/debug"
+	"sync"
 	"syscall"
 	"time"
 
@@ -93,9 +94,12 @@ func runDaemon(ctx context.Context, env *core.Env) {
 	log.SetFlags(log.LstdFlags | log.Lmsgprefix)
 	log.Printf("rtk %s: старт демона", version)
 	errc := make(chan error, 8)
+	var wg sync.WaitGroup
 	for _, m := range core.Modules() {
 		m := m
+		wg.Add(1)
 		go func() {
+			defer wg.Done()
 			if err := m.Start(ctx, env); err != nil && ctx.Err() == nil {
 				log.Printf("модуль %s: %v", m.Name(), err)
 			}
@@ -107,6 +111,14 @@ func runDaemon(ctx context.Context, env *core.Env) {
 		log.Print(err)
 	}
 	log.Print("остановка")
+	// Дать модулям прибраться (туннели — дочерние процессы, без этого они остаются сиротами), но не зависнуть.
+	done := make(chan struct{})
+	go func() { wg.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		log.Print("модули не завершились за 10 с")
+	}
 }
 
 func usage() {

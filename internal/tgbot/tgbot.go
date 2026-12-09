@@ -14,7 +14,9 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"mime/multipart"
 	"net/http"
+	"net/textproto"
 	"net/url"
 	"strconv"
 	"strings"
@@ -93,6 +95,42 @@ func (b *Bot) api(ctx context.Context, method string, params url.Values, out any
 	req, _ := http.NewRequestWithContext(ctx, "POST",
 		b.base()+"/bot"+b.Token+"/"+method, strings.NewReader(params.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	return b.exec(req, out)
+}
+
+// apiFile — вызов метода с файлом (sendPhoto, sendDocument): multipart/form-data, файл в поле field.
+func (b *Bot) apiFile(ctx context.Context, method string, fields url.Values, field, filename, ctype string, data []byte, out any) error {
+	var body bytes.Buffer
+	mw := multipart.NewWriter(&body)
+	for k, vs := range fields {
+		for _, v := range vs {
+			if err := mw.WriteField(k, v); err != nil {
+				return err
+			}
+		}
+	}
+	h := textproto.MIMEHeader{}
+	h.Set("Content-Disposition", fmt.Sprintf(`form-data; name=%q; filename=%q`, field, filename))
+	if ctype == "" {
+		ctype = "application/octet-stream"
+	}
+	h.Set("Content-Type", ctype)
+	fw, err := mw.CreatePart(h)
+	if err != nil {
+		return err
+	}
+	if _, err := fw.Write(data); err != nil {
+		return err
+	}
+	if err := mw.Close(); err != nil {
+		return err
+	}
+	req, _ := http.NewRequestWithContext(ctx, "POST", b.base()+"/bot"+b.Token+"/"+method, &body)
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	return b.exec(req, out)
+}
+
+func (b *Bot) exec(req *http.Request, out any) error {
 	hc := b.httpc()
 	if hc == nil {
 		return fmt.Errorf("telegram: нет соединения")

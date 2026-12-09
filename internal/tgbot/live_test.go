@@ -533,11 +533,44 @@ func TestWifiFlow(t *testing.T) {
 	if !strings.Contains(e.Form["text"], "s3cret;pass") || e.Form["parse_mode"] != "HTML" {
 		t.Fatalf("%v", e.Form)
 	}
-	// QR-строка с экранированием «;»
-	b.dispatch(ctx, cb(10, 101, "w:wqc:0"))
+	// QR-код картинкой: только после подтверждения; пароль в спойлере; под фото — «Скрыть сейчас»
+	b.dispatch(ctx, cb(10, 101, "w:wq:0"))
 	e, _ = m.last("editMessageText")
-	if !strings.Contains(e.Form["text"], `WIFI:T:WPA;S:Home;P:s3cret\;pass;;`) {
-		t.Fatalf("%s", e.Form["text"])
+	if !strings.Contains(e.Form["text"], "QR-код") || m.count("sendPhoto") != 0 {
+		t.Fatalf("QR до подтверждения: %v", e.Form)
+	}
+	b.dispatch(ctx, cb(10, 101, "w:wqc:0"))
+	ph, ok := m.last("sendPhoto")
+	if !ok || len(ph.Files["photo"]) < 500 || !strings.HasPrefix(string(ph.Files["photo"]), "\x89PNG") {
+		t.Fatalf("фото не отправлено: %v", ph.Form)
+	}
+	if !strings.Contains(ph.Form["caption"], "<b>Home</b>") || !strings.Contains(ph.Form["caption"], "<tg-spoiler>s3cret;pass</tg-spoiler>") ||
+		ph.Form["parse_mode"] != "HTML" || !strings.Contains(ph.Form["reply_markup"], "dm:") {
+		t.Fatalf("%v", ph.Form)
+	}
+	e, _ = m.last("editMessageText")
+	if !strings.Contains(e.Form["text"], "QR-код отправлен ниже") || strings.Contains(e.Form["text"], "s3cret") {
+		t.Fatalf("панель после QR: %v", e.Form)
+	}
+	// «Скрыть сейчас» под фото удаляет именно это сообщение, а не меню
+	b.dispatch(ctx, cb(10, 555, "dm:"))
+	dl, _ := m.last("deleteMessage")
+	if dl.Form["message_id"] != "555" {
+		t.Fatalf("%v", dl.Form)
+	}
+	// профиль для iPhone
+	b.dispatch(ctx, cb(10, 101, "w:wi:0"))
+	e, _ = m.last("editMessageText")
+	if !strings.Contains(e.Form["text"], "профиль") || m.count("sendDocument") != 0 {
+		t.Fatalf("профиль до подтверждения: %v", e.Form)
+	}
+	b.dispatch(ctx, cb(10, 101, "w:wic:0"))
+	dc, ok := m.last("sendDocument")
+	if !ok || dc.Form["file:document"] != "Home.mobileconfig|application/x-apple-aspen-config" || !strings.Contains(string(dc.Files["document"]), "<string>s3cret;pass</string>") {
+		t.Fatalf("документ: %v", dc.Form)
+	}
+	if !strings.Contains(dc.Form["caption"], "Установить") || !strings.Contains(dc.Form["caption"], "VPN и управление устройством") {
+		t.Fatal(dc.Form["caption"])
 	}
 	// смена пароля: сообщение с паролем удаляется, до подтверждения ничего не меняется, пароль не показывается
 	b.dispatch(ctx, cb(10, 101, "w:wp:0"))

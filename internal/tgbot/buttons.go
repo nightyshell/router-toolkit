@@ -55,6 +55,10 @@ func (b *Bot) onButton(ctx context.Context, chat, msg int64, data string) {
 		b.liveMenu(ctx, chat, "")
 		return
 	}
+	if kind == "dm" { // «Скрыть сейчас» под присланной картинкой/файлом с паролем: убрать это сообщение
+		b.deleteMsg(ctx, chat, msg)
+		return
+	}
 	// любое нажатие отменяет ожидание текста (нужные обработчики включают его заново)
 	st := b.state(chat)
 	b.mu.Lock()

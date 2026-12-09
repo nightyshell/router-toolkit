@@ -234,7 +234,7 @@ func (b *Bot) wifiCard(ctx context.Context, chat, msg int64, i int, note string)
 	rows := [][]button{
 		{toggle},
 		{{"👁 Показать пароль", "w:ws:" + idx}, {"🔑 Сменить пароль", "w:wp:" + idx}},
-		{{"📷 Строка для QR", "w:wq:" + idx}},
+		{{"📷 QR-код", "w:wq:" + idx}, {"📱 Профиль для iPhone", "w:wi:" + idx}},
 		{{"◀ К сетям", "wl:"}, {"⬅️ Меню", "home:"}},
 	}
 	b.showMode(ctx, chat, msg, t, rows, true)
@@ -256,12 +256,10 @@ func ValidWifiPass(p string) string {
 	return ""
 }
 
-// WifiQR — строка подключения в формате, который понимают камеры телефонов.
+// WifiQR — строка подключения в формате, который понимают камеры телефонов (WIFI:T:WPA;S:…;P:…;;).
+// Спецсимволы \ ; , : " в имени и пароле экранируются.
 func WifiQR(ssid, pass string) string {
-	esc := func(s string) string {
-		return strings.NewReplacer(`\`, `\\`, `;`, `\;`, `,`, `\,`, `:`, `\:`, `"`, `\"`).Replace(s)
-	}
-	return "WIFI:T:WPA;S:" + esc(ssid) + ";P:" + esc(pass) + ";;"
+	return "WIFI:T:WPA;S:" + wifiField(ssid) + ";P:" + wifiField(pass) + ";;"
 }
 
 func (b *Bot) wifiStep(ctx context.Context, chat, msg int64, step, arg string) {
@@ -296,14 +294,17 @@ func (b *Bot) wifiStep(ctx context.Context, chat, msg int64, step, arg string) {
 			}
 			b.refreshWifi(ctx, chat, msg, n.ID, map[string]string{"on": "✅ Сеть включена.", "off": "✅ Сеть выключена."}[op])
 		}
-	case "ws", "wq":
+	case "ws", "wq", "wi":
 		what := "пароль сети"
-		if step == "wq" {
-			what = "строку подключения (с паролем)"
+		switch step {
+		case "wq":
+			what = "QR-код подключения (в нём зашит пароль)"
+		case "wi":
+			what = "файл-профиль Wi-Fi для iPhone (пароль лежит внутри файла)"
 		}
-		b.show(ctx, chat, msg, fmt.Sprintf("Показать %s «%s» в чате?\n\nОна будет видна на экране около минуты, потом экран вернётся к списку.", what, firstOr(n.SSID, n.Title)),
+		b.show(ctx, chat, msg, fmt.Sprintf("Показать %s «%s» в чате?\n\nСообщение будет в чате около минуты, потом исчезнет.", what, firstOr(n.SSID, n.Title)),
 			[][]button{{{"👁 Да, показать", "w:" + step + "c:" + idx}}, {{"✖️ Отмена", back}}})
-	case "wsc", "wqc":
+	case "wsc", "wqc", "wic":
 		if b.Hooks.WifiSecret == nil {
 			return
 		}
@@ -319,10 +320,30 @@ func (b *Bot) wifiStep(ctx context.Context, chat, msg int64, step, arg string) {
 			return
 		}
 		var t string
-		if step == "wsc" {
+		switch step {
+		case "wsc":
 			t = fmt.Sprintf("🔐 Сеть: <b>%s</b>\nПароль: <code>%s</code>", htmlEsc(ssid), htmlEsc(pass))
-		} else {
-			t = fmt.Sprintf("📷 Строка подключения:\n<code>%s</code>\n\nВставьте её в любой генератор QR-кодов (лучше офлайн-приложение). Картинку QR бот пока не рисует.", htmlEsc(WifiQR(ssid, pass)))
+		case "wqc", "wic":
+			var err error
+			if step == "wqc" {
+				err = b.sendWifiQR(ctx, chat, ssid, pass)
+			} else {
+				err = b.sendWifiProfile(ctx, chat, ssid, pass)
+			}
+			if err != nil {
+				if step == "wqc" { // запасной путь: строка, которую понимает любой генератор QR
+					t = fmt.Sprintf("📷 Картинку отправить не получилось (%s).\nСтрока подключения:\n<code>%s</code>\n\nВставьте её в любой генератор QR-кодов.", htmlEsc(err.Error()), htmlEsc(WifiQR(ssid, pass)))
+					break
+				}
+				b.show(ctx, chat, msg, "Файл отправить не получилось: "+err.Error(), [][]button{{{"◀ Назад", back}}})
+				return
+			}
+			what := "QR-код"
+			if step == "wic" {
+				what = "Профиль для iPhone"
+			}
+			b.wifiCard(ctx, chat, msg, i, "✅ "+what+" отправлен ниже. Он исчезнет из чата через минуту (или нажмите «Скрыть сейчас» под ним).")
+			return
 		}
 		b.showMode(ctx, chat, msg, t+"\n\n⏳ Скрою через минуту.", [][]button{{{"🙈 Скрыть сейчас", back}}}, true)
 		w.secretMsg = msg
