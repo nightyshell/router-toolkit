@@ -91,3 +91,18 @@ func TestShort(t *testing.T) {
 		t.Fatal()
 	}
 }
+
+func TestCloseAfterResponse(t *testing.T) {
+	in := "GET /x HTTP/1.1\r\nHost: a\r\nConnection: keep-alive\r\n\r\n"
+	got := string(closeAfterResponse([]byte(in)))
+	if got != "GET /x HTTP/1.1\r\nConnection: close\r\nHost: a\r\nConnection: keep-alive\r\n\r\n" {
+		t.Fatalf("%q", got)
+	}
+	ws := "GET /ws HTTP/1.1\r\nHost: a\r\nUpgrade: websocket\r\n\r\n"
+	if string(closeAfterResponse([]byte(ws))) != ws {
+		t.Fatal("Upgrade не трогаем")
+	}
+	if string(closeAfterResponse([]byte("\x16\x03\x01"))) != "\x16\x03\x01" {
+		t.Fatal("не-HTTP не трогаем")
+	}
+}

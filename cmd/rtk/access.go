@@ -100,9 +100,10 @@ func (a *access) url(l *link) string {
 }
 
 func maxTunnels(env *core.Env) int {
-	n, err := strconv.Atoi(env.Cfg.Str("tunnel.max", "4"))
+	def := max(len(tunnel.IDs()), 4)
+	n, err := strconv.Atoi(env.Cfg.Str("tunnel.max", strconv.Itoa(def)))
 	if err != nil || n < 1 {
-		return 4
+		return def
 	}
 	return n
 }
@@ -306,7 +307,7 @@ func watchTunnels(ctx context.Context) {
 			dead := !j.s.Alive()
 			if !dead {
 				pctx, cancel := context.WithTimeout(ctx, 20*time.Second)
-				_, err := tunnel.Probe(pctx, nil, j.s.URL)
+				_, err := j.s.Probe(pctx, nil)
 				cancel()
 				tunMu.Lock()
 				if err != nil {
@@ -354,6 +355,8 @@ func watchTunnels(ctx context.Context) {
 
 type linkView struct {
 	Name, URL, Why, Note, Limits, Retry string
+	Extra                               string // пароль loca.lt и т.п. — рядом со ссылкой
+	Plain                               bool   // http без шифрования
 	State                               linkState
 	Died                                bool
 }
@@ -364,6 +367,10 @@ func viewOf(a *access) []linkView {
 		lv := linkView{Name: l.P.ID, State: l.State, Died: l.died, Why: l.Why, Note: l.Note, Limits: l.P.Limits, Retry: retryText(l)}
 		if l.State == linkUp {
 			lv.URL = a.url(l)
+			lv.Plain = l.P.Plain
+			if l.S != nil {
+				lv.Extra = l.S.Extra
+			}
 		}
 		v = append(v, lv)
 	}
@@ -392,7 +399,13 @@ func renderAccess(title string, exp time.Time, gate bool, v []linkView, final bo
 				continue
 			}
 			n++
-			fmt.Fprintf(&b, "\n%d. %s\n%s\n", n, l.Name, l.URL)
+			fmt.Fprintf(&b, "\n%d. ✅ %s\n%s\n", n, l.Name, l.URL)
+			if l.Plain {
+				b.WriteString("⚠️ без шифрования (http): ключ и страница идут открытым текстом — только для проверки\n")
+			}
+			if l.Extra != "" {
+				b.WriteString("🔐 " + l.Extra + "\n")
+			}
 		}
 	}
 	var rest []string

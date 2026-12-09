@@ -36,9 +36,9 @@ remote.wan_iface =
 remote.wan_id =
 # Туннели при «Открыть доступ»: запускаются ВСЕ перечисленные одновременно, ссылка у каждого своя (ключ общий).
 # Порядок = приоритет в списке ссылок. Из России чаще открываются первые; cloudflared режут чаще всего.
-tunnel.providers = pinggy,localhost.run,serveo,cloudflared
+tunnel.providers = srv.us,loca.lt,bore.pub,pinggy,localhost.run,serveo,cloudflared
 # Сколько туннелей держать одновременно (каждый ssh ~6 МБ ОЗУ, cloudflared ~39 МБ). Остальные ждут, пока кто-то не поднимется.
-tunnel.max = 4
+tunnel.max = 8
 # «Прямой» доступ по белому IP: тот же прокси с ключом слушает remote.direct_port на всех интерфейсах,
 # ссылка http://<внешний IP>:<порт>/?k=… . Если роутер за вышестоящим роутером, там нужен проброс порта.
 # Требует ключ (remote.gate = true). Межсетевой экран Keenetic rtk не меняет.

@@ -18,6 +18,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
 	"os/exec"
 	"regexp"
 	"strconv"
@@ -42,6 +43,11 @@ type Provider struct {
 	Attempts    int           // сколько раз перезапускать клиента, если он не вышел на связь (0/1 = один раз)
 	AttemptWait time.Duration // сколько ждать готовности в одной попытке при Attempts > 1
 	Hint        string        // что сказать пользователю, если туннель «мёртвый»
+
+	Identity  string      // файл SSH-ключа (создаётся при первом запуске): адрес srv.us зависит от ключа
+	Native    NativeStart // встроенный клиент на Go вместо внешней программы (localtunnel, bore)
+	Strict404 bool        // 404 от сервиса = туннеля нет (у обычного приложения за ключом 404 не бывает)
+	Plain     bool        // трафик до сервиса идёт без шифрования (http) — сказать об этом в сообщении
 }
 
 // CFSubnets — подсети edge Cloudflare Tunnel (порт 7844). На части российских провайдеров соединения
@@ -53,6 +59,28 @@ var CFSubnets = []string{"198.41.192.0/24", "198.41.200.0/24"}
 // хостингах (pinggy — Akamai, localhost.run — AWS, serveo — Hetzner), cloudflared последним: Cloudflare чаще
 // всего режет ТСПУ. Реальных замеров из РФ у нас нет, поэтому запускаются все, а не один по приоритету.
 var Providers = []Provider{
+	{
+		// srv.us: SSH-туннель без регистрации; адрес выводится из публичного ключа, поэтому ключ постоянный
+		// (/opt/etc/rtk/srv_ed25519) и ссылка не меняется между перезапусками. Вывод: «1: https://<хеш>.srv.us/, …».
+		ID: "srv.us", SSH: true, Identity: SrvKeyPath,
+		Remote: func(p int) (string, int, string, bool) {
+			return "srv.us", 22, "1:127.0.0.1:" + strconv.Itoa(p), false
+		},
+		URLExpr: regexp.MustCompile(`https://[a-z0-9.-]+\.srv\.us`),
+		Skip:    regexp.MustCompile(`^https://(docs\.)?srv\.us`),
+		Limits:  "адрес постоянный (выводится из ключа роутера), без регистрации",
+	},
+	{
+		// localtunnel (loca.lt): родной клиент протокола внутри rtk, без Node.js. Страница-напоминание просит
+		// «пароль туннеля» — внешний IP роутера, бот показывает его рядом со ссылкой.
+		ID: "loca.lt", Native: startLocaltunnel, Strict404: true,
+		Limits: "при первом открытии сайт просит «пароль туннеля» (он указан рядом со ссылкой)",
+	},
+	{
+		// bore.pub: родной клиент протокола bore (порт управления 7835). Только http, без шифрования.
+		ID: "bore.pub", Native: startBore, Plain: true,
+		Limits: "адрес http:// — трафик до сервиса не шифруется",
+	},
 	{
 		ID: "pinggy", SSH: true,
 		Remote: func(p int) (string, int, string, bool) {
@@ -102,6 +130,9 @@ var Providers = []Provider{
 	},
 }
 
+// SrvKeyPath — постоянный ключ для srv.us (адрес туннеля выводится из него).
+const SrvKeyPath = "/opt/etc/rtk/srv_ed25519"
+
 // Find ищет провайдера по ID.
 func Find(id string) (Provider, bool) {
 	for _, p := range Providers {
@@ -125,6 +156,9 @@ var lookPath = exec.LookPath
 
 // Command — программа и аргументы для запуска провайдера на этой системе.
 func (p Provider) Command(port int) (string, []string, error) {
+	if p.Native != nil {
+		return "", nil, fmt.Errorf("%s: встроенный клиент, внешней программы нет", p.ID)
+	}
 	if !p.SSH {
 		if _, err := lookPath(p.Binary); err != nil {
 			return "", nil, fmt.Errorf("%s: не найден %s (opkg install %s)", p.ID, p.Binary, p.Binary)
@@ -142,6 +176,12 @@ func (p Provider) Command(port int) (string, []string, error) {
 			a = append(a, "-o", "PreferredAuthentications=keyboard-interactive", "-o", "PubkeyAuthentication=no")
 		} else {
 			a = append(a, "-o", "BatchMode=yes")
+		}
+		if p.Identity != "" {
+			if err := EnsureSSHKey(p.Identity); err != nil {
+				return "", nil, fmt.Errorf("%s: не удалось создать ключ %s: %w", p.ID, p.Identity, err)
+			}
+			a = append(a, "-i", p.Identity, "-o", "IdentitiesOnly=yes")
 		}
 		if sp != 22 {
 			a = append(a, "-p", strconv.Itoa(sp))
@@ -178,7 +218,13 @@ type Session struct {
 	Started  time.Time
 	Took     time.Duration // от запуска до готовности
 
-	metrics string // адрес /metrics у cloudflared (там же /ready)
+	Extra     string // что показать рядом со ссылкой (пароль loca.lt)
+	Strict404 bool
+	Plain     bool
+
+	stopFn  func()   // встроенный клиент: остановка
+	keep    *os.File // открытый stdin SSH-клиента
+	metrics string   // адрес /metrics у cloudflared (там же /ready)
 	cmd     *exec.Cmd
 	done    chan struct{}
 	stop    sync.Once
@@ -211,6 +257,12 @@ func (s *Session) Stop() {
 		return
 	}
 	s.stop.Do(func() {
+		if s.stopFn != nil {
+			s.stopFn()
+		}
+		if s.keep != nil {
+			s.keep.Close()
+		}
 		if s.cmd != nil && s.cmd.Process != nil {
 			s.cmd.Process.Kill()
 		}
@@ -226,6 +278,9 @@ func (s *Session) Stop() {
 // Start запускает провайдера и ждёт публичный URL (и строку готовности, если она у провайдера есть).
 // Провайдеры с Attempts > 1 перезапускаются, если за AttemptWait не вышли на связь.
 func Start(ctx context.Context, p Provider, port int, wait time.Duration) (*Session, error) {
+	if p.Native != nil {
+		return startNative(ctx, p, port, wait)
+	}
 	if p.Attempts <= 1 {
 		return startOnce(ctx, p, port, wait)
 	}
@@ -255,7 +310,20 @@ func startOnce(ctx context.Context, p Provider, port int, wait time.Duration) (*
 	cmd := exec.Command(bin, args...)
 	pr, pw := io.Pipe()
 	cmd.Stdout, cmd.Stderr = pw, pw
+	// SSH-клиент без -N держит сессионный канал: srv.us, localhost.run и serveo закрывают туннель, как только
+	// клиент присылает EOF со stdin (а у демона stdin = /dev/null). Поэтому даём ему открытую трубу, которую
+	// закроем только при остановке туннеля (pinggy на EOF не обращает внимания, поэтому у него это не проявлялось).
+	var keep *os.File
+	if p.SSH {
+		if r, w, err := os.Pipe(); err == nil {
+			cmd.Stdin, keep = r, w
+			defer r.Close()
+		}
+	}
 	if err := cmd.Start(); err != nil {
+		if keep != nil {
+			keep.Close()
+		}
 		return nil, fmt.Errorf("%s: %w", p.ID, err)
 	}
 	s := &Session{Provider: p.ID, Port: port, cmd: cmd, Started: time.Now(), done: make(chan struct{}), metrics: metricsOf(args)}
@@ -290,7 +358,15 @@ func startOnce(ctx context.Context, p Provider, port int, wait time.Duration) (*
 		}
 		io.Copy(io.Discard, pr) // не блокируем процесс, если сканер остановился на длинной строке
 	}()
-	go func() { cmd.Wait(); pw.Close(); close(s.done) }()
+	s.keep = keep
+	go func() {
+		cmd.Wait()
+		if keep != nil {
+			keep.Close()
+		}
+		pw.Close()
+		close(s.done)
+	}()
 
 	fail := func(err error) (*Session, error) {
 		s.Stop()
@@ -349,6 +425,15 @@ var ErrDead = errors.New("туннель не отвечает снаружи")
 // Probe проверяет туннель снаружи: GET по его URL. Возвращает HTTP-код; 530/1033 и сетевые
 // ошибки — ErrDead; 502–504 от сервиса туннеля тоже (см. ниже).
 func Probe(ctx context.Context, hc *http.Client, url string) (int, error) {
+	return probe(ctx, hc, url, false)
+}
+
+// Probe проверяет адрес этого туннеля (с учётом особенностей его сервиса).
+func (s *Session) Probe(ctx context.Context, hc *http.Client) (int, error) {
+	return probe(ctx, hc, s.URL, s.Strict404)
+}
+
+func probe(ctx context.Context, hc *http.Client, url string, strict404 bool) (int, error) {
 	if hc == nil {
 		hc = Client()
 	}
@@ -357,6 +442,7 @@ func Probe(ctx context.Context, hc *http.Client, url string) (int, error) {
 		return 0, err
 	}
 	req.Header.Set("User-Agent", "rtk-tunnel-probe")
+	req.Header.Set("Bypass-Tunnel-Reminder", "1") // localtunnel: без страницы-напоминания
 	resp, err := hc.Do(req)
 	if err != nil {
 		var dns *net.DNSError
@@ -367,8 +453,8 @@ func Probe(ctx context.Context, hc *http.Client, url string) (int, error) {
 	}
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 64*1024))
 	resp.Body.Close()
-	if resp.StatusCode == 530 {
-		return resp.StatusCode, fmt.Errorf("%w: HTTP 530", ErrDead)
+	if resp.StatusCode == 530 || (strict404 && resp.StatusCode == http.StatusNotFound) {
+		return resp.StatusCode, fmt.Errorf("%w: HTTP %d", ErrDead, resp.StatusCode)
 	}
 	// 502–504: сервис туннеля не достучался до клиента (localhost.run/serveo отдают 502, когда SSH-соединения
 	// уже нет). Наш прокси сам отвечает 502 только если не отвечает приложение за ним — это не смерть туннеля.

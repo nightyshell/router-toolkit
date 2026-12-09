@@ -185,7 +185,7 @@ func WaitReachable(ctx context.Context, s *Session, total time.Duration) (verifi
 	var last error
 	for {
 		pctx, cancel := context.WithTimeout(ctx, 15*time.Second)
-		_, err := Probe(pctx, hc, s.URL)
+		_, err := s.Probe(pctx, hc)
 		cancel()
 		if err == nil {
 			return true, nil
