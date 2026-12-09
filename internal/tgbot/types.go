@@ -53,6 +53,9 @@ type WifiNet struct {
 	Up, Guest       bool
 }
 
+// DebugKey — ключ доступа для отладки.
+type DebugKey struct{ Type, Fingerprint, Comment string }
+
 // NotifyKind — вид уведомления.
 type NotifyKind struct {
 	ID, Title string
@@ -73,6 +76,16 @@ type Hooks struct {
 	CloudPub        func() (on bool, info string)
 	CloudPubConnect func(ctx context.Context, secret string) (string, error)
 	CloudPubOff     func() error
+
+	// Доступ для отладки (SSH для помощника). DebugAllowed — может ли этот чат им управлять (только владелец).
+	DebugAllowed func(chat int64) bool
+	DebugKeys    func() []DebugKey
+	DebugKeyAdd  func(line string) (DebugKey, error)
+	DebugKeyDel  func(fp string) error
+	DebugState   func() (open bool, text string)
+	DebugOpen    func(chat, msg int64, hours int) error
+	// DebugAct: refresh | extend | close (сообщение chat/msg становится сообщением сессии).
+	DebugAct func(chat, msg int64, act string)
 	// Rename сохраняет новое имя роутера (в конфиг).
 	Rename func(name string) error
 

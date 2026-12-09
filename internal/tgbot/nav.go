@@ -295,6 +295,7 @@ func (b *Bot) extraRows(sec string) [][]button {
 		if h.Notify != nil {
 			rows = append(rows, []button{{"🔔 Уведомления", "w:nf:"}})
 		}
+		rows = append(rows, b.debugRows()...)
 	case "🛠 Для опытных":
 		if h.Ifaces != nil && h.IfaceSet != nil {
 			rows = append(rows, []button{{"🔌 Включить интерфейс", "w:iu:"}, {"⛔️ Выключить интерфейс", "w:id:"}})

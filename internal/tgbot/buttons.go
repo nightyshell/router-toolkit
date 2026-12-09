@@ -59,6 +59,10 @@ func (b *Bot) onButton(ctx context.Context, chat, msg int64, data string) {
 		b.accessButton(ctx, chat, msg, kind, rest)
 		return
 	}
+	if kind == "dr" || kind == "dx" || kind == "dc" { // кнопки под сообщением о доступе для отладки
+		b.debugButton(ctx, chat, msg, kind)
+		return
+	}
 	if kind == "dm" { // «Скрыть сейчас» под присланной картинкой/файлом с паролем: убрать это сообщение
 		b.deleteMsg(ctx, chat, msg)
 		return
@@ -182,6 +186,8 @@ func (b *Bot) onAwaited(ctx context.Context, chat, msgID int64, await, text stri
 		b.pkgSearch(ctx, chat, panel, kind == "pkgi", text)
 	case "devname":
 		b.deviceRename(ctx, chat, panel, arg, text)
+	case "dgk":
+		b.debugKeyText(ctx, chat, panel, text)
 	case "cpk":
 		b.deleteMsg(ctx, chat, msgID) // в сообщении токен CloudPub — удаляем сразу, до проверки
 		b.cloudpubSecret(ctx, chat, panel, text)

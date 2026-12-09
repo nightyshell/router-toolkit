@@ -27,6 +27,8 @@ func iconUp(up bool) string {
 
 func (b *Bot) wizardMore(ctx context.Context, chat, msg int64, step, arg string) {
 	switch step {
+	case "xg", "xgo", "xgs", "xgc", "xk", "xka", "xkd":
+		b.debugStep(ctx, chat, msg, step, arg)
 	case "cp", "cpr", "cpd", "cpy":
 		b.cloudpubStep(ctx, chat, msg, step)
 	case "iu", "id":

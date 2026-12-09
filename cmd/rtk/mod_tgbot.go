@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"errors"
+	"log"
 	"strconv"
 	"sync"
 
@@ -60,6 +61,11 @@ func newBot(ctx context.Context, env *core.Env) (*tgbot.Bot, error) {
 	b := &tgbot.Bot{Token: tok, Allowed: allowed, Routes: tgRoutes(ctx, env), Env: env}
 	b.Status = func(c context.Context) string { return statusText(c, env, b.Route()) }
 	SetBotEditor(b.EditMessage)
+	setDebugBot(b.EditMessage, func(t string) {
+		if err := b.Notify(context.Background(), t); err != nil {
+			log.Printf("отладка: уведомление о входе не доставлено: %v", err)
+		}
+	})
 	b.OnReady = func(route string) {
 		writeReady(env, route)
 		restoreOnce.Do(func() { go restoreAccessesHook(env) })

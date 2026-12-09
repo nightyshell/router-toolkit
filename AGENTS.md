@@ -1,0 +1,108 @@
+# AGENTS.md — для ИИ-агентов и разработчиков
+
+> **EN summary.** `rtk` is a single static Go binary for routers running Entware (Keenetic and its clones):
+> Telegram bot UI, storage diagnostics, opkg profiles, remote access through tunnels, debug SSH access.
+> Build: `./scripts/build.sh aarch64-k3.10 mipselsf-k3.4`; tests: `go test ./...`. Router: BusyBox + Entware under `/opt`,
+> log `/opt/var/log/rtk.log`, config `/opt/etc/rtk/rtk.conf` (secret — never print it). **Hard rules** are in the
+> «Жёсткие правила» section below: never call `/rci/parse` or write config through RCI, no storage/format operations,
+> reboots or deleting user files without the owner's explicit consent, never print tokens, never kill the tunnel you are
+> connected through. Most users are in Russia: foreign tunnel services may be blocked on the client side.
+
+## Цель и требования пользователя
+* Одна утилита для роутера: всё делается из Telegram-бота кнопками, понятным языком; консоль — для продвинутых.
+* Малые ресурсы: на `/opt` бывает свободно ~10 МБ, ОЗУ мало → без лишних зависимостей, без постоянно работающих тяжёлых процессов.
+* Безопасность по умолчанию: опасное только с подтверждением, удалённый доступ и доступ для отладки закрыты, пока владелец не откроет.
+* Работа из России: зарубежные сервисы часто недоступны; для них есть российские замены (CloudPub), а сообщения бота
+  честно говорят, что не поднялось и почему.
+* Агент-независимость: «🛠 Доступ для отладки» подходит любому помощнику — ИИ-агенту или человеку: он присылает публичный ключ,
+  владелец добавляет его в боте и пересылает помощнику сообщение с адресами.
+
+## Карта модулей
+| Где | Что |
+|---|---|
+| `cmd/rtk/main.go`, `internal/core` | точка входа, реестр модулей (`core.Register`), команды CLI = кнопки бота |
+| `cmd/rtk/mod_*.go` | модули: `bot`, `router`, `storage`, `pkg`, `net`, `remote`, `warp`, `sys`, `setup` (build-теги `no_<модуль>`) |
+| `cmd/rtk/debug.go` | модуль `debug`: доступ для отладки (сессия, срок, внешние адреса, уведомления о входах) |
+| `internal/debugssh` | встроенный SSH-сервер (x/crypto/ssh: shell/exec, PTY, sftp, ssh -L), ключи, клиент pinggy TCP |
+| `internal/tgbot`, `internal/tgapi` | Telegram-бот: меню, мастера, «живое» сообщение-панель, уведомления |
+| `cmd/rtk/bot_hooks*.go` | связь бота с модулями (`tgbot.Hooks`) |
+| `internal/keenetic` | чтение через RCI (`localhost:79/rci`, только GET/безопасные POST `show`), изменения через `ndmc` |
+| `internal/tunnel`, `internal/remote`, `cmd/rtk/access*.go` | туннели (CloudPub, srv.us, loca.lt, bore.pub, pinggy, localhost.run, serveo, cloudflared), доступ к веб-интерфейсам |
+| `internal/cloudpub` | клиент `clo` (CloudPub), токен 0600 |
+| `internal/storage` | диагностика накопителей и мастер `doctor` (разрушительные шаги — только с подтверждением) |
+| `internal/pkg`, `internal/deps` | opkg, ленивое скачивание внешних бинарников |
+| `internal/warp` | профиль Cloudflare WARP |
+| `packaging/` | `S99rtk` (init), `50-rtk-netfilter.sh` (хук ndm), `rtk.conf.example` |
+| `scripts/` | `build.sh`, `release.sh`, `build-ipk.sh`, `sums.sh`, `install.sh` |
+| `installer-fork/` | установщики Entware со встроенной установкой rtk |
+| `docs/` | ARCHITECTURE, BOT (журнал изменений бота), DEVELOPMENT, SECURITY, STORAGE, SOURCES |
+
+## Сборка и тесты
+```sh
+go test ./...                                          # юнит-тесты (роутер не нужен)
+go vet ./...
+VERSION=v0.1.13-dev ./scripts/build.sh aarch64-k3.10 mipselsf-k3.4   # artifacts/<arch>/rtk
+TAGS="no_tgbot" ./scripts/build.sh aarch64-k3.10       # проверка сборки без модуля
+```
+Go ≥ 1.24, `CGO_ENABLED=0`, `-trimpath -ldflags "-s -w"`. Новая внешняя Go-зависимость = рост бинарника на роутере: обсуждать.
+
+## Релиз (предрелизы `vX.Y.Z-dev`)
+```sh
+VERSION=v0.1.13-dev ./scripts/release.sh aarch64-k3.10 mipselsf-k3.4    # release/: rtk-*.gz, S99rtk, хук, пример конфига, install.sh
+./scripts/build-ipk.sh 0.1.13-dev aarch64-k3.10 mipselsf-k3.4         # .ipk
+RTK_REPO=nightyshell/router-toolkit installer-fork/make-installer.sh  # установщики (или скопировать прежние — они не зависят от версии)
+cp installer-fork/out-installer/*-installer-rtk.tar.gz release/
+./scripts/sums.sh                                                     # SHA256SUMS на все файлы — последним
+gh release create v0.1.13-dev --prerelease --title "…" --notes "…" release/*
+```
+В релизе 11 файлов: `50-rtk-netfilter.sh`, `S99rtk`, `SHA256SUMS`, `install.sh`, `rtk-aarch64-k3.10.gz`, `rtk-mipselsf-k3.4.gz`,
+`rtk.conf.example`, `rtk_<версия>_aarch64-3.10.ipk`, `rtk_<версия>_mipsel-3.4.ipk`, `aarch64-installer-rtk.tar.gz`, `mipsel-installer-rtk.tar.gz`.
+Историю git не переписывать (никаких force-push/amend опубликованного). Версию поднимать и в README/docs.
+
+`scripts/install.sh` (`curl -fsSL …/install.sh | sh`) берёт новейший релиз, включая предрелизы, сверяет SHA256, сохраняет `rtk.conf`.
+
+## Доступ к роутеру для отладки
+1. Помощник присылает владельцу **публичный** ключ (`~/.ssh/id_ed25519.pub`, строка `ssh-ed25519 AAAA… имя`).
+2. Владелец: бот → «⚙️ Обслуживание» → «🔑 Ключи для отладки» → «➕ Добавить ключ» (или на роутере `rtk debug key-add` со строкой на stdin).
+3. Владелец: «🛠 Доступ для отладки» → срок 1 ч / 3 ч / до закрытия (или `rtk debug open 1`). Бот присылает сообщение с адресами,
+   отпечатком ключа хоста, сроком и правилами — его пересылают помощнику.
+4. Подключение (пользователь `root`, только ключ):
+   * pinggy TCP: `ssh -p <порт> root@<хост>.run.pinggy-free.link` (адрес бесплатно живёт 60 мин, rtk сам перевыпускает — смотрите «🔄 Обновить»);
+   * cloudflared (если он установлен на роутере): `ssh -o ProxyCommand="cloudflared access ssh --hostname %h" root@<имя>.trycloudflare.com`
+     (у подключающегося нужен `cloudflared`);
+   * bore.pub: `ssh -p <порт> root@bore.pub`;
+   * если уже есть другой SSH к роутеру — `ssh -L 2222:127.0.0.1:<локальный порт>` (порт есть в сообщении и в `rtk debug status`).
+5. Файлы: `scp`/`sftp` или `ssh … 'cat > /tmp/файл' < файл`. Все входы — в `/opt/var/log/rtk.log` и уведомлением владельцу.
+6. Закрытие: «⛔ Закрыть» в боте, `rtk debug close`, или само по сроку. Не закрывайте доступ, через который работаете, не предупредив.
+
+Встроенный сервер слушает только `127.0.0.1` и работает только пока сессия открыта; наружу его выводят туннели.
+Из России зарубежные туннели (pinggy, bore.pub, cloudflared) могут не подниматься — бот покажет причину у каждого способа.
+
+## Факты о роутере
+* KeenOS / клоны (проверено: Cudy WBR3000UAX, aarch64, KeenOS 5.x). Пользовательская среда — BusyBox + Entware в `/opt`.
+* Пути: бинарник `/opt/bin/rtk`, конфиг `/opt/etc/rtk/rtk.conf` (0600, **секрет**), ключи отладки `/opt/etc/rtk/debug_authorized_keys`,
+  ключ хоста `/opt/etc/rtk/debug_host_ed25519`, журнал `/opt/var/log/rtk.log`, состояние `/opt/var/run/rtk-*.json` (tmpfs),
+  init `/opt/etc/init.d/S99rtk` (`restart`), хук `/opt/etc/ndm/netfilter.d/50-rtk.sh`.
+* SSH Entware — обычно dropbear на порту 222 (порт 22 занят прошивкой). Не останавливайте его.
+* Нет команды `timeout`; `sleep` BusyBox — только целые секунды; `nc` урезанный; `ip` BusyBox (без `-s`, `-j`).
+* `/opt` маленький (свободно может быть ~10 МБ): проверяйте `df -k /opt` перед копированием, не оставляйте мусор, временное — в `/tmp` (ОЗУ).
+* KeenDNS на клонах обычно отсутствует; белого IP часто нет.
+* Время в сообщениях — время роутера (часовой пояс из прошивки).
+
+## Жёсткие правила (обязательно)
+1. **Никогда** не вызывать `/rci/parse` (выполняет команды) и не писать конфигурацию через RCI. Чтение — `GET /rci/show/...`.
+2. Никаких операций с накопителями (fsck, tune2fs, разметка, форматирование, mount/umount) без явного согласия владельца в этом разговоре.
+3. Не перезагружать роутер и не перезапускать прошивочные службы без согласия.
+4. Не выводить и не пересылать `rtk.conf`, токены бота/CloudPub, пароли, закрытые ключи. В логах — маскировать.
+5. Не убивать туннель/SSH, через который вы подключены (и туннели владельца) — сначала договориться о другом пути.
+6. Перед удалением файлов пользователя — спросить. Свои временные файлы — убирать за собой.
+7. Не регистрировать аккаунты от имени владельца.
+8. В репозиторий и документацию — без секретов и персональных данных (ID Telegram, IP, MAC, имена сетей).
+
+## Ограничения в России
+* Зарубежные туннели (pinggy, localhost.run, serveo, bore.pub, cloudflared, srv.us, loca.lt) часто режутся на стороне клиента/провайдера;
+  CloudPub (серверы в России) — рабочий вариант для веб-интерфейсов (бесплатный тариф — HTTP).
+* Telegram может быть доступен не по всем маршрутам — rtk выбирает рабочий (`rtk net tg`).
+* KeenDNS на клонах нет.
+
+Дальше: [CONTRIBUTING.md](CONTRIBUTING.md) (как участвовать и что в планах), `docs/ARCHITECTURE.md`, `docs/BOT.md`.
