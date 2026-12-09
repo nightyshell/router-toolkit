@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/OWNER/router-toolkit/internal/textx"
+	"github.com/nightyshell/router-toolkit/internal/textx"
 )
 
 // Мастера раздела «Для опытных» и «Приложения»: интерфейсы, установка и удаление пакетов.

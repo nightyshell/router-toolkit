@@ -11,14 +11,16 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/OWNER/router-toolkit/internal/apps"
-	"github.com/OWNER/router-toolkit/internal/core"
-	"github.com/OWNER/router-toolkit/internal/tunnel"
-	"github.com/OWNER/router-toolkit/internal/webproxy"
+	"github.com/nightyshell/router-toolkit/internal/apps"
+	"github.com/nightyshell/router-toolkit/internal/core"
+	"github.com/nightyshell/router-toolkit/internal/remote"
+	"github.com/nightyshell/router-toolkit/internal/tunnel"
+	"github.com/nightyshell/router-toolkit/internal/webproxy"
 )
 
 // cmdTunnelTest: rtk remote tunnel-test [провайдер|all]. Поднимает встроенную тестовую страницу на
@@ -158,4 +160,104 @@ func cmdWebTest(ctx context.Context, env *core.Env, a []string) error {
 	}
 	fmt.Fprintln(env.Out, "закрыто")
 	return nil
+}
+
+// cmdAccessTest: rtk remote access-test <приложение|порт> [секунд] — ровно то, что делает кнопка «Открыть доступ»:
+// прокси с ключом + туннели всех провайдеров параллельно. Печатает ходы запуска и итоговое сообщение,
+// замеряет память процессов (rtk и каждого клиента туннеля), держит доступ N секунд (по умолчанию 90) и закрывает его.
+func cmdAccessTest(ctx context.Context, env *core.Env, a []string) error {
+	if len(a) < 1 {
+		return errors.New("использование: access-test <приложение|порт> [секунд]")
+	}
+	port, err := strconv.Atoi(a[0])
+	id := "port" + a[0]
+	if err != nil {
+		app, ok := apps.Get(a[0])
+		if !ok {
+			return fmt.Errorf("неизвестное приложение %q", a[0])
+		}
+		port, id = app.ActualPort(), app.ID
+	}
+	secs, kill := 90, ""
+	for _, x := range a[1:] {
+		if v, ok := strings.CutPrefix(x, "--kill="); ok {
+			kill = v // проверка сторожка: убить клиента этого провайдера и прогнать один круг watchTunnels
+		} else if n, err := strconv.Atoi(x); err == nil && n > 0 {
+			secs = n
+		}
+	}
+	target, err := webproxy.FindTarget(ctx, port)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintln(env.Out, "рабочий адрес приложения:", target)
+	px, err := webproxy.Start(target, webproxy.RandomKey())
+	if err != nil {
+		return err
+	}
+	t0 := time.Now()
+	acc := openTunnels(env, id, remote.AppTitle(id), px.Port, px, time.Now().Add(time.Duration(secs)*time.Second))
+	defer func() { tunMu.Lock(); dropApp(id); tunMu.Unlock() }()
+	e2 := *env
+	e2.Progress = func(t string) { fmt.Fprintf(env.Out, "--- %s\n%s\n", time.Since(t0).Round(time.Second), t) }
+	text := waitOpen(ctx, &e2, acc, true)
+	fmt.Fprintf(env.Out, "=== итог (%s)\n%s\n", time.Since(t0).Round(time.Second), text)
+	tunMu.Lock()
+	fmt.Fprintln(env.Out, "=== ссылки одной строкой:")
+	for _, l := range acc.Links {
+		if l.State == linkUp {
+			fmt.Fprintf(env.Out, "LINK %s %s\n", l.P.ID, acc.url(l))
+		}
+	}
+	tunMu.Unlock()
+	if kill != "" {
+		tunMu.Lock()
+		for _, l := range acc.Links {
+			if l.P.ID == kill && l.S != nil {
+				fmt.Fprintf(env.Out, "=== убиваю клиента %s (pid %d), остальные не трогаю\n", kill, l.S.PID())
+				l.S.Stop()
+			}
+		}
+		tunMu.Unlock()
+		t1 := time.Now()
+		watchTunnels(ctx)
+		time.Sleep(3 * time.Second)
+		tunMu.Lock()
+		fmt.Fprintf(env.Out, "=== после круга сторожка (%s):\n", time.Since(t1).Round(time.Second))
+		for _, ln := range acc.summary() {
+			fmt.Fprintln(env.Out, "  "+ln)
+		}
+		tunMu.Unlock()
+	}
+	hold := time.After(time.Duration(secs) * time.Second)
+	mem := time.After(20 * time.Second)
+	for {
+		select {
+		case <-mem:
+			printRSS(env.Out, acc)
+			mem = time.After(24 * time.Hour)
+		case <-hold:
+			printRSS(env.Out, acc)
+			fmt.Fprintln(env.Out, "закрыто")
+			return nil
+		case <-ctx.Done():
+			return nil
+		}
+	}
+}
+
+func printRSS(w io.Writer, a *access) {
+	tunMu.Lock()
+	defer tunMu.Unlock()
+	total := rssKB(os.Getpid())
+	fmt.Fprintf(w, "RSS rtk (процесс теста): %d КБ\n", total)
+	for _, l := range a.Links {
+		if l.S == nil {
+			continue
+		}
+		n := rssKB(l.S.PID())
+		total += n
+		fmt.Fprintf(w, "RSS %-14s pid %d: %d КБ\n", l.P.ID, l.S.PID(), n)
+	}
+	fmt.Fprintf(w, "RSS всего (rtk + клиенты): %d КБ\n", total)
 }

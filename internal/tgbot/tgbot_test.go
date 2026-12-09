@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/OWNER/router-toolkit/internal/config"
-	"github.com/OWNER/router-toolkit/internal/core"
+	"github.com/nightyshell/router-toolkit/internal/config"
+	"github.com/nightyshell/router-toolkit/internal/core"
 )
 
 type dangerMod struct{ ran *atomic.Bool }
@@ -38,7 +38,7 @@ func TestAllowlistAndConfirm(t *testing.T) {
 	queue := [][]map[string]any{
 		{ // чужой пользователь и владелец вызывают опасную команду
 			{"update_id": 1, "message": map[string]any{"message_id": 1, "from": map[string]any{"id": 999}, "chat": map[string]any{"id": 999}, "text": "/t_boom"}},
-			{"update_id": 2, "message": map[string]any{"message_id": 2, "from": map[string]any{"id": 187094744}, "chat": map[string]any{"id": 187094744}, "text": "/t_boom"}},
+			{"update_id": 2, "message": map[string]any{"message_id": 2, "from": map[string]any{"id": 123456789}, "chat": map[string]any{"id": 123456789}, "text": "/t_boom"}},
 		},
 	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -67,8 +67,8 @@ func TestAllowlistAndConfirm(t *testing.T) {
 				}
 				json.Unmarshal([]byte(r.Form.Get("reply_markup")), &kb)
 				queue = append(queue, []map[string]any{{"update_id": 3, "callback_query": map[string]any{
-					"id": "q", "from": map[string]any{"id": 187094744}, "data": kb.InlineKeyboard[0][0].CallbackData,
-					"message": map[string]any{"message_id": 5, "chat": map[string]any{"id": 187094744}}}}})
+					"id": "q", "from": map[string]any{"id": 123456789}, "data": kb.InlineKeyboard[0][0].CallbackData,
+					"message": map[string]any{"message_id": 5, "chat": map[string]any{"id": 123456789}}}}})
 			}
 			mu.Unlock()
 			w.Write([]byte(`{"ok":true,"result":{}}`))
@@ -78,7 +78,7 @@ func TestAllowlistAndConfirm(t *testing.T) {
 	}))
 	defer srv.Close()
 	cfg, _ := config.Load("/nonexistent")
-	b := &Bot{Token: "T", Allowed: map[int64]bool{187094744: true}, APIBase: srv.URL, Env: &core.Env{Cfg: cfg}}
+	b := &Bot{Token: "T", Allowed: map[int64]bool{123456789: true}, APIBase: srv.URL, Env: &core.Env{Cfg: cfg}}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	go b.Run(ctx)
@@ -112,7 +112,7 @@ func TestStatusReadyAndTokenScrub(t *testing.T) {
 			mu.Unlock()
 			if n == 1 {
 				w.Write([]byte(`{"ok":true,"result":[` +
-					`{"update_id":1,"message":{"message_id":1,"from":{"id":187094744},"chat":{"id":187094744},"text":"/status"}},` +
+					`{"update_id":1,"message":{"message_id":1,"from":{"id":123456789},"chat":{"id":123456789},"text":"/status"}},` +
 					`{"update_id":2,"message":{"message_id":2,"from":{"id":999},"chat":{"id":999},"text":"/status"}}]}`))
 				return
 			}
@@ -130,7 +130,7 @@ func TestStatusReadyAndTokenScrub(t *testing.T) {
 	defer srv.Close()
 	cfg, _ := config.Load("/nonexistent")
 	ready := make(chan string, 2)
-	b := &Bot{Token: "111:SECRETSECRETSECRETSECRETSECRET", Allowed: map[int64]bool{187094744: true}, APIBase: srv.URL,
+	b := &Bot{Token: "111:SECRETSECRETSECRETSECRETSECRET", Allowed: map[int64]bool{123456789: true}, APIBase: srv.URL,
 		Env: &core.Env{Cfg: cfg}, Status: func(context.Context) string { return "STATUS-OK" },
 		OnReady: func(r string) { ready <- r }}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -146,7 +146,7 @@ func TestStatusReadyAndTokenScrub(t *testing.T) {
 	defer mu.Unlock()
 	okOwner, okStranger := false, false
 	for _, s := range sent {
-		if s == "187094744|STATUS-OK" {
+		if s == "123456789|STATUS-OK" {
 			okOwner = true
 		}
 		if strings.HasPrefix(s, "999|") {

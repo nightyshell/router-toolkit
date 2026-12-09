@@ -23,7 +23,7 @@ for EARCH in ${*:-aarch64-k3.10 mipselsf-k3.4}; do
 Package: rtk
 Version: $VER
 Architecture: $PARCH
-Maintainer: OWNER
+Maintainer: nightyshell
 Installed-Size: $SIZE
 Description: router toolkit: Telegram-бот, накопители, удалённый доступ, диагностика
 EOC

@@ -70,7 +70,7 @@
   "ipv6": {
    "addresses": [
     {
-     "address": "fe80::d60d:abff:fead:97c5",
+     "address": "fe80::2",
      "prefix-length": 64,
      "proto": "KERNEL",
      "valid-lifetime": "infinite"
@@ -195,7 +195,7 @@
   "ipv6": {
    "addresses": [
     {
-     "address": "fe80::d40d:abff:fe8d:97c5",
+     "address": "fe80::4",
      "prefix-length": 64,
      "proto": "KERNEL",
      "valid-lifetime": "infinite"
@@ -260,7 +260,7 @@
   "ipv6": {
    "addresses": [
     {
-     "address": "fe80::dc0d:abff:fead:97c5",
+     "address": "fe80::6",
      "prefix-length": 64,
      "proto": "KERNEL",
      "valid-lifetime": "infinite"
@@ -311,13 +311,13 @@
   "ipv6": {
    "addresses": [
     {
-     "address": "fd61:2a75:49c6:0:d60d:abff:fead:97c5",
+     "address": "fd00::2",
      "prefix-length": 64,
      "proto": "SLAAC",
      "valid-lifetime": "infinite"
     },
     {
-     "address": "fe80::d60d:abff:fead:97c5",
+     "address": "fe80::2",
      "prefix-length": 64,
      "proto": "KERNEL",
      "valid-lifetime": "infinite"

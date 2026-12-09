@@ -5,13 +5,14 @@ package main
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
-	"github.com/OWNER/router-toolkit/internal/apps"
-	"github.com/OWNER/router-toolkit/internal/core"
-	"github.com/OWNER/router-toolkit/internal/ipcheck"
-	"github.com/OWNER/router-toolkit/internal/remote"
-	"github.com/OWNER/router-toolkit/internal/tgbot"
+	"github.com/nightyshell/router-toolkit/internal/apps"
+	"github.com/nightyshell/router-toolkit/internal/core"
+	"github.com/nightyshell/router-toolkit/internal/ipcheck"
+	"github.com/nightyshell/router-toolkit/internal/remote"
+	"github.com/nightyshell/router-toolkit/internal/tgbot"
 )
 
 // openApps — приложения для мастера «Открыть доступ».
@@ -49,9 +50,15 @@ func openAccesses() []tgbot.OpenAccess {
 			Detail: fmt.Sprintf(":%d", r.Port), Expires: r.Expires})
 	}
 	tunMu.Lock()
-	for app, ss := range sessions {
-		out = append(out, tgbot.OpenAccess{App: app, Title: remote.AppTitle(app), Kind: "туннель " + ss.Provider,
-			Detail: accessURL(app, ss), Expires: tunExpiry[app]})
+	for app, a := range accesses {
+		ups := 0
+		for _, l := range a.Links {
+			if l.State == linkUp {
+				ups++
+			}
+		}
+		out = append(out, tgbot.OpenAccess{App: app, Title: remote.AppTitle(app), Kind: fmt.Sprintf("туннели: %d из %d", ups, len(a.Links)),
+			Detail: strings.Join(a.summary(), "\n"), Expires: a.Expiry})
 	}
 	tunMu.Unlock()
 	return out

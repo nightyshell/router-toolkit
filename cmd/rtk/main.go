@@ -11,9 +11,12 @@ import (
 	"os/signal"
 	"runtime/debug"
 	"syscall"
+	"time"
 
-	"github.com/OWNER/router-toolkit/internal/config"
-	"github.com/OWNER/router-toolkit/internal/core"
+	"github.com/nightyshell/router-toolkit/internal/config"
+	"github.com/nightyshell/router-toolkit/internal/core"
+	"github.com/nightyshell/router-toolkit/internal/keenetic"
+	"github.com/nightyshell/router-toolkit/internal/tz"
 )
 
 var version = "dev" // -ldflags "-X main.version=..."
@@ -40,6 +43,7 @@ func main() {
 	if err != nil {
 		log.Fatalf("конфиг: %v", err)
 	}
+	applyTZ(cfg)
 	env := &core.Env{Cfg: cfg, Out: os.Stdout, UI: core.NewCLIUI()}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -114,4 +118,15 @@ func usage() {
   rtk version
 флаги: -c %s
 `, version, config.DefaultPath)
+}
+
+// applyTZ ставит часовой пояс роутера как местный: время в сообщениях бота («доступ до …», тихие часы)
+// должно совпадать с часами пользователя, а не с UTC демона. См. internal/tz.
+func applyTZ(cfg *config.Config) {
+	var clock []byte
+	if raw, err := keenetic.New().Raw("show/clock/date"); err == nil {
+		clock = raw
+	}
+	loc, _ := tz.Pick(clock, cfg.Str("tz.offset", ""), time.Local)
+	time.Local = loc
 }

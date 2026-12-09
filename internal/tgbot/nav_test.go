@@ -12,9 +12,9 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/OWNER/router-toolkit/internal/config"
-	"github.com/OWNER/router-toolkit/internal/core"
-	"github.com/OWNER/router-toolkit/internal/textx"
+	"github.com/nightyshell/router-toolkit/internal/config"
+	"github.com/nightyshell/router-toolkit/internal/core"
+	"github.com/nightyshell/router-toolkit/internal/textx"
 )
 
 // mockTG записывает все вызовы Bot API.

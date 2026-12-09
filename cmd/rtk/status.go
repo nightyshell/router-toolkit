@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/OWNER/router-toolkit/internal/core"
-	"github.com/OWNER/router-toolkit/internal/keenetic"
+	"github.com/nightyshell/router-toolkit/internal/core"
+	"github.com/nightyshell/router-toolkit/internal/keenetic"
 )
 
 // statusText — ответ на /status в боте и сводка в конце rtk setup.

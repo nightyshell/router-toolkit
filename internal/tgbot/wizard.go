@@ -4,12 +4,13 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"github.com/nightyshell/router-toolkit/internal/tz"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/OWNER/router-toolkit/internal/core"
-	"github.com/OWNER/router-toolkit/internal/textx"
+	"github.com/nightyshell/router-toolkit/internal/core"
+	"github.com/nightyshell/router-toolkit/internal/textx"
 )
 
 // Мастера «Открыть доступ» и «Закрыть доступ» и переименование роутера.
@@ -173,7 +174,9 @@ func (b *Bot) runWizardOpen(ctx context.Context, chat, msg int64, w wizState) {
 		env := *b.Env
 		env.Out = &buf
 		env.TG = true
-		env.UI = &tgUI{b: b, chat: chat, out: &buf, msg: msg}
+		ui := &tgUI{b: b, chat: chat, out: &buf, msg: msg}
+		env.UI = ui
+		env.Progress = b.progressFn(ctx, chat, ui)
 		cctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 		defer cancel()
 		args := []string{w.app, strconv.Itoa(w.hours), "--" + w.method}
@@ -213,7 +216,7 @@ func (b *Bot) wizardClosePick(ctx context.Context, chat, msg int64, arg string) 
 	o := w.opens[i]
 	txt := fmt.Sprintf("Закрыть доступ?\n\n%s — %s\n%s", o.Title, o.Kind, o.Detail)
 	if !o.Expires.IsZero() {
-		txt += "\nДействует до " + o.Expires.Format("02.01 15:04")
+		txt += "\nДействует до " + tz.LabelDate(o.Expires)
 	}
 	rows := [][]button{
 		{{"⚠️ Да, закрыть", "w:cc:" + o.App}},

@@ -9,7 +9,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/OWNER/router-toolkit/internal/config"
+	"github.com/nightyshell/router-toolkit/internal/config"
 )
 
 // Env — общее окружение, передаваемое модулям.
@@ -18,6 +18,8 @@ type Env struct {
 	Out io.Writer
 	UI  UI   // интерактив: CLIUI, Telegram или NoUI
 	TG  bool // команда выполняется из Telegram-бота: вывод не обрезаем, бот сам разобьёт на страницы
+	// Progress — «живой» статус долгой команды: бот заменяет им текст своего сообщения (nil в CLI и тестах).
+	Progress func(text string)
 	// Flags — служебные пометки результата для бота (nil в CLI).
 	Flags *OutFlags
 }

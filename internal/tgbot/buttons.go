@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/OWNER/router-toolkit/internal/core"
+	"github.com/nightyshell/router-toolkit/internal/core"
 )
 
 // async: выполняет fn в горутине (во время работы приходят нажатия кнопок), не более одной на чат.
@@ -218,7 +218,9 @@ func (b *Bot) runCommand(ctx context.Context, chat, msg int64, name string, args
 		env.Out = &buf
 		env.TG = true
 		env.Flags = &core.OutFlags{}
-		env.UI = &tgUI{b: b, chat: chat, out: &buf, msg: msg}
+		ui := &tgUI{b: b, chat: chat, out: &buf, msg: msg}
+		env.UI = ui
+		env.Progress = b.progressFn(ctx, chat, ui)
 		cctx, cancel := context.WithTimeout(ctx, 30*time.Minute)
 		defer cancel()
 		if err := core.Exec(cctx, &env, c, args); err != nil {

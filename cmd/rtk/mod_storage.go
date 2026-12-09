@@ -8,8 +8,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/OWNER/router-toolkit/internal/core"
-	"github.com/OWNER/router-toolkit/internal/storage"
+	"github.com/nightyshell/router-toolkit/internal/core"
+	"github.com/nightyshell/router-toolkit/internal/storage"
 )
 
 type storageMod struct{}

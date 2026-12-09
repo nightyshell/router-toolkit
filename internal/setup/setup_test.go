@@ -15,8 +15,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/OWNER/router-toolkit/internal/config"
-	"github.com/OWNER/router-toolkit/internal/tgapi"
+	"github.com/nightyshell/router-toolkit/internal/config"
+	"github.com/nightyshell/router-toolkit/internal/tgapi"
 )
 
 const goodToken = "123456789:AAH_fake-token-for-tests_1234567890"

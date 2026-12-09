@@ -56,8 +56,13 @@ func (xMod) Commands() []core.Command {
 без обсуждения (каждая — это размер и RAM на роутере).
 
 ## Релиз
-`VERSION=v0.1.0 ./scripts/release.sh` → `release/` (gz + SHA256SUMS + install.sh + init/hook/конфиг) → загрузить в GitHub Release.
-Заменить `OWNER/router-toolkit` на реальный репозиторий (go.mod, install.sh, installer-fork).
+`./scripts/release.sh aarch64-k3.10 mipselsf-k3.4` → `release/` (gz + SHA256SUMS + install.sh + init/hook/конфиг), затем
+`./scripts/build-ipk.sh <версия> aarch64-k3.10 mipselsf-k3.4` (.ipk), `./scripts/sums.sh` (SHA256SUMS на все файлы — запускать последним), затем `./scripts/sums.sh` (SHA256SUMS на все файлы) и `RTK_REPO=nightyshell/router-toolkit installer-fork/make-installer.sh`
+(установщики Entware + rtk в `installer-fork/out-installer/`). В `SHA256SUMS` попадают все файлы релиза (бинарники, .ipk, S99rtk, хук, пример конфига, установщики).
+Публикация: `gh release create vX.Y.Z-dev --prerelease release/* installer-fork/out-installer/*`.
+Репозиторий: https://github.com/nightyshell/router-toolkit (модуль Go `github.com/nightyshell/router-toolkit`).
+`install.sh` берёт новейший релиз через GitHub API (`/releases?per_page=1`, видит и предрелизы — в отличие от `releases/latest`),
+запасной путь — страница `/releases`; закрепить версию можно `RTK_VERSION=<тег>`. Проверка без установки: `RTK_DRY_RUN=1`.
 
 
 ## Что проверено на реальном железе (Cudy WBR3000UAX, KeenOS 5.1.10, 2026-12-03)

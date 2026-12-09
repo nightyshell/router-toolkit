@@ -1,0 +1,487 @@
+//go:build !no_remote
+
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"os"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/nightyshell/router-toolkit/internal/core"
+	"github.com/nightyshell/router-toolkit/internal/tunnel"
+	"github.com/nightyshell/router-toolkit/internal/tz"
+	"github.com/nightyshell/router-toolkit/internal/webproxy"
+)
+
+// Открытый доступ через туннели: один прокси с ключом перед приложением и несколько туннелей к нему
+// одновременно (по одному на провайдера). Из России часть сервисов может не открываться — поэтому ссылок
+// несколько, и пользователь берёт ту, что открылась. Каждый туннель живёт и перезапускается отдельно.
+
+type linkState int
+
+const (
+	linkQueued   linkState = iota // ждёт свободного места (tunnel.max)
+	linkStarting                  // клиент запущен, ждём адрес и проверку снаружи
+	linkUp                        // адрес получен и отвечает
+	linkFailed                    // не поднялся (причина в Why)
+)
+
+const (
+	linkRetries   = 3                 // сколько раз сторожок пробует поднять упавший туннель заново
+	openDeadline  = 100 * time.Second // сколько команда «открыть доступ» ждёт остальные ссылки
+	startWait     = 60 * time.Second
+	reachableWait = 45 * time.Second
+)
+
+type link struct {
+	P       tunnel.Provider
+	S       *tunnel.Session
+	State   linkState
+	Why     string // почему не поднялся (простыми словами)
+	Note    string // мягкая пометка («адрес только что создан…»)
+	Fails   int    // подряд неудачных проверок снаружи
+	Retries int
+	Since   time.Time
+}
+
+type access struct {
+	App    string
+	Title  string
+	Port   int
+	Proxy  *webproxy.Proxy
+	Expiry time.Time
+	Links  []*link // в порядке приоритета
+	ctx    context.Context
+	cancel context.CancelFunc
+	sem    chan struct{} // свободные места под одновременные туннели
+	wake   chan struct{} // что-то изменилось (для обновления сообщения)
+	env    *core.Env
+}
+
+var (
+	tunMu    sync.Mutex
+	accesses = map[string]*access{} // app -> доступ (живёт в процессе демона)
+	depsMu   sync.Mutex             // opkg не любит параллельные запуски
+)
+
+func (a *access) poke() {
+	select {
+	case a.wake <- struct{}{}:
+	default:
+	}
+}
+
+// link-URL с ключом (вызывать под tunMu).
+func (a *access) url(l *link) string {
+	if l.S == nil {
+		return ""
+	}
+	return a.Proxy.AccessURL(l.S.URL)
+}
+
+func maxTunnels(env *core.Env) int {
+	n, err := strconv.Atoi(env.Cfg.Str("tunnel.max", "4"))
+	if err != nil || n < 1 {
+		return 4
+	}
+	return n
+}
+
+// openTunnels запускает туннели всех провайдеров к прокси приложения. Возвращает сразу; ход дел — a.wake.
+func openTunnels(env *core.Env, app, title string, port int, px *webproxy.Proxy, exp time.Time) *access {
+	order := tunnelOrder(env)
+	ctx, cancel := context.WithCancel(context.Background())
+	a := &access{App: app, Title: title, Port: port, Proxy: px, Expiry: exp, ctx: ctx, cancel: cancel,
+		sem: make(chan struct{}, maxTunnels(env)), wake: make(chan struct{}, 1), env: env}
+	for _, id := range order {
+		if p, ok := tunnel.Find(id); ok {
+			a.Links = append(a.Links, &link{P: p, State: linkQueued, Since: time.Now()})
+		}
+	}
+	tunMu.Lock()
+	dropApp(app)
+	accesses[app] = a
+	tunMu.Unlock()
+	go a.launch()
+	return a
+}
+
+// launch занимает места строго по порядку приоритета: при tunnel.max меньше числа провайдеров
+// следующие ждут, пока предыдущий не упадёт, и запускаются в том же порядке.
+func (a *access) launch() {
+	for _, l := range a.Links {
+		select {
+		case a.sem <- struct{}{}:
+		case <-a.ctx.Done():
+			return
+		}
+		tunMu.Lock()
+		l.State, l.Since = linkStarting, time.Now() // место занято: этот туннель следующий
+		tunMu.Unlock()
+		go func(l *link) {
+			if !a.bring(l) {
+				<-a.sem
+			}
+		}(l)
+	}
+}
+
+// bring поднимает один туннель; true — поднялся (место остаётся занятым, пока туннель жив).
+func (a *access) bring(l *link) bool {
+	tunMu.Lock()
+	l.State, l.Why, l.Note, l.Fails, l.Since = linkStarting, "", "", 0, time.Now()
+	tunMu.Unlock()
+	a.poke()
+	s, note, err := a.start(l.P)
+	tunMu.Lock()
+	defer tunMu.Unlock()
+	defer a.poke()
+	if err == nil && a.ctx.Err() != nil { // пока поднимали, доступ закрыли
+		s.Stop()
+		return false
+	}
+	if err != nil {
+		l.State, l.Why, l.S = linkFailed, tunnel.Short(err), nil
+		log.Printf("туннель %s/%s не поднялся: %v", a.App, l.P.ID, err)
+		return false
+	}
+	l.S, l.State, l.Note = s, linkUp, note
+	log.Printf("туннель %s/%s поднят за %s: %s", a.App, l.P.ID, s.Took.Round(time.Second), s.URL)
+	return true
+}
+
+// start: зависимости → запуск клиента → проверка адреса снаружи (свой резолвер, до 45 с).
+func (a *access) start(p tunnel.Provider) (*tunnel.Session, string, error) {
+	depsMu.Lock()
+	err := ensureTunnelDeps(a.ctx, p, io.Discard)
+	depsMu.Unlock()
+	if err != nil {
+		return nil, "", err
+	}
+	s, err := tunnel.Start(a.ctx, p, a.Proxy.Port, startWait)
+	if err != nil {
+		return nil, "", err
+	}
+	verified, err := tunnel.WaitReachable(a.ctx, s, reachableWait)
+	if err != nil {
+		s.Stop()
+		return nil, "", err
+	}
+	note := ""
+	if !verified {
+		note = "адрес только что создан и ещё не везде виден — если сразу не откроется, подождите минуту"
+	}
+	return s, note, nil
+}
+
+// settled — запуск закончен: никто не стартует, а те, кто ждёт места (tunnel.max), его не дождутся,
+// пока работающие туннели живы.
+func (a *access) settled() bool {
+	queued := false
+	for _, l := range a.Links {
+		switch l.State {
+		case linkStarting:
+			return false
+		case linkQueued:
+			queued = true
+		}
+	}
+	return !queued || len(a.sem) == cap(a.sem)
+}
+
+func (a *access) upCount() int {
+	n := 0
+	for _, l := range a.Links {
+		if l.State == linkUp {
+			n++
+		}
+	}
+	return n
+}
+
+// dropApp останавливает все туннели и прокси приложения (вызывать под tunMu).
+func dropApp(app string) {
+	a := accesses[app]
+	if a == nil {
+		return
+	}
+	a.cancel()
+	for _, l := range a.Links {
+		l.S.Stop()
+	}
+	if a.Proxy != nil {
+		a.Proxy.Close()
+	}
+	delete(accesses, app)
+}
+
+// stopTunnels — при остановке демона гасим дочерние процессы туннелей.
+func stopTunnels() {
+	tunMu.Lock()
+	defer tunMu.Unlock()
+	for app := range accesses {
+		dropApp(app)
+	}
+}
+
+// watchTunnels — сторожок: каждый туннель проверяется и перезапускается отдельно. Умерший процесс или два
+// подряд молчания снаружи → перезапуск только этого туннеля (адрес у него сменится). Упавшие при запуске
+// получают ещё несколько попыток. Доступ закрывается сам, когда не осталось ни одного живого туннеля.
+func watchTunnels(ctx context.Context) {
+	type job struct {
+		a *access
+		l *link
+		s *tunnel.Session
+	}
+	tunMu.Lock()
+	var probes []job
+	for _, a := range accesses {
+		for _, l := range a.Links {
+			if l.State == linkUp {
+				probes = append(probes, job{a, l, l.S})
+			}
+		}
+	}
+	tunMu.Unlock()
+	var wg sync.WaitGroup
+	for _, j := range probes {
+		wg.Add(1)
+		go func(j job) {
+			defer wg.Done()
+			dead := !j.s.Alive()
+			if !dead {
+				pctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+				_, err := tunnel.Probe(pctx, nil, j.s.URL)
+				cancel()
+				tunMu.Lock()
+				if err != nil {
+					j.l.Fails++
+					log.Printf("туннель %s/%s (%s) не отвечает: %v", j.a.App, j.l.P.ID, j.s.URL, err)
+				} else {
+					j.l.Fails = 0
+				}
+				dead = j.l.Fails >= 2
+				tunMu.Unlock()
+			}
+			if !dead {
+				return
+			}
+			tunMu.Lock()
+			if j.l.S != j.s || j.l.State != linkUp || j.a.ctx.Err() != nil {
+				tunMu.Unlock()
+				return
+			}
+			j.l.State = linkStarting
+			tunMu.Unlock()
+			j.s.Stop()
+			if !j.a.bring(j.l) {
+				<-j.a.sem
+			}
+		}(j)
+	}
+	wg.Wait()
+
+	tunMu.Lock()
+	defer tunMu.Unlock()
+	for app, a := range accesses {
+		for _, l := range a.Links { // упавшие при запуске — ещё попытка, если есть место
+			if l.State == linkFailed && l.Retries < linkRetries {
+				select {
+				case a.sem <- struct{}{}:
+					l.Retries++
+					l.State = linkQueued
+					go func(a *access, l *link) {
+						if !a.bring(l) {
+							<-a.sem
+						}
+					}(a, l)
+				default:
+				}
+			}
+		}
+		if a.settled() && a.upCount() == 0 {
+			retry := false
+			for _, l := range a.Links {
+				if l.State == linkFailed && l.Retries < linkRetries {
+					retry = true
+				}
+			}
+			if !retry {
+				log.Printf("доступ %s: ни один туннель не поднялся, закрываю", app)
+				dropApp(app)
+			}
+		}
+	}
+}
+
+// ---------- сообщение для пользователя ----------
+
+type linkView struct {
+	Name, URL, Why, Note, Limits string
+	State                        linkState
+}
+
+func viewOf(a *access) []linkView {
+	var v []linkView
+	for _, l := range a.Links {
+		lv := linkView{Name: l.P.ID, State: l.State, Why: l.Why, Note: l.Note, Limits: l.P.Limits}
+		if l.State == linkUp {
+			lv.URL = a.url(l)
+		}
+		v = append(v, lv)
+	}
+	return v
+}
+
+// renderAccess — текст сообщения со всеми ссылками. final=false — промежуточный (запуск ещё идёт).
+func renderAccess(title string, exp time.Time, gate bool, v []linkView, final bool) string {
+	var b strings.Builder
+	up := 0
+	for _, l := range v {
+		if l.State == linkUp {
+			up++
+		}
+	}
+	if up == 0 && !final {
+		fmt.Fprintf(&b, "⏳ Открываю доступ: %s…\n", title)
+	} else {
+		fmt.Fprintf(&b, "✅ Доступ открыт: %s\nДействует до %s\n", title, tz.Label(exp))
+	}
+	if up > 0 {
+		b.WriteString("\nОдна и та же страница по нескольким ссылкам — откройте любую, какая откроется у вас (из России часть сервисов может не работать):\n")
+		n := 0
+		for _, l := range v {
+			if l.State != linkUp {
+				continue
+			}
+			n++
+			fmt.Fprintf(&b, "\n%d. %s\n%s\n", n, l.Name, l.URL)
+		}
+	}
+	var rest []string
+	for _, l := range v {
+		switch l.State {
+		case linkQueued:
+			if final {
+				rest = append(rest, "💤 "+l.Name+" — в запасе: включится, если один из работающих откажет (лимит tunnel.max)")
+			} else {
+				rest = append(rest, "⏳ "+l.Name+" — ждёт очереди")
+			}
+		case linkStarting:
+			rest = append(rest, "⏳ "+l.Name+" — запускается…")
+		case linkFailed:
+			rest = append(rest, "✖ "+l.Name+" — не поднялся: "+l.Why)
+		}
+	}
+	if len(rest) > 0 {
+		b.WriteString("\n" + strings.Join(rest, "\n") + "\n")
+	}
+	if final && up > 0 {
+		var notes []string
+		for _, l := range v {
+			if l.State == linkUp && l.Limits != "" {
+				notes = append(notes, "• "+l.Name+": "+l.Limits)
+			}
+			if l.State == linkUp && l.Note != "" {
+				notes = append(notes, "• "+l.Name+": "+l.Note)
+			}
+		}
+		if len(notes) > 0 {
+			b.WriteString("\nОсобенности:\n" + strings.Join(notes, "\n") + "\n")
+		}
+		if gate {
+			b.WriteString("\n🔑 Во всех ссылках один и тот же ключ доступа: без него адрес ничего не покажет, случайный посетитель дальше заглушки не попадёт. " +
+				"Откройте ссылку целиком один раз — браузер запомнит ключ. Не пересылайте её. Сам веб-интерфейс всё равно просит ваш логин и пароль.\n")
+		} else {
+			b.WriteString("\n⚠️ Ключ доступа выключен (remote.gate = false): адрес открыт всем, кто его знает. Защищает только пароль приложения.\n")
+		}
+		b.WriteString("\nЕсли ссылка перестанет открываться, сторожок перезапустит этот туннель — актуальные адреса в «Открытые доступы».")
+	}
+	return strings.TrimRight(b.String(), "\n")
+}
+
+// waitOpen показывает ход запуска (env.Progress) и ждёт, пока все туннели закончат или выйдет время.
+func waitOpen(ctx context.Context, env *core.Env, a *access, gate bool) string {
+	deadline := time.NewTimer(openDeadline)
+	defer deadline.Stop()
+	show := func(final bool) string {
+		tunMu.Lock()
+		v := viewOf(a)
+		tunMu.Unlock()
+		return renderAccess(a.Title, a.Expiry, gate, v, final)
+	}
+	for {
+		tunMu.Lock()
+		done := a.settled()
+		tunMu.Unlock()
+		if done {
+			return show(true)
+		}
+		if env.Progress != nil {
+			env.Progress(show(false))
+		}
+		select {
+		case <-a.wake:
+			time.Sleep(700 * time.Millisecond) // собрать пачку изменений в одно обновление сообщения
+		case <-deadline.C:
+			return show(true)
+		case <-ctx.Done():
+			return show(true)
+		}
+	}
+}
+
+// accessSummary — построчное описание для «Открытые доступы» и CLI.
+func (a *access) summary() []string {
+	var out []string
+	for _, l := range a.Links {
+		switch l.State {
+		case linkUp:
+			out = append(out, l.P.ID+": "+a.url(l))
+		case linkFailed:
+			out = append(out, l.P.ID+": не поднялся ("+l.Why+")")
+		default:
+			out = append(out, l.P.ID+": запускается…")
+		}
+	}
+	return out
+}
+
+// ---------- измерение памяти (для access-test) ----------
+
+func rssKB(pid int) int {
+	b, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/status")
+	if err != nil {
+		return 0
+	}
+	for _, ln := range strings.Split(string(b), "\n") {
+		if strings.HasPrefix(ln, "VmRSS:") {
+			f := strings.Fields(ln)
+			if len(f) >= 2 {
+				n, _ := strconv.Atoi(f[1])
+				return n
+			}
+		}
+	}
+	return 0
+}
+
+var errNoTunnels = errors.New("не получилось открыть доступ ни одним способом")
+
+// failReasons — «провайдер: причина» для сообщения об ошибке.
+func failReasons(v []linkView) string {
+	var r []string
+	for _, l := range v {
+		if l.State == linkFailed {
+			r = append(r, l.Name+" — "+l.Why)
+		}
+	}
+	return strings.Join(r, "; ")
+}

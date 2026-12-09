@@ -3,7 +3,7 @@ package remote
 import (
 	"time"
 
-	"github.com/OWNER/router-toolkit/internal/apps"
+	"github.com/nightyshell/router-toolkit/internal/apps"
 )
 
 // OpenItem — один открытый доступ (правило на WAN или туннель), для списка кнопками «Закрыть».

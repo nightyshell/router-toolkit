@@ -9,9 +9,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/OWNER/router-toolkit/internal/core"
-	"github.com/OWNER/router-toolkit/internal/keenetic"
-	"github.com/OWNER/router-toolkit/internal/render"
+	"github.com/nightyshell/router-toolkit/internal/core"
+	"github.com/nightyshell/router-toolkit/internal/keenetic"
+	"github.com/nightyshell/router-toolkit/internal/render"
 )
 
 // formatFeature: красивый вид ответа RCI для Telegram (HTML). ok=false — формат не распознан,

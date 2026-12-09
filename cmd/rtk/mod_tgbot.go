@@ -7,8 +7,8 @@ import (
 	"errors"
 	"strconv"
 
-	"github.com/OWNER/router-toolkit/internal/core"
-	"github.com/OWNER/router-toolkit/internal/tgbot"
+	"github.com/nightyshell/router-toolkit/internal/core"
+	"github.com/nightyshell/router-toolkit/internal/tgbot"
 )
 
 type tgMod struct{}

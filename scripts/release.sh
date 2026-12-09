@@ -17,5 +17,5 @@ else
   done
 fi
 cp packaging/init.d/S99rtk packaging/ndm/50-rtk-netfilter.sh packaging/rtk.conf.example scripts/install.sh release/
-( cd release && sha256sum rtk-*.gz > SHA256SUMS )
+( cd release && sha256sum rtk-*.gz S99rtk 50-rtk-netfilter.sh rtk.conf.example install.sh > SHA256SUMS )  # итоговый файл — scripts/sums.sh
 ls -la release

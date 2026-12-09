@@ -174,6 +174,8 @@ func Short(err error) string {
 		return "адрес ещё не появился в DNS"
 	case strings.Contains(err.Error(), "HTTP 530"):
 		return "Cloudflare не видит туннель (часто так бывает, когда провайдер режет соединения с Cloudflare)"
+	case strings.Contains(err.Error(), "клиент завершился"):
+		return "сервис сразу оборвал соединение (бывает при лимитах бесплатного тарифа после нескольких запусков подряд или при сбое сервиса)"
 	case errors.Is(err, context.DeadlineExceeded) || strings.Contains(err.Error(), "timeout"):
 		return "адрес не ответил вовремя"
 	}

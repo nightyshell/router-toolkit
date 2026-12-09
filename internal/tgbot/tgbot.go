@@ -21,10 +21,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/OWNER/router-toolkit/internal/core"
-	"github.com/OWNER/router-toolkit/internal/netx"
-	"github.com/OWNER/router-toolkit/internal/tgapi"
-	"github.com/OWNER/router-toolkit/internal/tgcheck"
+	"github.com/nightyshell/router-toolkit/internal/core"
+	"github.com/nightyshell/router-toolkit/internal/netx"
+	"github.com/nightyshell/router-toolkit/internal/tgapi"
+	"github.com/nightyshell/router-toolkit/internal/tgcheck"
 )
 
 type Bot struct {
@@ -396,5 +396,23 @@ func sleep(ctx context.Context, d time.Duration) {
 	select {
 	case <-ctx.Done():
 	case <-time.After(d):
+	}
+}
+
+// progressFn — Env.Progress для команды: заменяет текст её сообщения (то же сообщение, без новых).
+// Вызовы сериализуются, а повторы одного и того же текста не уходят в Telegram.
+func (b *Bot) progressFn(ctx context.Context, chat int64, u *tgUI) func(string) {
+	var mu sync.Mutex
+	last := ""
+	return func(text string) {
+		mu.Lock()
+		defer mu.Unlock()
+		if text == last {
+			return
+		}
+		last = text
+		if id := b.show(ctx, chat, u.msg, text, nil); id > 0 {
+			u.msg = id
+		}
 	}
 }

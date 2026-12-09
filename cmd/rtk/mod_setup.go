@@ -9,13 +9,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/OWNER/router-toolkit/internal/config"
-	"github.com/OWNER/router-toolkit/internal/core"
-	"github.com/OWNER/router-toolkit/internal/keenetic"
-	"github.com/OWNER/router-toolkit/internal/netx"
-	"github.com/OWNER/router-toolkit/internal/setup"
-	"github.com/OWNER/router-toolkit/internal/tgapi"
-	"github.com/OWNER/router-toolkit/internal/tgcheck"
+	"github.com/nightyshell/router-toolkit/internal/config"
+	"github.com/nightyshell/router-toolkit/internal/core"
+	"github.com/nightyshell/router-toolkit/internal/keenetic"
+	"github.com/nightyshell/router-toolkit/internal/netx"
+	"github.com/nightyshell/router-toolkit/internal/setup"
+	"github.com/nightyshell/router-toolkit/internal/tgapi"
+	"github.com/nightyshell/router-toolkit/internal/tgcheck"
 )
 
 // setupNet: цепочка маршрутов до Telegram для setup (та же, что использует бот).

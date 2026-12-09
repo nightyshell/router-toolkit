@@ -10,11 +10,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/OWNER/router-toolkit/internal/core"
-	"github.com/OWNER/router-toolkit/internal/ipcheck"
-	"github.com/OWNER/router-toolkit/internal/keenetic"
-	"github.com/OWNER/router-toolkit/internal/render"
-	"github.com/OWNER/router-toolkit/internal/storage"
+	"github.com/nightyshell/router-toolkit/internal/core"
+	"github.com/nightyshell/router-toolkit/internal/ipcheck"
+	"github.com/nightyshell/router-toolkit/internal/keenetic"
+	"github.com/nightyshell/router-toolkit/internal/render"
+	"github.com/nightyshell/router-toolkit/internal/storage"
 )
 
 // statusData — всё, что показывает карточка «📟 Статус». Поля *Known=false выводятся как «нет данных».

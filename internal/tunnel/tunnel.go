@@ -25,7 +25,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/OWNER/router-toolkit/internal/textx"
+	"github.com/nightyshell/router-toolkit/internal/textx"
 )
 
 // Provider — один бесплатный сервис туннелей.
@@ -48,7 +48,40 @@ type Provider struct {
 // к ним замирают после ~16–20 КБ (ТСПУ); помогает маршрут этих подсетей через VPN на вышестоящем роутере.
 var CFSubnets = []string{"198.41.192.0/24", "198.41.200.0/24"}
 
+// Порядок = приоритет в списке ссылок и при ограничении числа одновременных туннелей (tunnel.max).
+// Сначала то, что вероятнее откроется у пользователей в России: SSH-туннели на 443/22 к сервисам на разных
+// хостингах (pinggy — Akamai, localhost.run — AWS, serveo — Hetzner), cloudflared последним: Cloudflare чаще
+// всего режет ТСПУ. Реальных замеров из РФ у нас нет, поэтому запускаются все, а не один по приоритету.
 var Providers = []Provider{
+	{
+		ID: "pinggy", SSH: true,
+		Remote: func(p int) (string, int, string, bool) {
+			return "free.pinggy.io", 443, "0:127.0.0.1:" + strconv.Itoa(p), false
+		},
+		// Реальный вывод: https://xxxx-1-2-3-4.run.pinggy-free.link и https://xxxx-1-2-3-4.free.pinggy.net
+		URLExpr: regexp.MustCompile(`https://[a-z0-9-]+\.[a-z0-9.-]*pinggy[-a-z0-9.]*\.(link|net|io|online)`),
+		Skip:    regexp.MustCompile(`^https://(dashboard|www|docs)\.pinggy\.io`),
+		Limits:  "бесплатный туннель 60 минут",
+	},
+	{
+		ID: "localhost.run", SSH: true,
+		Remote: func(p int) (string, int, string, bool) {
+			return "nokey@localhost.run", 22, "80:127.0.0.1:" + strconv.Itoa(p), false
+		},
+		URLExpr: regexp.MustCompile(`https://[a-z0-9.-]+\.lhr\.life|https://[a-z0-9-]+\.localhost\.run`),
+		Skip:    regexp.MustCompile(`^https://(admin\.)?localhost\.run`),
+		Limits:  "домен меняется регулярно; общий канал",
+	},
+	{
+		ID: "serveo", SSH: true,
+		Remote: func(p int) (string, int, string, bool) {
+			// Без зарегистрированного ключа serveo пускает только keyboard-interactive (без вопросов).
+			return "serveo.net", 22, "80:127.0.0.1:" + strconv.Itoa(p), true
+		},
+		URLExpr: regexp.MustCompile(`https://[a-z0-9-]+\.serveo(usercontent)?\.(com|net)`),
+		Skip:    regexp.MustCompile(`^https://(console\.)?serveo\.net`),
+		Limits:  "у бесплатного тарифа браузер сначала показывает страницу-предупреждение",
+	},
 	{
 		ID: "cloudflared", Binary: "cloudflared",
 		Args: func(p int) []string {
@@ -66,35 +99,6 @@ var Providers = []Provider{
 		Limits: "временный домен, до 200 одновременных запросов, без SSE",
 		Hint: "Если адрес отвечает ошибкой 530 или страница «зависает» — провайдер режет соединения с Cloudflare. " +
 			"Помогает маршрут подсетей " + strings.Join(CFSubnets, " и ") + " через VPN на вышестоящем роутере.",
-	},
-	{
-		ID: "localhost.run", SSH: true,
-		Remote: func(p int) (string, int, string, bool) {
-			return "nokey@localhost.run", 22, "80:127.0.0.1:" + strconv.Itoa(p), false
-		},
-		URLExpr: regexp.MustCompile(`https://[a-z0-9.-]+\.lhr\.life|https://[a-z0-9-]+\.localhost\.run`),
-		Skip:    regexp.MustCompile(`^https://(admin\.)?localhost\.run`),
-		Limits:  "домен меняется регулярно; общий канал",
-	},
-	{
-		ID: "pinggy", SSH: true,
-		Remote: func(p int) (string, int, string, bool) {
-			return "free.pinggy.io", 443, "0:127.0.0.1:" + strconv.Itoa(p), false
-		},
-		// Реальный вывод: https://xxxx-1-2-3-4.run.pinggy-free.link и https://xxxx-1-2-3-4.free.pinggy.net
-		URLExpr: regexp.MustCompile(`https://[a-z0-9-]+\.[a-z0-9.-]*pinggy[-a-z0-9.]*\.(link|net|io|online)`),
-		Skip:    regexp.MustCompile(`^https://(dashboard|www|docs)\.pinggy\.io`),
-		Limits:  "бесплатный туннель 60 минут",
-	},
-	{
-		ID: "serveo", SSH: true,
-		Remote: func(p int) (string, int, string, bool) {
-			// Без зарегистрированного ключа serveo пускает только keyboard-interactive (без вопросов).
-			return "serveo.net", 22, "80:127.0.0.1:" + strconv.Itoa(p), true
-		},
-		URLExpr: regexp.MustCompile(`https://[a-z0-9-]+\.serveo(usercontent)?\.(com|net)`),
-		Skip:    regexp.MustCompile(`^https://(console\.)?serveo\.net`),
-		Limits:  "у бесплатного тарифа браузер сначала показывает страницу-предупреждение",
 	},
 }
 
@@ -178,6 +182,14 @@ type Session struct {
 	cmd     *exec.Cmd
 	done    chan struct{}
 	stop    sync.Once
+}
+
+// PID — номер процесса клиента (для замера памяти); 0, если процесса нет.
+func (s *Session) PID() int {
+	if s == nil || s.cmd == nil || s.cmd.Process == nil {
+		return 0
+	}
+	return s.cmd.Process.Pid
 }
 
 // Alive — процесс провайдера ещё работает.

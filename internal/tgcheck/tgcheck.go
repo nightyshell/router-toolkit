@@ -16,7 +16,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/OWNER/router-toolkit/internal/netx"
+	"github.com/nightyshell/router-toolkit/internal/netx"
 )
 
 const CIDRURL = "https://core.telegram.org/resources/cidr.txt"

@@ -3,8 +3,8 @@
 package main
 
 import (
-	"github.com/OWNER/router-toolkit/internal/core"
-	"github.com/OWNER/router-toolkit/internal/tgbot"
+	"github.com/nightyshell/router-toolkit/internal/core"
+	"github.com/nightyshell/router-toolkit/internal/tgbot"
 )
 
 func fillRemoteHooks(*tgbot.Hooks, *core.Env) {}

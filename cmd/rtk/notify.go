@@ -7,12 +7,12 @@ import (
 	"log"
 	"time"
 
-	"github.com/OWNER/router-toolkit/internal/core"
-	"github.com/OWNER/router-toolkit/internal/keenetic"
-	"github.com/OWNER/router-toolkit/internal/monitor"
-	"github.com/OWNER/router-toolkit/internal/render"
-	"github.com/OWNER/router-toolkit/internal/storage"
-	"github.com/OWNER/router-toolkit/internal/tgbot"
+	"github.com/nightyshell/router-toolkit/internal/core"
+	"github.com/nightyshell/router-toolkit/internal/keenetic"
+	"github.com/nightyshell/router-toolkit/internal/monitor"
+	"github.com/nightyshell/router-toolkit/internal/render"
+	"github.com/nightyshell/router-toolkit/internal/storage"
+	"github.com/nightyshell/router-toolkit/internal/tgbot"
 )
 
 // startMonitor запускает фоновые уведомления (раз в notify.interval, по умолчанию 60 с).

@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/OWNER/router-toolkit/internal/core"
+	"github.com/nightyshell/router-toolkit/internal/core"
 )
 
 // Пользователь не должен видеть синтаксис команд и служебные пометки ни в вопросах подтверждения,

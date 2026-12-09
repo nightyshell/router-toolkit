@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/OWNER/router-toolkit/internal/core"
+	"github.com/nightyshell/router-toolkit/internal/core"
 )
 
 // Отметка «демон опрашивает Telegram». Не зависит от тега no_tgbot: её читает rtk setup.

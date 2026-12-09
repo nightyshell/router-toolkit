@@ -7,10 +7,10 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/OWNER/router-toolkit/internal/core"
-	"github.com/OWNER/router-toolkit/internal/netx"
-	"github.com/OWNER/router-toolkit/internal/tgcheck"
-	"github.com/OWNER/router-toolkit/internal/warp"
+	"github.com/nightyshell/router-toolkit/internal/core"
+	"github.com/nightyshell/router-toolkit/internal/netx"
+	"github.com/nightyshell/router-toolkit/internal/tgcheck"
+	"github.com/nightyshell/router-toolkit/internal/warp"
 )
 
 type warpMod struct{}

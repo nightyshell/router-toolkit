@@ -34,7 +34,15 @@ remote.mode = auto
 remote.wan_iface =
 # Явный id NDMS, если автоопределение ошибется (например WifiMaster1/WifiStation0)
 remote.wan_id =
-tunnel.providers = cloudflared,localhost.run,pinggy
+# Туннели при «Открыть доступ»: запускаются ВСЕ перечисленные одновременно, ссылка у каждого своя (ключ общий).
+# Порядок = приоритет в списке ссылок. Из России чаще открываются первые; cloudflared режут чаще всего.
+tunnel.providers = pinggy,localhost.run,serveo,cloudflared
+# Сколько туннелей держать одновременно (каждый ssh ~6 МБ ОЗУ, cloudflared ~39 МБ). Остальные ждут, пока кто-то не поднимется.
+tunnel.max = 4
+# Ключ доступа в ссылке (рекомендуется оставить включённым)
+# remote.gate = true
+# Часовой пояс для сообщений бота, если роутер его не отдаёт (+3, UTC+5, МСК). Обычно берётся из роутера.
+# tz.offset = +3
 ddns.duckdns_domain =
 ddns.duckdns_token =
 

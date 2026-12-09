@@ -6,11 +6,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/OWNER/router-toolkit/internal/textx"
+	"github.com/nightyshell/router-toolkit/internal/textx"
 	"strings"
 
-	"github.com/OWNER/router-toolkit/internal/core"
-	"github.com/OWNER/router-toolkit/internal/keenetic"
+	"github.com/nightyshell/router-toolkit/internal/core"
+	"github.com/nightyshell/router-toolkit/internal/keenetic"
 )
 
 // Модуль router: слой доступа к функциям веб-интерфейса Keenetic (RCI/ndmc).

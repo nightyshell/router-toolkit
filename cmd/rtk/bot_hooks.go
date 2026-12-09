@@ -3,9 +3,9 @@
 package main
 
 import (
-	"github.com/OWNER/router-toolkit/internal/core"
-	"github.com/OWNER/router-toolkit/internal/setup"
-	"github.com/OWNER/router-toolkit/internal/tgbot"
+	"github.com/nightyshell/router-toolkit/internal/core"
+	"github.com/nightyshell/router-toolkit/internal/setup"
+	"github.com/nightyshell/router-toolkit/internal/tgbot"
 )
 
 // botHooks — функции для мастеров бота. Реализации remote подключаются в bot_hooks_remote.go.

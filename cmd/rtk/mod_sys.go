@@ -10,8 +10,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/OWNER/router-toolkit/internal/core"
-	"github.com/OWNER/router-toolkit/internal/render"
+	"github.com/nightyshell/router-toolkit/internal/core"
+	"github.com/nightyshell/router-toolkit/internal/render"
 )
 
 type sysMod struct{}

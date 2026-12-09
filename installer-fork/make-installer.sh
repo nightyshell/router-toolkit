@@ -1,6 +1,6 @@
 #!/bin/sh
 # Собирает «Entware + rtk» установщик для команды прошивки Keenetic:
-#   opkg disk storage:/ https://<ваш-хостинг>/aarch64-installer-rtk.tar.gz
+#   opkg disk storage:/ https://github.com/nightyshell/router-toolkit/releases/download/<тег>/aarch64-installer-rtk.tar.gz
 # Как устроен официальный установщик (проверено распаковкой 2026-12-03):
 # архив кладётся в /opt, прошивка запускает /opt/etc/init.d/doinstall, тот — /opt/bin/install,
 # который ставит базовые пакеты (opkg, dropbear, busybox...) и в конце удаляет себя.
@@ -8,7 +8,7 @@
 # ВНИМАНИЕ: при обновлении официального установщика скрипт нужно перезапустить.
 set -eu
 cd "$(dirname "$0")"
-REPO=${RTK_REPO:-OWNER/router-toolkit}
+REPO=${RTK_REPO:-nightyshell/router-toolkit}
 for pair in "aarch64-k3.10 aarch64-installer.tar.gz" "mipselsf-k3.4 mipsel-installer.tar.gz"; do
   set -- $pair; EA=$1; F=$2
   W=$(mktemp -d)

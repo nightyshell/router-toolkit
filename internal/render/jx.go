@@ -15,7 +15,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/OWNER/router-toolkit/internal/textx"
+	"github.com/nightyshell/router-toolkit/internal/textx"
 )
 
 type obj = map[string]any

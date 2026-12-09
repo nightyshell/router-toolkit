@@ -7,7 +7,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/OWNER/router-toolkit/internal/textx"
+	"github.com/nightyshell/router-toolkit/internal/textx"
 )
 
 // ---------- Система ----------

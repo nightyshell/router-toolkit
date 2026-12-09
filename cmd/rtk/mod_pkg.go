@@ -8,9 +8,9 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/OWNER/router-toolkit/internal/core"
-	"github.com/OWNER/router-toolkit/internal/deps"
-	"github.com/OWNER/router-toolkit/internal/pkg"
+	"github.com/nightyshell/router-toolkit/internal/core"
+	"github.com/nightyshell/router-toolkit/internal/deps"
+	"github.com/nightyshell/router-toolkit/internal/pkg"
 )
 
 type pkgMod struct{}

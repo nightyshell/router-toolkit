@@ -11,8 +11,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/OWNER/router-toolkit/internal/core"
-	"github.com/OWNER/router-toolkit/internal/textx"
+	"github.com/nightyshell/router-toolkit/internal/core"
+	"github.com/nightyshell/router-toolkit/internal/textx"
 )
 
 // Навигация: переходы по меню редактируют ТО ЖЕ сообщение (editMessageText), новое сообщение —

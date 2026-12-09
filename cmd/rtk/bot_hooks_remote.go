@@ -4,8 +4,8 @@ package main
 
 import (
 	"context"
-	"github.com/OWNER/router-toolkit/internal/core"
-	"github.com/OWNER/router-toolkit/internal/tgbot"
+	"github.com/nightyshell/router-toolkit/internal/core"
+	"github.com/nightyshell/router-toolkit/internal/tgbot"
 )
 
 func fillRemoteHooks(h *tgbot.Hooks, env *core.Env) {

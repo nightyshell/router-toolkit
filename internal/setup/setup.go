@@ -19,10 +19,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/OWNER/router-toolkit/internal/config"
-	"github.com/OWNER/router-toolkit/internal/pairing"
-	"github.com/OWNER/router-toolkit/internal/textx"
-	"github.com/OWNER/router-toolkit/internal/tgapi"
+	"github.com/nightyshell/router-toolkit/internal/config"
+	"github.com/nightyshell/router-toolkit/internal/pairing"
+	"github.com/nightyshell/router-toolkit/internal/textx"
+	"github.com/nightyshell/router-toolkit/internal/tgapi"
 )
 
 // Net — доступ к Telegram (цепочка маршрутов реализована в cmd/rtk поверх tgcheck/netx).
@@ -486,7 +486,7 @@ func (s *Setup) askOwnerID() (int64, error) {
 		}
 		id, perr := strconv.ParseInt(a, 10, 64)
 		if perr != nil || id <= 0 {
-			s.p("Нужно положительное число (например 187094744). Ник не подходит.")
+			s.p("Нужно положительное число (например 123456789). Ник не подходит.")
 			continue
 		}
 		return id, nil

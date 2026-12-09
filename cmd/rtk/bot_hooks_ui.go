@@ -14,12 +14,12 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/OWNER/router-toolkit/internal/core"
-	"github.com/OWNER/router-toolkit/internal/keenetic"
-	"github.com/OWNER/router-toolkit/internal/pkg"
-	"github.com/OWNER/router-toolkit/internal/render"
-	"github.com/OWNER/router-toolkit/internal/textx"
-	"github.com/OWNER/router-toolkit/internal/tgbot"
+	"github.com/nightyshell/router-toolkit/internal/core"
+	"github.com/nightyshell/router-toolkit/internal/keenetic"
+	"github.com/nightyshell/router-toolkit/internal/pkg"
+	"github.com/nightyshell/router-toolkit/internal/render"
+	"github.com/nightyshell/router-toolkit/internal/textx"
+	"github.com/nightyshell/router-toolkit/internal/tgbot"
 )
 
 var (
