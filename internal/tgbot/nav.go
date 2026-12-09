@@ -186,6 +186,9 @@ func ButtonLabel(c *core.Command) string {
 // Главное меню — блоки как в веб-интерфейсе KeeneticOS (internal/menu). Блок показывается, если в нём
 // (или в его подразделах) есть пункты.
 func (b *Bot) sectionShown(sec string) bool {
+	if menu.Monitor(sec) != "" && b.Hooks.Monitor != nil {
+		return true
+	}
 	if len(sectionItems(sec)) > 0 || b.sectionExtras(sec) > 0 {
 		return true
 	}
@@ -263,7 +266,7 @@ func (b *Bot) preRows(sec string) [][]button {
 	var rows [][]button
 	h := b.Hooks
 	switch sec {
-	case menu.Status:
+	case menu.SysMon: // без карточек монитора (Hooks.Monitor) раздел — обычный экран со сводкой
 		rows = append(rows, []button{{"📟 Сводка о роутере", "status:"}})
 	case menu.Home:
 		if h.Devices != nil {

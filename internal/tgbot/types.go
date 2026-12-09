@@ -96,6 +96,9 @@ type Hooks struct {
 	// Rename сохраняет новое имя роутера (в конфиг).
 	Rename func(name string) error
 
+	// Monitor — карточки раздела «📊 Статус» (HTML): page sys|traf|wifi, mode (traf: s — скорость, v — объём),
+	// limit — сколько строк в топе; more — есть ещё строки.
+	Monitor func(ctx context.Context, page, mode string, limit int) (text string, more bool, err error)
 	// StatusCard — карточка «📟 Статус» (HTML).
 	StatusCard func(ctx context.Context) string
 

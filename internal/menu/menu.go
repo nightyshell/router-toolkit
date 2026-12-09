@@ -15,6 +15,10 @@ const (
 
 // Подразделы.
 const (
+	SysMon  = "🖥 Системный монитор" // Статус → «Системный монитор»
+	TrafMon = "📈 Монитор трафика"   // Статус → «Монитор трафика»
+	WifiMon = "📶 Монитор Wi-Fi"     // Статус → «Монитор Wi-Fi»
+
 	Remote  = "🔓 Удалённый доступ"      // Сетевые правила (в веб-интерфейсе — «Доменное имя»)
 	Storage = "💾 Накопители и USB"      // Управление → «Накопители и устройства»
 	Access  = "👤 Пользователи и доступ" // Управление → доступ для отладки и ключи
@@ -27,6 +31,7 @@ var Blocks = []string{Status, Net, Home, Rules, Control, Entware}
 
 // Children — подразделы блока (кнопки в конце экрана блока).
 var Children = map[string][]string{
+	Status:  {SysMon, TrafMon, WifiMon},
 	Rules:   {Remote},
 	Control: {Storage, Access, Diag},
 	Entware: {Apps},
@@ -42,6 +47,24 @@ func Parent(sec string) string {
 		}
 	}
 	return ""
+}
+
+// Monitor — ключ карточки монитора для раздела ("" — обычный раздел).
+func Monitor(sec string) string {
+	switch sec {
+	case SysMon:
+		return "sys"
+	case TrafMon:
+		return "traf"
+	case WifiMon:
+		return "wifi"
+	}
+	return ""
+}
+
+// MonitorSection — раздел по ключу карточки.
+func MonitorSection(key string) string {
+	return map[string]string{"sys": SysMon, "traf": TrafMon, "wifi": WifiMon}[key]
 }
 
 // Aliases — старые названия разделов (кнопки в старых сообщениях продолжают работать).

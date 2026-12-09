@@ -48,6 +48,8 @@ type Feature struct {
 // Названия и дерево — internal/menu (как главное меню веб-интерфейса KeeneticOS).
 const (
 	MenuStatus  = menu.Status
+	MenuSysMon  = menu.SysMon
+	MenuWifiMon = menu.WifiMon
 	MenuNet     = menu.Net
 	MenuHome    = menu.Home
 	MenuRules   = menu.Rules
@@ -60,17 +62,17 @@ const (
 
 var Features = []Feature{
 	{ID: "version", Label: "Модель и версии", Menu: MenuControl, Title: "Модель и версия прошивки", Path: "show/version", Ev: UsedByOthers},
-	{ID: "system", Label: "Нагрузка и память", Menu: MenuStatus, Title: "CPU, память, swap, аптайм", Path: "show/system", Ev: Documented},
-	{ID: "processes", Label: "Процессы роутера", Menu: MenuStatus, Title: "Процессы NDMS", Path: "show/processes", Ev: Documented},
+	{ID: "system", Label: "Нагрузка и память", Menu: MenuSysMon, Title: "CPU, память, swap, аптайм", Path: "show/system", Ev: Documented},
+	{ID: "processes", Label: "Процессы роутера", Menu: MenuSysMon, Title: "Процессы NDMS", Path: "show/processes", Ev: Documented},
 	{ID: "log", Label: "Полный журнал", Menu: MenuDiag, Title: "Системный журнал (последние записи)", Custom: "log", Ev: OnHardware},
-	{ID: "events", Label: "Важные события", Menu: MenuStatus, Title: "Важные события журнала", Custom: "events", Ev: Unverified},
+	{ID: "events", Label: "Важные события", Menu: MenuSysMon, Title: "Важные события журнала", Custom: "events", Ev: Unverified},
 	{ID: "ifaces", Label: "Интерфейсы", Menu: MenuNet, Title: "Интерфейсы", Path: "show/interface", Ev: UsedByOthers},
 	{ID: "wans", Label: "Подключение к провайдеру", Menu: MenuNet, Title: "WAN-подключения", Path: "show/wans", Ev: UsedByOthers},
 	{ID: "internet", Label: "Состояние интернета", Menu: MenuNet, Title: "Статус интернета", Path: "show/internet/status", Ev: Documented},
 	{ID: "routes", Label: "Таблица маршрутов", Menu: MenuRules, Title: "Таблица маршрутов", Path: "show/ip/route", Ev: Documented},
 	{ID: "clients", Label: "Список клиентов", Menu: MenuHome, Title: "Устройства в сети (hotspot)", Path: "show/ip/hotspot", Ev: Documented},
 	{ID: "dhcp", Label: "Аренды DHCP", Menu: MenuHome, Title: "Аренды DHCP", Path: "show/ip/dhcp/bindings", Ev: Documented},
-	{ID: "wifi", Label: "Wi-Fi клиенты", Menu: MenuHome, Title: "Подключённые Wi-Fi клиенты", Path: "show/associations", Ev: Documented},
+	{ID: "wifi", Label: "Wi-Fi клиенты (список)", Menu: MenuWifiMon, Title: "Подключённые Wi-Fi клиенты", Path: "show/associations", Ev: Documented},
 	{ID: "nat", Label: "NAT и проброс портов", Menu: MenuRules, Title: "NAT / проброс портов", Path: "show/ip/nat", Ev: Documented},
 	{ID: "upnp", Label: "UPnP-пробросы", Menu: MenuRules, Title: "UPnP-пробросы", Path: "show/upnp/redirect", Ev: Documented},
 	{ID: "usb", Label: "USB-устройства", Menu: MenuStorage, Title: "USB-устройства (NDMS)", Path: "show/usb", Ev: Documented},
@@ -78,7 +80,6 @@ var Features = []Feature{
 	{ID: "fwcheck", Label: "Обновление прошивки", Menu: MenuControl, Title: "Проверка обновлений прошивки", Custom: "fwcheck", Ev: Unverified},
 	{ID: "reboot", Label: "Перезагрузить роутер", Menu: MenuControl, Title: "Перезагрузить роутер", CLI: "system reboot", Danger: true, Ev: Documented,
 		Warn: "Роутер перезагрузится, интернет и бот пропадут минуты на 2."},
-	{ID: "save", Label: "Сохранить настройки", Menu: MenuControl, Title: "Сохранить конфигурацию", CLI: "system configuration save", Ev: UsedByOthers},
 	{ID: "iface_up", Label: "Включить интерфейс", Menu: "", Title: "Включить интерфейс", CLI: "interface %s up", Danger: true, Ev: Documented},
 	{ID: "iface_down", Label: "Выключить интерфейс", Menu: "", Title: "Выключить интерфейс", CLI: "interface %s down", Danger: true, Ev: Unverified},
 }

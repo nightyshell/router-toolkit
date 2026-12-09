@@ -32,6 +32,9 @@ var (
 // проверено на железе — см. docs/BOT.md.
 func fillUIHooks(h *tgbot.Hooks, env *core.Env, route func() string) {
 	h.StatusCard = func(ctx context.Context) string { return renderStatus(collectStatus(ctx, env)) }
+	h.Monitor = func(ctx context.Context, page, mode string, limit int) (string, bool, error) {
+		return monitorCard(ctx, env, page, mode, limit)
+	}
 
 	// --- интерфейсы ---
 	h.Ifaces = func(ctx context.Context) ([]tgbot.IfaceInfo, error) { return listIfaces(ctx, env, route()) }

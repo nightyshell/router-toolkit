@@ -56,6 +56,13 @@ func (b *Bot) wizardMore(ctx context.Context, chat, msg int64, step, arg string)
 		b.deviceStep(ctx, chat, msg, step, arg)
 	case "wn", "wo", "ws", "wsc", "wq", "wqc", "wi", "wic", "wp", "wy":
 		b.wifiStep(ctx, chat, msg, step, arg)
+	case "mon": // карточка монитора: mon:<sys|traf|wifi>:<режим>:<сколько>
+		f := strings.SplitN(arg, ":", 3)
+		for len(f) < 3 {
+			f = append(f, "")
+		}
+		n, _ := strconv.Atoi(f[2])
+		b.monitorScreen(ctx, chat, msg, f[0], f[1], n)
 	case "su", "suy":
 		b.updateStep(ctx, chat, msg, step, arg)
 	case "nf", "nt", "nq":

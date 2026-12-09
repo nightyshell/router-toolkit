@@ -283,6 +283,17 @@ func (d *Doc) KV(k, v string) {
 func (d *Doc) Empty() bool    { return len(d.lines) == 0 }
 func (d *Doc) String() string { return strings.Join(d.lines, "\n") }
 
+// Pre — как Table, но одной моноширинной вставкой <pre> (без промежутков между строками).
+func (d *Doc) Pre(maxw []int, rows [][]string) {
+	var t Doc
+	t.Table(maxw, rows)
+	var lines []string
+	for _, l := range t.lines {
+		lines = append(lines, strings.TrimSuffix(strings.TrimPrefix(l, "<code>"), "</code>"))
+	}
+	d.lines = append(d.lines, "<pre>"+strings.Join(lines, "\n")+"</pre>")
+}
+
 // Table выводит строки моноширинным текстом: колонки выравниваются, длинные ячейки обрезаются.
 func (d *Doc) Table(maxw []int, rows [][]string) {
 	w := make([]int, len(maxw))

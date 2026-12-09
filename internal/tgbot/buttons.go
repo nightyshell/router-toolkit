@@ -89,6 +89,10 @@ func (b *Bot) onButton(ctx context.Context, chat, msg int64, data string) {
 	case "m": // раздел меню (старые названия разделов — через menu.Resolve)
 		rest = menu.Resolve(rest)
 		st.section = rest
+		if k := menu.Monitor(rest); k != "" && b.Hooks.Monitor != nil {
+			b.monitorScreen(ctx, chat, msg, k, "", 0)
+			return
+		}
 		t, rows := b.sectionScreen(rest)
 		b.show(ctx, chat, msg, t, rows)
 	case "c":
@@ -134,6 +138,10 @@ func (b *Bot) onButton(ctx context.Context, chat, msg int64, data string) {
 // onCommandButton — нажата кнопка команды в разделе.
 func (b *Bot) onCommandButton(ctx context.Context, chat, msg int64, name string) {
 	switch name {
+	case "router_save": // кнопка убрана в v0.1.18: бот не меняет настройки — сохранять нечего
+		b.show(ctx, chat, msg, "Кнопки «Сохранить настройки» больше нет: бот не меняет настройки роутера, сохранять нечего.",
+			[][]button{menuBack(menu.Control)})
+		return
 	case "remote_open":
 		if b.Hooks.Apps != nil {
 			b.wizardOpenStart(ctx, chat, msg)

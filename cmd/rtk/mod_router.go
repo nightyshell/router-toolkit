@@ -156,9 +156,6 @@ func runFeature(ctx context.Context, env *core.Env, f keenetic.Feature, a []stri
 		return err
 	}
 	switch f.ID {
-	case "save":
-		fmt.Fprintln(env.Out, "✅ Настройки сохранены")
-		return nil
 	case "reboot":
 		fmt.Fprintln(env.Out, "🔄 Команда перезагрузки отправлена. Роутер вернётся примерно через 2 минуты.")
 		return nil

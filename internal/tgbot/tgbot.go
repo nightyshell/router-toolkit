@@ -337,7 +337,7 @@ func (b *Bot) statusText(ctx context.Context) string {
 }
 
 func (b *Bot) sendStatus(ctx context.Context, chat, msg int64) {
-	rows := [][]button{{{"🔄 Обновить", "status:"}}, menuBack(menu.Status)}
+	rows := [][]button{{{"🔄 Обновить", "status:"}}, menuBack(menu.SysMon)}
 	if b.Hooks.StatusCard != nil {
 		b.async(ctx, chat, msg, "⏳ Собираю данные…", func(c context.Context, _ *bytes.Buffer) (string, [][]button, bool, error) {
 			return b.Hooks.StatusCard(c), rows, true, nil
