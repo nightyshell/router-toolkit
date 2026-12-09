@@ -51,7 +51,7 @@ func openAccesses() []tgbot.OpenAccess {
 	tunMu.Lock()
 	for app, ss := range sessions {
 		out = append(out, tgbot.OpenAccess{App: app, Title: remote.AppTitle(app), Kind: "туннель " + ss.Provider,
-			Detail: ss.URL, Expires: tunExpiry[app]})
+			Detail: accessURL(app, ss), Expires: tunExpiry[app]})
 	}
 	tunMu.Unlock()
 	return out

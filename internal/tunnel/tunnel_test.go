@@ -60,7 +60,7 @@ func TestCommandSSH(t *testing.T) {
 	lookPath = func(string) (string, error) { return "/opt/bin/cloudflared", nil }
 	_, args, _ = c.Command(1)
 	j := strings.Join(args, " ")
-	if !strings.Contains(j, "--protocol http2") || !strings.Contains(j, "--edge-ip-version 4") || !strings.Contains(j, "--metrics 127.0.0.1:0") {
+	if !strings.Contains(j, "--protocol http2") || !strings.Contains(j, "--edge-ip-version 4") || !strings.Contains(j, "--metrics 127.0.0.1:") {
 		t.Fatal(j)
 	}
 }
@@ -75,5 +75,11 @@ func TestProbe(t *testing.T) {
 	code = 530
 	if _, err := Probe(context.Background(), nil, srv.URL); !errors.Is(err, ErrDead) {
 		t.Fatal(err)
+	}
+}
+
+func TestShort(t *testing.T) {
+	if Short(ErrNoName) == "" || !strings.Contains(Short(errors.New("x: HTTP 530")), "Cloudflare") || Short(nil) != "" {
+		t.Fatal()
 	}
 }

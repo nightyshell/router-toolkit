@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os/exec"
 	"regexp"
@@ -52,7 +53,7 @@ var Providers = []Provider{
 			// http2 + IPv4: QUIC (UDP 7844) у российских провайдеров заблокирован; метрики на случайном порту,
 			// чтобы не конфликтовать с уже запущенным cloudflared.
 			return []string{"tunnel", "--no-autoupdate", "--protocol", "http2", "--edge-ip-version", "4",
-				"--metrics", "127.0.0.1:0", "--url", "http://127.0.0.1:" + strconv.Itoa(p)}
+				"--metrics", freeAddr(), "--url", "http://127.0.0.1:" + strconv.Itoa(p)}
 		},
 		URLExpr: regexp.MustCompile(`https://[a-z0-9-]+\.trycloudflare\.com`),
 		Skip:    regexp.MustCompile(`^https://api\.trycloudflare\.com`),
@@ -162,9 +163,10 @@ type Session struct {
 	Started  time.Time
 	Took     time.Duration // от запуска до готовности
 
-	cmd  *exec.Cmd
-	done chan struct{}
-	stop sync.Once
+	metrics string // адрес /metrics у cloudflared (там же /ready)
+	cmd     *exec.Cmd
+	done    chan struct{}
+	stop    sync.Once
 }
 
 // Alive — процесс провайдера ещё работает.
@@ -210,7 +212,7 @@ func Start(ctx context.Context, p Provider, port int, wait time.Duration) (*Sess
 	if err := cmd.Start(); err != nil {
 		return nil, fmt.Errorf("%s: %w", p.ID, err)
 	}
-	s := &Session{Provider: p.ID, Port: port, cmd: cmd, Started: time.Now(), done: make(chan struct{})}
+	s := &Session{Provider: p.ID, Port: port, cmd: cmd, Started: time.Now(), done: make(chan struct{}), metrics: metricsOf(args)}
 	urlc := make(chan string, 1)
 	readyc := make(chan struct{})
 	var tailMu sync.Mutex
@@ -256,8 +258,16 @@ func Start(ctx context.Context, p Provider, port int, wait time.Duration) (*Sess
 	}
 	timer := time.NewTimer(wait)
 	defer timer.Stop()
+	tick := time.NewTicker(time.Second)
+	defer tick.Stop()
 	for {
 		select {
+		case <-tick.C:
+			// второй признак готовности cloudflared — /ready на его metrics (не зависит от формата лога)
+			if s.URL != "" && s.metrics != "" && s.EdgeReady(ctx) {
+				s.Took = time.Since(s.Started)
+				return s, nil
+			}
 		case u := <-urlc:
 			s.URL = u
 		case <-readyc:
@@ -294,7 +304,7 @@ var ErrDead = errors.New("туннель не отвечает снаружи")
 // ошибки — ErrDead. Любой другой код (в т.ч. 502 — нет приложения на порту) значит, что сам туннель жив.
 func Probe(ctx context.Context, hc *http.Client, url string) (int, error) {
 	if hc == nil {
-		hc = &http.Client{Timeout: 20 * time.Second}
+		hc = Client()
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
@@ -303,6 +313,10 @@ func Probe(ctx context.Context, hc *http.Client, url string) (int, error) {
 	req.Header.Set("User-Agent", "rtk-tunnel-probe")
 	resp, err := hc.Do(req)
 	if err != nil {
+		var dns *net.DNSError
+		if errors.As(err, &dns) {
+			return 0, fmt.Errorf("%w: %v", ErrNoName, err)
+		}
 		return 0, fmt.Errorf("%w: %v", ErrDead, err)
 	}
 	io.Copy(io.Discard, io.LimitReader(resp.Body, 64*1024))

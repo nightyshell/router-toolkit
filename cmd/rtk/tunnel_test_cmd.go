@@ -11,11 +11,14 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
+	"github.com/OWNER/router-toolkit/internal/apps"
 	"github.com/OWNER/router-toolkit/internal/core"
 	"github.com/OWNER/router-toolkit/internal/tunnel"
+	"github.com/OWNER/router-toolkit/internal/webproxy"
 )
 
 // cmdTunnelTest: rtk remote tunnel-test [провайдер|all]. Поднимает встроенную тестовую страницу на
@@ -79,7 +82,7 @@ func cmdTunnelTest(ctx context.Context, env *core.Env, a []string) error {
 }
 
 func fetchToken(ctx context.Context, url string) (string, int, error) {
-	hc := &http.Client{Timeout: 20 * time.Second}
+	hc := tunnel.Client()
 	var lastErr error
 	for i := 0; i < 5; i++ {
 		if i > 0 {
@@ -101,4 +104,58 @@ func fetchToken(ctx context.Context, url string) (string, int, error) {
 		return string(b), resp.StatusCode, nil
 	}
 	return "", 0, lastErr
+}
+
+// cmdWebTest: rtk remote web-test <приложение|порт> <провайдер> [секунд] — то же, что «Открыть доступ»
+// (поиск рабочего адреса, прокси с ключом, туннель, проверка снаружи), но на заданный провайдер и с
+// остановкой через N секунд (по умолчанию 90): время, чтобы открыть ссылку снаружи.
+func cmdWebTest(ctx context.Context, env *core.Env, a []string) error {
+	if len(a) < 2 {
+		return errors.New("использование: web-test <приложение|порт> <провайдер> [секунд]")
+	}
+	port, err := strconv.Atoi(a[0])
+	if err != nil {
+		app, ok := apps.Get(a[0])
+		if !ok {
+			return fmt.Errorf("неизвестное приложение %q", a[0])
+		}
+		port = app.ActualPort()
+	}
+	p, ok := tunnel.Find(a[1])
+	if !ok {
+		return fmt.Errorf("неизвестный провайдер %q (есть: %s)", a[1], strings.Join(tunnel.IDs(), ", "))
+	}
+	secs := 90
+	if len(a) > 2 {
+		if n, err := strconv.Atoi(a[2]); err == nil && n > 0 {
+			secs = n
+		}
+	}
+	target, err := webproxy.FindTarget(ctx, port)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintln(env.Out, "рабочий адрес приложения:", target)
+	px, err := webproxy.Start(target, webproxy.RandomKey())
+	if err != nil {
+		return err
+	}
+	defer px.Close()
+	ss, err := tunnel.Start(ctx, p, px.Port, 60*time.Second)
+	if err != nil {
+		return err
+	}
+	defer ss.Stop()
+	fmt.Fprintf(env.Out, "адрес: %s (за %s)\n", ss.URL, ss.Took.Round(100*time.Millisecond))
+	t0 := time.Now()
+	verified, err := tunnel.WaitReachable(ctx, ss, 45*time.Second)
+	fmt.Fprintf(env.Out, "проверка снаружи: verified=%v err=%v (за %s)\n", verified, err, time.Since(t0).Round(100*time.Millisecond))
+	fmt.Fprintf(env.Out, "ССЫЛКА: %s\n", px.AccessURL(ss.URL))
+	fmt.Fprintf(env.Out, "держу %d с\n", secs)
+	select {
+	case <-time.After(time.Duration(secs) * time.Second):
+	case <-ctx.Done():
+	}
+	fmt.Fprintln(env.Out, "закрыто")
+	return nil
 }

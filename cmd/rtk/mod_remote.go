@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/netip"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -19,6 +20,7 @@ import (
 	"github.com/OWNER/router-toolkit/internal/ipcheck"
 	"github.com/OWNER/router-toolkit/internal/remote"
 	"github.com/OWNER/router-toolkit/internal/tunnel"
+	"github.com/OWNER/router-toolkit/internal/webproxy"
 )
 
 type remoteMod struct{}
@@ -30,6 +32,7 @@ func (remoteMod) Name() string { return "remote" }
 var (
 	tunMu    sync.Mutex
 	sessions = map[string]*tunnel.Session{} // app -> session (живут в процессе демона)
+	proxies  = map[string]*webproxy.Proxy{} // app -> прокси перед веб-приложением (туннель смотрит на него)
 )
 
 func (remoteMod) Commands() []core.Command {
@@ -39,6 +42,7 @@ func (remoteMod) Commands() []core.Command {
 		{Name: "close", Label: "Закрыть доступ", Help: "close <app>", TG: true, Menu: "🔓 Удалённый доступ", Run: cmdClose},
 		{Name: "status", Label: "Открытые доступы", Help: "открытые доступы", TG: true, Menu: "🔓 Удалённый доступ", Run: cmdRemoteStatus},
 		{Name: "tunnel-test", Help: "tunnel-test [провайдер|all]: поднять тестовый туннель к встроенной странице, проверить снаружи и закрыть", Run: cmdTunnelTest},
+		{Name: "web-test", Help: "web-test <приложение|порт> <провайдер> [секунд]: открыть веб-интерфейс через прокси и туннель на время проверки", Run: cmdWebTest},
 		{Name: "fw-apply", Help: "восстановить правила (вызывается ndm-хуком netfilter.d)", Run: cmdFWApply},
 	}
 }
@@ -67,9 +71,8 @@ func (remoteMod) Start(ctx context.Context, env *core.Env) error {
 		tunMu.Lock()
 		for app, ss := range sessions {
 			if exp, ok := tunExpiry[app]; ok && time.Now().After(exp) {
-				ss.Stop()
-				delete(sessions, app)
-				delete(tunFails, app)
+				_ = ss
+				dropApp(app)
 				log.Printf("туннель %s закрыт по TTL", app)
 			}
 		}
@@ -110,7 +113,7 @@ func watchTunnels(ctx context.Context, env *core.Env) {
 			continue
 		}
 		ss.Stop()
-		nss, p, err := startTunnel(ctx, env, ss.Port, log.Writer())
+		nss, p, _, err := startTunnel(ctx, env, ss.Port, log.Writer())
 		tunMu.Lock()
 		if cur := sessions[app]; cur != ss { // доступ закрыли/переоткрыли, пока перезапускали
 			tunMu.Unlock()
@@ -121,7 +124,7 @@ func watchTunnels(ctx context.Context, env *core.Env) {
 		}
 		delete(tunFails, app)
 		if err != nil {
-			delete(sessions, app)
+			dropApp(app)
 			log.Printf("туннель %s умер и не перезапустился: %v", app, err)
 		} else {
 			sessions[app] = nss
@@ -135,10 +138,27 @@ func watchTunnels(ctx context.Context, env *core.Env) {
 func stopTunnels() {
 	tunMu.Lock()
 	defer tunMu.Unlock()
-	for app, ss := range sessions {
-		ss.Stop()
-		delete(sessions, app)
+	for app := range sessions {
+		dropApp(app)
 	}
+}
+
+// dropApp останавливает туннель и прокси приложения (вызывать под tunMu).
+func dropApp(app string) {
+	if ss := sessions[app]; ss != nil {
+		ss.Stop()
+	}
+	if px := proxies[app]; px != nil {
+		px.Close()
+	}
+	delete(sessions, app)
+	delete(proxies, app)
+	delete(tunFails, app)
+}
+
+// accessURL — ссылка для пользователя: адрес туннеля плюс ключ доступа (если прокси с ключом).
+func accessURL(app string, ss *tunnel.Session) string {
+	return proxies[app].AccessURL(ss.URL)
 }
 
 var (
@@ -228,21 +248,41 @@ func cmdOpen(ctx context.Context, env *core.Env, a []string) error {
 	if app.Proto != "http" {
 		return errors.New("серый IP: SSH через HTTP-туннель пока не поддержан (план: TCP-режим pinggy/localhost.run или ttyd)")
 	}
-	ss, p, err := startTunnel(ctx, env, port, env.Out)
+	// Туннель смотрит не на приложение, а на небольшой прокси: веб-интерфейс Keenetic отвечает 403 на
+	// 127.0.0.1 (нужен адрес домашней сети), а перед открытым в интернет интерфейсом нужен ключ доступа.
+	target, err := webproxy.FindTarget(ctx, port)
 	if err != nil {
 		return err
 	}
+	key := ""
+	if env.Cfg.Bool("remote.gate", true) {
+		key = webproxy.RandomKey()
+	}
+	px, err := webproxy.Start(target, key)
+	if err != nil {
+		return err
+	}
+	ss, p, note, err := startTunnel(ctx, env, px.Port, env.Out)
+	if err != nil {
+		px.Close()
+		return err
+	}
 	tunMu.Lock()
-	if old := sessions[app.ID]; old != nil {
-		old.Stop()
-	}
-	sessions[app.ID], tunExpiry[app.ID] = ss, time.Now().Add(ttl)
-	delete(tunFails, app.ID)
+	dropApp(app.ID)
+	sessions[app.ID], proxies[app.ID], tunExpiry[app.ID] = ss, px, time.Now().Add(ttl)
+	link := accessURL(app.ID, ss)
 	tunMu.Unlock()
-	fmt.Fprintf(env.Out, "Туннель %s: %s → 127.0.0.1:%d (поднялся за %s; ограничения: %s)\n", p.ID, ss.URL, port, ss.Took.Round(time.Second), p.Limits)
-	if p.Hint != "" {
-		fmt.Fprintln(env.Out, p.Hint)
+	fmt.Fprintf(env.Out, "✅ Доступ открыт до %s (способ: %s, поднялся за %s)\n\n%s\n\n", time.Now().Add(ttl).Format("15:04"), p.ID, ss.Took.Round(time.Second), link)
+	if note != "" {
+		fmt.Fprintln(env.Out, note)
 	}
+	if key != "" {
+		fmt.Fprintln(env.Out, "🔑 В ссылке — одноразовый ключ: без него адрес ничего не покажет, так что случайный посетитель дальше заглушки не попадёт. "+
+			"Откройте ссылку целиком один раз — браузер запомнит ключ. Не пересылайте её. Сам веб-интерфейс всё равно просит ваш логин и пароль.")
+	} else {
+		fmt.Fprintln(env.Out, "⚠️ Ключ доступа выключен (remote.gate = false): адрес открыт всем, кто его знает. Защищает только пароль приложения.")
+	}
+	fmt.Fprintf(env.Out, "Ограничения способа: %s\n", p.Limits)
 	return nil
 }
 
@@ -251,57 +291,42 @@ func tunnelOrder(env *core.Env) []string {
 	return env.Cfg.List("tunnel.providers", tunnel.IDs())
 }
 
-// startTunnel перебирает провайдеров, пока один не даст адрес, который отвечает снаружи.
-// «Мёртвый» туннель (Cloudflare 530 — типично при блокировке ТСПУ) останавливается, пробуем следующий.
-func startTunnel(ctx context.Context, env *core.Env, port int, out io.Writer) (*tunnel.Session, tunnel.Provider, error) {
-	var errs []string
+// startTunnel перебирает способы, пока один не даст адрес, который открывается снаружи.
+// Адрес проверяем до 45 с своим резолвером (DNS нового имени появляется не сразу). Если Cloudflare сам
+// сообщает, что соединение установлено (/ready), а имя пока не видно — считаем туннель рабочим и говорим об этом мягко.
+func startTunnel(ctx context.Context, env *core.Env, port int, out io.Writer) (ss *tunnel.Session, p tunnel.Provider, note string, err error) {
+	var tried []string
 	for _, id := range tunnelOrder(env) {
-		p, ok := tunnel.Find(id)
+		pr, ok := tunnel.Find(id)
 		if !ok {
 			continue
 		}
-		ss, err := tunnel.Start(ctx, p, port, 60*time.Second)
-		if err == nil {
-			err = probeTunnel(ctx, ss)
-			if err != nil {
-				ss.Stop()
-				if p.Hint != "" {
-					err = fmt.Errorf("%w. %s", err, p.Hint)
-				}
+		s, e := tunnel.Start(ctx, pr, port, 60*time.Second)
+		if e == nil {
+			var verified bool
+			verified, e = tunnel.WaitReachable(ctx, s, 45*time.Second)
+			if e == nil && !verified {
+				note = "ℹ️ Адрес только что создан и ещё не везде виден — если страница сразу не открывается, подождите минуту и обновите её."
+			}
+			if e != nil {
+				s.Stop()
 			}
 		}
-		if err != nil {
-			errs = append(errs, err.Error())
-			fmt.Fprintln(out, "✗", err)
+		if e != nil {
+			why := tunnel.Short(e)
+			if pr.Hint != "" && strings.Contains(why, "Cloudflare") {
+				why += ". " + pr.Hint
+			}
+			tried = append(tried, id)
+			fmt.Fprintf(out, "↪ Способ «%s» не подошёл: %s. Пробую следующий…\n", id, why)
 			continue
 		}
-		return ss, p, nil
+		return s, pr, note, nil
 	}
-	if len(errs) == 0 {
-		return nil, tunnel.Provider{}, errors.New("нет ни одного провайдера туннелей (tunnel.providers)")
+	if len(tried) == 0 {
+		return nil, tunnel.Provider{}, "", errors.New("нет ни одного способа открыть доступ (tunnel.providers)")
 	}
-	return nil, tunnel.Provider{}, errors.New("ни один туннель не поднялся")
-}
-
-// probeTunnel: несколько попыток — DNS нового имени и маршрут у сервиса появляются не мгновенно.
-func probeTunnel(ctx context.Context, ss *tunnel.Session) error {
-	var err error
-	for i := 0; i < 4; i++ {
-		if i > 0 {
-			select {
-			case <-ctx.Done():
-				return ctx.Err()
-			case <-time.After(5 * time.Second):
-			}
-		}
-		pctx, cancel := context.WithTimeout(ctx, 20*time.Second)
-		_, err = tunnel.Probe(pctx, nil, ss.URL)
-		cancel()
-		if err == nil {
-			return nil
-		}
-	}
-	return fmt.Errorf("%s: %s — %w", ss.Provider, ss.URL, err)
+	return nil, tunnel.Provider{}, "", errors.New("не получилось открыть доступ ни одним способом (" + strings.Join(tried, ", ") + "). Попробуйте позже или проверьте интернет на роутере")
 }
 
 func ipAddrFromCfg(ctx context.Context, env *core.Env) netip.Addr {
@@ -329,10 +354,7 @@ func cmdClose(ctx context.Context, env *core.Env, a []string) error {
 	s.Save()
 	remote.FWApply(s, wanIf(ctx, env), env.Out)
 	tunMu.Lock()
-	if ss := sessions[a[0]]; ss != nil {
-		ss.Stop()
-		delete(sessions, a[0])
-	}
+	dropApp(a[0])
 	tunMu.Unlock()
 	fmt.Fprintln(env.Out, "закрыто:", a[0])
 	return nil
@@ -345,7 +367,7 @@ func cmdRemoteStatus(ctx context.Context, env *core.Env, _ []string) error {
 	tunMu.Lock()
 	defer tunMu.Unlock()
 	for app, ss := range sessions {
-		fmt.Fprintf(env.Out, "туннель %s %s %s до %s\n", app, ss.Provider, ss.URL, tunExpiry[app].Format("15:04"))
+		fmt.Fprintf(env.Out, "туннель %s %s %s до %s\n", app, ss.Provider, accessURL(app, ss), tunExpiry[app].Format("15:04"))
 	}
 	return nil
 }
