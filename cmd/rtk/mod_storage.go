@@ -3,6 +3,8 @@
 package main
 
 import (
+	"github.com/nightyshell/router-toolkit/internal/menu"
+
 	"context"
 	"errors"
 	"fmt"
@@ -21,9 +23,9 @@ func (storageMod) Start(context.Context, *core.Env) error { return nil }
 
 func (storageMod) Commands() []core.Command {
 	return []core.Command{
-		{Name: "list", Label: "Диски и свободное место", Help: "диски, разделы, свободное место", TG: true, Menu: "💾 Флешка", Run: cmdStorageList},
-		{Name: "diag", Label: "Проверить флешку", Help: "диагностика флешки: ФС, журнал ядра, выравнивание, USB", TG: true, Menu: "💾 Флешка", Run: cmdStorageDiag},
-		{Name: "doctor", Label: "Мастер: исправить флешку", Help: "мастер: что вижу → варианты → выполнить (с подтверждением)", TG: true, Menu: "💾 Флешка", Run: cmdStorageDoctor},
+		{Name: "list", Label: "Диски и свободное место", Help: "диски, разделы, свободное место", TG: true, Menu: menu.Storage, Run: cmdStorageList},
+		{Name: "diag", Label: "Проверить флешку", Help: "диагностика флешки: ФС, журнал ядра, выравнивание, USB", TG: true, Menu: menu.Storage, Run: cmdStorageDiag},
+		{Name: "doctor", Label: "Мастер: исправить флешку", Help: "мастер: что вижу → варианты → выполнить (с подтверждением)", TG: true, Menu: menu.Storage, Run: cmdStorageDoctor},
 		{Name: "test", Help: "тест записи/чтения: test <точка монтирования> [МБ]", TG: true, Run: func(ctx context.Context, env *core.Env, a []string) error {
 			if len(a) == 0 {
 				return errors.New("укажите каталог на флешке")

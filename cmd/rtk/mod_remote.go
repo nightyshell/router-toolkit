@@ -3,6 +3,8 @@
 package main
 
 import (
+	"github.com/nightyshell/router-toolkit/internal/menu"
+
 	"context"
 	"errors"
 	"fmt"
@@ -32,10 +34,10 @@ func (remoteMod) Name() string { return "remote" }
 
 func (remoteMod) Commands() []core.Command {
 	return []core.Command{
-		{Name: "apps", Label: "Веб-приложения", Help: "известные веб-приложения и что из них запущено", TG: true, Menu: "🔓 Удалённый доступ", Run: cmdApps},
-		{Name: "open", Label: "Открыть доступ", Help: "open <app> [часы] [источник-CIDR]: белый IP — порт на WAN, серый — туннель", TG: true, Menu: "🔓 Удалённый доступ", Admin: true, Run: cmdOpen},
-		{Name: "close", Label: "Закрыть доступ", Help: "close <app>", TG: true, Menu: "🔓 Удалённый доступ", Run: cmdClose},
-		{Name: "status", Label: "Открытые доступы", Help: "открытые доступы", TG: true, Menu: "🔓 Удалённый доступ", Run: cmdRemoteStatus},
+		{Name: "apps", Label: "Веб-приложения", Help: "известные веб-приложения и что из них запущено", TG: true, Menu: menu.Remote, Run: cmdApps},
+		{Name: "open", Label: "Открыть доступ", Help: "open <app> [часы] [источник-CIDR]: белый IP — порт на WAN, серый — туннель", TG: true, Menu: menu.Remote, Admin: true, Run: cmdOpen},
+		{Name: "close", Label: "Закрыть доступ", Help: "close <app>", TG: true, Menu: menu.Remote, Run: cmdClose},
+		{Name: "status", Label: "Открытые доступы", Help: "открытые доступы", TG: true, Menu: menu.Remote, Run: cmdRemoteStatus},
 		{Name: "tunnel-test", Help: "tunnel-test [провайдер|all]: поднять тестовый туннель к встроенной странице, проверить снаружи и закрыть", Run: cmdTunnelTest},
 		{Name: "access-test", Help: "access-test <приложение|порт> [секунд]: открыть доступ как кнопка «Открыть доступ» (все туннели сразу), показать ссылки и память, закрыть", Run: cmdAccessTest},
 		{Name: "web-test", Help: "web-test <приложение|порт> <провайдер> [секунд]: открыть веб-интерфейс через прокси и туннель на время проверки", Run: cmdWebTest},

@@ -3,6 +3,8 @@
 package main
 
 import (
+	"github.com/nightyshell/router-toolkit/internal/menu"
+
 	"context"
 	"fmt"
 	"net/netip"
@@ -24,9 +26,9 @@ func (netMod) Start(context.Context, *core.Env) error { return nil }
 
 func (netMod) Commands() []core.Command {
 	return []core.Command{
-		{Name: "ip", Label: "Белый или серый IP", Help: "белый или серый IP", TG: true, Menu: "🌐 Интернет", Run: cmdIP},
-		{Name: "tg", Label: "Проверить Telegram", Help: "доступ к Telegram по всем маршрутам", TG: true, Menu: "🌐 Интернет", Run: cmdTG},
-		{Name: "tgcidr", Label: "Подсети Telegram", Help: "проверка подсетей Telegram (cidr.txt) по маршруту", TG: true, Menu: "🛠 Для опытных", Run: cmdTGCIDR},
+		{Name: "ip", Label: "Белый или серый IP", Help: "белый или серый IP", TG: true, Menu: menu.Net, Run: cmdIP},
+		{Name: "tg", Label: "Проверить Telegram", Help: "доступ к Telegram по всем маршрутам", TG: true, Menu: menu.Net, Run: cmdTG},
+		{Name: "tgcidr", Label: "Подсети Telegram", Help: "проверка подсетей Telegram (cidr.txt) по маршруту", TG: true, Menu: menu.Net, Run: cmdTGCIDR},
 		{Name: "ifaces", Label: "Интерфейсы (текст)", Help: "интерфейсы NDMS (RCI)", TG: true, Run: cmdIfaces},
 	}
 }

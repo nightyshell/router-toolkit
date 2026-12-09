@@ -1,6 +1,8 @@
 package tgbot
 
 import (
+	"github.com/nightyshell/router-toolkit/internal/menu"
+
 	"bytes"
 	"context"
 	"fmt"
@@ -15,7 +17,7 @@ import (
 // Все тексты — человеческие: без команд CLI и служебных пометок.
 
 func menuBack(sec string) []button {
-	return []button{{"◀ Назад", "m:" + sec}, {"⬅️ Меню", "home:"}}
+	return []button{{"◀️ Назад", "m:" + sec}, {"⬅️ Меню", "home:"}}
 }
 
 func iconUp(up bool) string {
@@ -61,7 +63,7 @@ func (b *Bot) wizardMore(ctx context.Context, chat, msg int64, step, arg string)
 
 // ---------- интерфейсы ----------
 
-const advSection = "🛠 Для опытных"
+const advSection = menu.Net
 
 func (b *Bot) ifaceStart(ctx context.Context, chat, msg int64, up bool) {
 	if b.Hooks.Ifaces == nil || b.Hooks.IfaceSet == nil {
@@ -195,7 +197,7 @@ func capFirst(s string) string {
 
 // ---------- пакеты ----------
 
-const appsSection = "📦 Приложения"
+const appsSection = menu.Apps
 
 func (b *Bot) pkgAsk(ctx context.Context, chat, msg int64, install bool) {
 	st := b.state(chat)

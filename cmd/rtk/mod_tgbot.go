@@ -60,8 +60,10 @@ func newBot(ctx context.Context, env *core.Env) (*tgbot.Bot, error) {
 	}
 	b := &tgbot.Bot{Token: tok, Allowed: allowed, Routes: tgRoutes(ctx, env), Env: env}
 	b.Status = func(c context.Context) string { return statusText(c, env, b.Route()) }
-	SetBotEditor(b.EditMessage)
-	setDebugBot(b.EditMessage, func(t string) map[int64]int64 {
+	SetBotEditor(func(chat, msg int64, text string, btns [][][2]string) { b.EditDetached(chat, msg, text, btns, false) })
+	setDebugBot(func(chat, msg int64, text string, btns [][][2]string) int64 {
+		return b.EditDetached(chat, msg, text, btns, true)
+	}, func(t string) map[int64]int64 {
 		ids, err := b.NotifyMsgs(context.Background(), t)
 		if err != nil {
 			log.Printf("отладка: уведомление о входе не доставлено: %v", err)

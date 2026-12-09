@@ -73,7 +73,7 @@ func TestOneLiveMenu(t *testing.T) {
 		t.Fatal("текст породил новое сообщение")
 	}
 	e, _ := m.last("editMessageText")
-	if e.Form["message_id"] != itoa(second) || !strings.Contains(e.Form["text"], "Я понимаю кнопки") || !strings.Contains(e.Form["reply_markup"], "status:") {
+	if e.Form["message_id"] != itoa(second) || !strings.Contains(e.Form["text"], "Я понимаю кнопки") || !strings.Contains(e.Form["reply_markup"], "m:📊 Статус") {
 		t.Fatalf("подсказка в меню: %v", e.Form)
 	}
 	found := false

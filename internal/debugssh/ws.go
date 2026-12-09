@@ -281,6 +281,12 @@ func (c *wsConn) Close() error {
 
 // ---------- клиент ----------
 
+// WSDial — прямое TCP-соединение клиента WebSocket (на роутере подменяется резолвером с DoH-запасом).
+var WSDial = func(ctx context.Context, addr string) (net.Conn, error) {
+	d := &net.Dialer{Timeout: 20 * time.Second, KeepAlive: 30 * time.Second}
+	return d.DialContext(ctx, "tcp", addr)
+}
+
 // DialWS — WebSocket-соединение к адресу https://… (или http://, wss://, ws://). Учитывает HTTPS_PROXY/HTTP_PROXY/NO_PROXY.
 func DialWS(ctx context.Context, raw string) (net.Conn, error) {
 	u, err := url.Parse(strings.TrimSpace(raw))
@@ -345,7 +351,7 @@ func DialWS(ctx context.Context, raw string) (net.Conn, error) {
 			return nil, fmt.Errorf("прокси ответил %s", resp.Status)
 		}
 		c.SetDeadline(time.Time{})
-	} else if c, err = d.DialContext(ctx, "tcp", addr); err != nil {
+	} else if c, err = WSDial(ctx, addr); err != nil {
 		return nil, err
 	}
 	if secure {
@@ -406,6 +412,31 @@ func Pipe(conn net.Conn, in io.Reader, out io.Writer) error {
 	err := <-done
 	conn.Close()
 	return err
+}
+
+// ProbeWS — честная проверка HTTPS-маршрута: настоящий WebSocket на секретный путь и баннер SSH встроенного сервера.
+func ProbeWS(ctx context.Context, u string) error {
+	c, err := DialWS(ctx, u)
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	if dl, ok := ctx.Deadline(); ok {
+		c.SetDeadline(dl)
+	}
+	buf := make([]byte, 0, 64)
+	tmp := make([]byte, 64)
+	for len(buf) < 8 {
+		n, err := c.Read(tmp)
+		buf = append(buf, tmp[:n]...)
+		if err != nil {
+			break
+		}
+	}
+	if !strings.HasPrefix(string(buf), "SSH-2.0-") {
+		return fmt.Errorf("по WebSocket нет баннера SSH")
+	}
+	return nil
 }
 
 // ProbeHTTPS — снаружи открыть адрес /ws/<токен> и проверить маркер (живость HTTPS-маршрута).

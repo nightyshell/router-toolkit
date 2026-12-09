@@ -35,7 +35,7 @@ func TestDebugAccessFlow(t *testing.T) {
 	b.Hooks.DebugOpen = func(chat, msg int64, hours int) error { open, hoursGot = true, hours; return nil }
 	b.Hooks.DebugAct = func(chat, msg int64, act string) { acts = append(acts, act) }
 
-	b.dispatch(ctx, cb(10, 101, "m:⚙️ Обслуживание"))
+	b.dispatch(ctx, cb(10, 101, "m:👤 Пользователи и доступ"))
 	c, _ := m.last("editMessageText")
 	if !strings.Contains(c.Form["reply_markup"], "Доступ для отладки") || !strings.Contains(c.Form["reply_markup"], "w:xk:") {
 		t.Fatalf("нет кнопок отладки: %s", c.Form["reply_markup"])

@@ -35,6 +35,12 @@ func TestSSHOverWebSocket(t *testing.T) {
 	if err := ProbeHTTPS(context.Background(), http.DefaultClient, base+"/ws/"+tok); err != nil {
 		t.Fatal(err)
 	}
+	if err := ProbeWS(context.Background(), base+"/ws/"+tok); err != nil {
+		t.Fatalf("ProbeWS: %v", err)
+	}
+	if err := ProbeWS(context.Background(), base+"/ws/wrong"); err == nil {
+		t.Fatal("ProbeWS прошёл по неверному токену")
+	}
 	if _, err := DialWS(context.Background(), base+"/ws/wrong"); err == nil {
 		t.Fatal("WebSocket по неверному токену")
 	}

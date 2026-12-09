@@ -16,7 +16,7 @@ func TestDebugText(t *testing.T) {
 	s := debugText(st)
 	for _, w := range []string{"ssh -p 40123 root@abc.a.free.pinggy.link", "cloudflared access ssh --hostname %h", "x-y.trycloudflare.com",
 		"SHA256:host", "/rci/parse", "AGENTS.md",
-		"ProxyCommand='/tmp/rtk debug connect https://abc.loca.lt/ws/tok123'", "releases/download/", "rtk-linux-$(uname -m", "✅ loca.lt (HTTPS)", "SSH поверх HTTPS"} {
+		"ProxyCommand='/tmp/rtk debug connect https://abc.loca.lt/ws/tok123'", "releases/download/", "rtk-linux-$(uname -m", "✅ loca.lt (HTTPS)", "Через HTTPS"} {
 		if !strings.Contains(s, w) {
 			t.Errorf("нет %q в:\n%s", w, s)
 		}
@@ -42,7 +42,7 @@ func TestDebugTextFitsTelegram(t *testing.T) {
 	st.Addrs = append(st.Addrs, debugAddr{Name: "pinggy", Host: "xnblm-1-2-3-4.run.pinggy-free.link", Port: 32853},
 		debugAddr{Name: "cloudflared", Host: "alert-discount-fate-actors.trycloudflare.com"}, debugAddr{Name: "bore.pub", Host: "bore.pub", Port: 41234})
 	s := debugText(st)
-	if n := len([]rune(s)); n > debugMaxText || !strings.Contains(s, "/rci/parse") || strings.Count(s, "debug connect") != 5 {
+	if n := len([]rune(s)); n > debugMaxText || !strings.Contains(s, "/rci/parse") || strings.Count(s, "debug connect") != 5 || strings.Count(s, "curl ") != 1 {
 		t.Fatalf("длина %d:\n%s", n, s)
 	}
 }
@@ -68,5 +68,15 @@ func TestDebugLoginNotesAggregate(t *testing.T) {
 	debugOnLogin("root", "SHA256:aaa", "x")
 	if sends != 3 {
 		t.Fatalf("после 30 минут: sends=%d", sends)
+	}
+}
+
+func TestDebugTextCollapsesFailures(t *testing.T) {
+	st := debugState{Open: true, Pending: []string{"❌ bore.pub (TCP): сервис недоступен — повторю позже", "❌ cloudflared (HTTPS): x — повторю позже", "⏳ pinggy (TCP): поднимается…"},
+		Addrs: []debugAddr{{Name: "https-cloudpub", URL: "https://a.cloudpub.ru/ws/t"}}}
+	s := debugText(st)
+	if !strings.Contains(s, "❌ Не поднялись (повторяю): bore.pub (TCP), cloudflared (HTTPS)") || !strings.Contains(s, "⏳ Поднимаются: pinggy (TCP)") ||
+		strings.Contains(s, "сервис недоступен") {
+		t.Fatal(s)
 	}
 }

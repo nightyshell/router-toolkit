@@ -1,6 +1,8 @@
 package main
 
 import (
+	"github.com/nightyshell/router-toolkit/internal/menu"
+
 	"strings"
 	"testing"
 
@@ -34,7 +36,13 @@ func TestConfirmTextsHuman(t *testing.T) {
 }
 
 func TestMenuSectionsKnown(t *testing.T) {
-	allowed := map[string]bool{"🌐 Интернет": true, "🔓 Удалённый доступ": true, "💾 Флешка": true, "📦 Приложения": true, "⚙️ Обслуживание": true, "🛠 Для опытных": true}
+	allowed := map[string]bool{}
+	for _, b := range menu.Blocks {
+		allowed[b] = true
+		for _, c := range menu.Children[b] {
+			allowed[c] = true
+		}
+	}
 	for _, m := range core.Modules() {
 		for _, c := range m.Commands() {
 			if c.TG && c.Menu != "" && !allowed[c.Menu] {

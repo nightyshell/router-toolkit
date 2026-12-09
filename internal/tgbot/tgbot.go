@@ -6,6 +6,8 @@
 package tgbot
 
 import (
+	"github.com/nightyshell/router-toolkit/internal/menu"
+
 	"bytes"
 	"context"
 	"crypto/rand"
@@ -334,7 +336,7 @@ func (b *Bot) statusText(ctx context.Context) string {
 }
 
 func (b *Bot) sendStatus(ctx context.Context, chat, msg int64) {
-	rows := [][]button{{{"🔄 Обновить", "status:"}}, {{"⬅️ Меню", "home:"}}}
+	rows := [][]button{{{"🔄 Обновить", "status:"}}, menuBack(menu.Status)}
 	if b.Hooks.StatusCard != nil {
 		b.async(ctx, chat, msg, "⏳ Собираю данные…", func(c context.Context, _ *bytes.Buffer) (string, [][]button, bool, error) {
 			return b.Hooks.StatusCard(c), rows, true, nil
@@ -498,6 +500,41 @@ func (s *tgScreen) Ref() (int64, int64) {
 	s.b.mu.Lock()
 	defer s.b.mu.Unlock()
 	return s.chat, s.ui.msg
+}
+
+// EditDetached — фоновая правка сообщения бота (сообщение сессии доступа, доступ к приложению): НЕ делает его
+// «живым» меню и не шлёт копию при ошибке. Если сообщения больше нет (удалено, слишком старое для правки) и
+// resend=true — отправляет одно новое и возвращает его id (вызывающий обязан запомнить id). Иначе возвращает msg.
+func (b *Bot) EditDetached(chat, msg int64, text string, buttons [][][2]string, resend bool) int64 {
+	var rows [][]button
+	for _, r := range buttons {
+		var row []button
+		for _, x := range r {
+			row = append(row, button{x[0], x[1]})
+		}
+		rows = append(rows, row)
+	}
+	ctx := context.Background()
+	if msg > 0 {
+		v := url.Values{"chat_id": {strconv.FormatInt(chat, 10)}, "message_id": {strconv.FormatInt(msg, 10)},
+			"text": {prepText(text)}, "reply_markup": {markup(rows)}}
+		err := b.api(ctx, "editMessageText", v, nil)
+		if err == nil || strings.Contains(err.Error(), "not modified") {
+			return msg
+		}
+		log.Printf("tg editMessageText (фон): %v", err)
+		gone := strings.Contains(err.Error(), "not found") || strings.Contains(err.Error(), "can't be edited")
+		if !gone || !resend {
+			return msg
+		}
+	}
+	if !resend {
+		return msg
+	}
+	if id := b.sendNew(ctx, chat, text, rows); id > 0 {
+		return id
+	}
+	return msg
 }
 
 // EditMessage меняет текст и кнопки сообщения бота по его id (для фоновых обновлений и восстановления после перезапуска).

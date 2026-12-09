@@ -175,12 +175,12 @@ func registerFake() {
 		return core.Command{Name: name, Label: label, Help: label + " [cli-doc]", TG: true, Menu: menu, Admin: admin, Run: run}
 	}
 	core.Register(fakeMod{"router", []core.Command{
-		c("version", "Модель и версия", "⚙️ Обслуживание", out("model"), false),
-		{Name: "rawget", Label: "Сырой ответ RCI", Help: "rawget show/<путь>", TG: true, Menu: "🛠 Для опытных", Run: func(_ context.Context, env *core.Env, a []string) error {
+		c("version", "Модель и версия", "⚙️ Управление", out("model"), false),
+		{Name: "rawget", Label: "Сырой ответ RCI", Help: "rawget show/<путь>", TG: true, Menu: "🩺 Диагностика", Run: func(_ context.Context, env *core.Env, a []string) error {
 			fmt.Fprintf(env.Out, "RAW %v", a)
 			return nil
 		}, Input: &core.Input{Prompt: "Пришлите путь, например show/ip/hotspot", Quick: []string{"show/ip/hotspot", "show/interface"}}},
-		{Name: "fancy", Label: "Красивый вывод", Help: "fancy", TG: true, Menu: "🛠 Для опытных", Raw: true, Run: func(_ context.Context, env *core.Env, a []string) error {
+		{Name: "fancy", Label: "Красивый вывод", Help: "fancy", TG: true, Menu: "🩺 Диагностика", Raw: true, Run: func(_ context.Context, env *core.Env, a []string) error {
 			if hasFlag(a, "--raw") {
 				fmt.Fprint(env.Out, "{raw}")
 				return nil
@@ -190,13 +190,13 @@ func registerFake() {
 			fmt.Fprint(env.Out, "<b>Карточка</b> &lt;ok&gt;")
 			return nil
 		}},
-		c("log", "Системный журнал", "🛠 Для опытных", out(bigText(300)), false),
+		c("log", "Системный журнал", "🩺 Диагностика", out(bigText(300)), false),
 		c("components", "Компоненты и обновления", "📦 Приложения", out(bigText(120)), false),
-		c("clients", "Устройства в сети", "🛠 Для опытных", out(bigText(80)), false),
-		c("ifaces", "Интерфейсы", "🛠 Для опытных", out("ifaces"), false),
-		c("wifi", "Wi-Fi клиенты", "🛠 Для опытных", out("wifi"), false),
-		c("nat", "NAT и проброс портов", "🛠 Для опытных", out("nat"), false),
-		c("usb", "USB-устройства", "💾 Флешка", out("usb"), false),
+		c("clients", "Устройства в сети", "🩺 Диагностика", out(bigText(80)), false),
+		c("ifaces", "Интерфейсы", "🩺 Диагностика", out("ifaces"), false),
+		c("wifi", "Wi-Fi клиенты", "🩺 Диагностика", out("wifi"), false),
+		c("nat", "NAT и проброс портов", "🩺 Диагностика", out("nat"), false),
+		c("usb", "USB-устройства", "💾 Накопители и USB", out("usb"), false),
 	}})
 	core.Register(fakeMod{"remote", []core.Command{
 		c("open", "Открыть доступ", "🔓 Удалённый доступ", func(_ context.Context, env *core.Env, a []string) error {
@@ -209,7 +209,7 @@ func registerFake() {
 		}, false),
 		c("status", "Открытые доступы", "🔓 Удалённый доступ", out("none"), false),
 	}})
-	core.Register(fakeMod{"warp", []core.Command{c("register", "Получить профиль WARP", "🛠 Для опытных", out("warp"), true)}})
+	core.Register(fakeMod{"warp", []core.Command{c("register", "Получить профиль WARP", "🩺 Диагностика", out("warp"), true)}})
 	core.Register(fakeMod{"net", []core.Command{
 		c("ip", "Белый или серый IP", "🌐 Интернет", out("СЕРЫЙ"), false),
 		c("tg", "Доступ к Telegram", "🌐 Интернет", out("tg"), false),
@@ -303,13 +303,27 @@ func TestAllMenuSectionsLabels(t *testing.T) {
 			sections = append(sections, strings.TrimPrefix(bt.Data, "m:"))
 		}
 	}
-	if len(sections) < 6 {
+	if len(sections) < 5 {
 		t.Fatalf("разделов мало: %v", sections)
 	}
-	for _, sec := range sections {
+	seen := map[string]bool{}
+	for i := 0; i < len(sections); i++ {
+		sec := sections[i]
+		if seen[sec] {
+			continue
+		}
+		seen[sec] = true
 		b.dispatch(ctx, cb(10, 101, "m:"+sec))
 		c, _ := m.last("editMessageText")
 		bs := buttonsOf(c)
+		for _, bt := range bs { // подразделы
+			if strings.HasPrefix(bt.Data, "m:") && strings.HasSuffix(bt.Text, "›") {
+				sections = append(sections, strings.TrimPrefix(bt.Data, "m:"))
+			}
+		}
+		if !strings.Contains(c.Form["reply_markup"], "◀️ Назад") {
+			t.Errorf("%s: нет «◀️ Назад»", sec)
+		}
 		if len(bs) == 0 {
 			t.Fatalf("%s: нет кнопок", sec)
 		}

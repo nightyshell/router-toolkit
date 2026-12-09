@@ -1,6 +1,8 @@
 package tgbot
 
 import (
+	"github.com/nightyshell/router-toolkit/internal/menu"
+
 	"context"
 	"fmt"
 	"strconv"
@@ -23,7 +25,7 @@ func (b *Bot) devicesScreen(ctx context.Context, chat, msg int64, page int) {
 	if page == 0 || w.devs == nil { // первая страница и «Обновить» перечитывают список
 		list, err := b.Hooks.Devices(ctx)
 		if err != nil {
-			b.show(ctx, chat, msg, "Не удалось получить список устройств: "+err.Error(), [][]button{{{"🔄 Ещё раз", "dv:"}, {"⬅️ Меню", "home:"}}})
+			b.show(ctx, chat, msg, "Не удалось получить список устройств: "+err.Error(), [][]button{{{"🔄 Ещё раз", "dv:"}}, menuBack(menu.Home)})
 			return
 		}
 		w.devs = list
@@ -62,7 +64,7 @@ func (b *Bot) devicesScreen(ctx context.Context, chat, msg int64, page int) {
 		}
 		rows = append(rows, nav)
 	}
-	rows = append(rows, []button{{"🔄 Обновить", "dv:"}, {"⬅️ Меню", "home:"}})
+	rows = append(rows, []button{{"🔄 Обновить", "dv:"}}, menuBack(menu.Home))
 	t := fmt.Sprintf("👥 Устройства: %d в сети из %d\n\n📶 Wi-Fi  🔌 кабель  ⚪️ не в сети  ⛔️ интернет заблокирован\nНажмите на устройство — откроются действия.", online, len(w.devs))
 	if len(w.devs) == 0 {
 		t = "👥 Устройства\n\nСписок пуст."
@@ -184,7 +186,7 @@ func (b *Bot) wifiScreen(ctx context.Context, chat, msg int64) {
 	}
 	nets, err := b.Hooks.Wifi(ctx)
 	if err != nil {
-		b.show(ctx, chat, msg, "Не удалось получить список сетей: "+err.Error(), [][]button{{{"🔄 Ещё раз", "wl:"}, {"⬅️ Меню", "home:"}}})
+		b.show(ctx, chat, msg, "Не удалось получить список сетей: "+err.Error(), [][]button{{{"🔄 Ещё раз", "wl:"}}, menuBack(menu.Home)})
 		return
 	}
 	w := b.wiz(chat)
@@ -428,7 +430,7 @@ var quietPresets = []string{"", "23:00-07:00", "00:00-08:00"}
 
 func (b *Bot) notifyStep(ctx context.Context, chat, msg int64, step, arg string) {
 	if b.Hooks.Notify == nil {
-		b.show(ctx, chat, msg, "Недоступно.", [][]button{menuBack("⚙️ Обслуживание")})
+		b.show(ctx, chat, msg, "Недоступно.", [][]button{menuBack(menu.Entware)})
 		return
 	}
 	switch step {
@@ -469,6 +471,6 @@ func (b *Bot) notifyStep(ctx context.Context, chat, msg int64, step, arg string)
 		rows = append(rows, []button{{"🌙 Тихие часы: " + lbl, "w:nq:"}})
 		quiet = "\n\nВ тихие часы уведомления не отправляются (события за это время не пересылаются позже)."
 	}
-	rows = append(rows, menuBack("⚙️ Обслуживание"))
+	rows = append(rows, menuBack(menu.Entware))
 	b.show(ctx, chat, msg, "🔔 Уведомления\n\nБот пришлёт сообщение, когда это произойдёт. Нажмите, чтобы включить или выключить.\nПроверка — примерно раз в минуту."+quiet, rows)
 }

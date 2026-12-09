@@ -3,6 +3,8 @@
 package main
 
 import (
+	"github.com/nightyshell/router-toolkit/internal/menu"
+
 	"context"
 	"fmt"
 	"os"
@@ -23,7 +25,7 @@ func (sysMod) Start(context.Context, *core.Env) error { return nil }
 
 func (sysMod) Commands() []core.Command {
 	return []core.Command{
-		{Name: "info", Label: "О программе rtk", Help: "версия rtk, память, аптайм, RSS самого rtk", TG: true, Menu: "⚙️ Обслуживание", Run: func(ctx context.Context, env *core.Env, _ []string) error {
+		{Name: "info", Label: "О программе rtk", Help: "версия rtk, память, аптайм, RSS самого rtk", TG: true, Menu: menu.Entware, Run: func(ctx context.Context, env *core.Env, _ []string) error {
 			fmt.Fprint(env.Out, sysInfoText())
 			return nil
 		}},

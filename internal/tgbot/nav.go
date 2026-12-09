@@ -1,6 +1,8 @@
 package tgbot
 
 import (
+	"github.com/nightyshell/router-toolkit/internal/menu"
+
 	"context"
 	"encoding/json"
 	"fmt"
@@ -181,41 +183,28 @@ func ButtonLabel(c *core.Command) string {
 	return prefix + textx.TruncRunes(l, labelMax)
 }
 
-// Главное меню — задачи, а не внутренности RCI. Кнопка раздела показывается, если в нём есть пункты.
-type mainItem struct{ Title, Data, Section string }
-
-var mainMenu = []mainItem{
-	{"📟 Статус", "status:", ""},
-	{"👥 Устройства", "dv:", ""},
-	{"📶 Wi-Fi", "wl:", ""},
-	{"🌐 Интернет", "m:🌐 Интернет", "🌐 Интернет"},
-	{"🔓 Удалённый доступ", "m:🔓 Удалённый доступ", "🔓 Удалённый доступ"},
-	{"💾 Флешка", "m:💾 Флешка", "💾 Флешка"},
-	{"📦 Приложения", "m:📦 Приложения", "📦 Приложения"},
-	{"⚙️ Обслуживание", "m:⚙️ Обслуживание", "⚙️ Обслуживание"},
-	{"🛠 Для опытных", "m:🛠 Для опытных", "🛠 Для опытных"},
-}
-
-func (b *Bot) menuItemShown(it mainItem) bool {
-	switch it.Data {
-	case "dv:":
-		return b.Hooks.Devices != nil
-	case "wl:":
-		return b.Hooks.Wifi != nil
-	case "status:":
+// Главное меню — блоки как в веб-интерфейсе KeeneticOS (internal/menu). Блок показывается, если в нём
+// (или в его подразделах) есть пункты.
+func (b *Bot) sectionShown(sec string) bool {
+	if len(sectionItems(sec)) > 0 || b.sectionExtras(sec) > 0 {
 		return true
 	}
-	return len(sectionItems(it.Section)) > 0 || b.sectionExtras(it.Section) > 0
+	for _, c := range menu.Children[sec] {
+		if b.sectionShown(c) {
+			return true
+		}
+	}
+	return false
 }
 
 func (b *Bot) menuScreen(hint string) (string, [][]button) {
 	var rows [][]button
 	var row []button
-	for _, it := range mainMenu {
-		if !b.menuItemShown(it) {
+	for _, sec := range menu.Blocks {
+		if !b.sectionShown(sec) {
 			continue
 		}
-		row = append(row, button{it.Title, it.Data})
+		row = append(row, button{sec, "m:" + sec})
 		if len(row) == 2 {
 			rows = append(rows, row)
 			row = nil
@@ -269,16 +258,34 @@ func (b *Bot) sectionExtras(sec string) int {
 	return n
 }
 
-// extraRows — пункты раздела, которые открывают мастера бота.
-func (b *Bot) extraRows(sec string) [][]button {
+// preRows — особые пункты в начале раздела (главные экраны блока).
+func (b *Bot) preRows(sec string) [][]button {
 	var rows [][]button
 	h := b.Hooks
 	switch sec {
-	case "🔓 Удалённый доступ":
+	case menu.Status:
+		rows = append(rows, []button{{"📟 Сводка о роутере", "status:"}})
+	case menu.Home:
+		if h.Devices != nil {
+			rows = append(rows, []button{{"👥 Устройства", "dv:"}})
+		}
+		if h.Wifi != nil {
+			rows = append(rows, []button{{"📶 Wi-Fi: сети, пароль, QR", "wl:"}})
+		}
+	}
+	return rows
+}
+
+// extraRows — пункты раздела, которые открывают мастера бота (вместе с preRows).
+func (b *Bot) extraRows(sec string) [][]button {
+	rows := b.preRows(sec)
+	h := b.Hooks
+	switch sec {
+	case menu.Remote:
 		if r := b.cloudpubRow(); r != nil {
 			rows = append(rows, r)
 		}
-	case "📦 Приложения":
+	case menu.Apps:
 		if h.PkgCatalog != nil {
 			rows = append(rows, []button{{"⭐ Популярные приложения", "w:ka:"}})
 		}
@@ -288,15 +295,17 @@ func (b *Bot) extraRows(sec string) [][]button {
 		if h.PkgInstalled != nil {
 			rows = append(rows, []button{{"🗑 Удалить пакет", "w:pr:"}})
 		}
-	case "⚙️ Обслуживание":
+	case menu.Control:
 		if h.Rename != nil {
 			rows = append(rows, []button{{"✏️ Имя роутера", "rn:"}})
 		}
+	case menu.Access:
+		rows = append(rows, b.debugRows()...)
+	case menu.Entware:
 		if h.Notify != nil {
 			rows = append(rows, []button{{"🔔 Уведомления", "w:nf:"}})
 		}
-		rows = append(rows, b.debugRows()...)
-	case "🛠 Для опытных":
+	case menu.Net:
 		if h.Ifaces != nil && h.IfaceSet != nil {
 			rows = append(rows, []button{{"🔌 Включить интерфейс", "w:iu:"}, {"⛔️ Выключить интерфейс", "w:id:"}})
 		}
@@ -305,14 +314,27 @@ func (b *Bot) extraRows(sec string) [][]button {
 }
 
 func (b *Bot) sectionScreen(sec string) (string, [][]button) {
-	var rows [][]button
+	rows := b.preRows(sec)
 	for _, it := range sectionItems(sec) {
 		c := it.Cmd
 		rows = append(rows, []button{{ButtonLabel(&c), "c:" + it.Key}})
 	}
-	rows = append(rows, b.extraRows(sec)...)
-	rows = append(rows, []button{{"⬅️ Меню", "home:"}})
-	return sec, rows
+	rows = append(rows, b.extraRows(sec)[len(b.preRows(sec)):]...)
+	for _, c := range menu.Children[sec] {
+		if b.sectionShown(c) {
+			rows = append(rows, []button{{c + " ›", "m:" + c}})
+		}
+	}
+	if p := menu.Parent(sec); p != "" {
+		rows = append(rows, []button{{"◀️ Назад", "m:" + p}, {"⬅️ Меню", "home:"}})
+	} else {
+		rows = append(rows, []button{{"◀️ Назад", "home:"}})
+	}
+	title := sec
+	if p := menu.Parent(sec); p != "" {
+		title = p + " › " + sec
+	}
+	return title, rows
 }
 
 // ---- страницы ----

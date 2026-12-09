@@ -17,8 +17,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"net"
-	"net/http"
 	"net/url"
 	"os"
 	"slices"
@@ -111,7 +109,7 @@ var (
 	dbgMu     sync.Mutex
 	dbg       *debugRun
 	dbgEnv    *core.Env
-	dbgEdit   func(chat, msg int64, text string, buttons [][][2]string)
+	dbgEdit   func(chat, msg int64, text string, buttons [][][2]string) int64
 	dbgNotify func(text string) map[int64]int64
 	dbgNotEd  func(ids map[int64]int64, text string)
 	dbgLogins = map[string]*debugLoginNote{} // уведомления о входах: по ключу, на сессию
@@ -119,7 +117,7 @@ var (
 )
 
 // setDebugBot — бот (в демоне) даёт функции правки сообщения и уведомления.
-func setDebugBot(edit func(chat, msg int64, text string, buttons [][][2]string), notify func(string) map[int64]int64,
+func setDebugBot(edit func(chat, msg int64, text string, buttons [][][2]string) int64, notify func(string) map[int64]int64,
 	notifyEdit func(map[int64]int64, string)) {
 	dbgMu.Lock()
 	dbgEdit, dbgNotify, dbgNotEd = edit, notify, notifyEdit
@@ -166,6 +164,7 @@ func debugStart() error {
 		return fmt.Errorf("ключ хоста: %w", err)
 	}
 	debugssh.Dial = tunnel.DialHost // свой резолвер с DoH-запасом
+	debugssh.WSDial = tunnel.DialHost
 	srv := &debugssh.Server{HostKey: hk, KeysPath: debugKeysPath, OnLogin: debugOnLogin}
 	if _, err := srv.Listen(); err != nil {
 		return err
@@ -236,12 +235,6 @@ func debugLabel(name string) string {
 	return name
 }
 
-// debugHTTPClient — проверка HTTPS-адресов с роутера (свой резолвер с DoH-запасом).
-var debugHTTPClient = &http.Client{Timeout: 20 * time.Second, Transport: &http.Transport{
-	DialContext:         func(ctx context.Context, _, addr string) (net.Conn, error) { return tunnel.DialHost(ctx, addr) },
-	TLSHandshakeTimeout: 15 * time.Second,
-}}
-
 // bring поднимает один внешний адрес (с повторами 3 раза, потом раз в 5 минут).
 func (r *debugRun) bring(name string) {
 	for try := 0; r.ctx.Err() == nil; try++ {
@@ -294,16 +287,8 @@ func (r *debugRun) expose(name string) (*debugExp, error) {
 		if !found {
 			return nil, fmt.Errorf("нет провайдера %s", id)
 		}
-		if id == "cloudpub" { // своё имя публикации, чтобы не мешать доступу к веб-интерфейсам
-			p.Args = func(port int) []string {
-				a := cloudpub.PublishArgs(port)
-				for i := range a {
-					if a[i] == "-n" && i+1 < len(a) {
-						a[i+1] = "rtk-debug"
-					}
-				}
-				return a
-			}
+		if id == "cloudpub" { // свой клиент: свой agent_id, кеш и имя публикации (иначе два clo выбивают друг друга)
+			p.Args, p.Env, p.Prepare = cloudpub.DebugPublishArgs, cloudpub.DebugEnv, cloudpub.PrepareDebug
 		}
 		s, err := tunnel.Start(r.ctx, p, r.httpPort, 60*time.Second)
 		if err != nil {
@@ -311,7 +296,7 @@ func (r *debugRun) expose(name string) (*debugExp, error) {
 		}
 		u := strings.TrimSuffix(s.URL, "/") + "/ws/" + r.token
 		pctx, cancel := context.WithTimeout(r.ctx, 25*time.Second)
-		err = debugssh.ProbeHTTPS(pctx, debugHTTPClient, u)
+		err = debugssh.ProbeWS(pctx, u)
 		cancel()
 		if err != nil {
 			s.Stop()
@@ -372,7 +357,7 @@ func (r *debugRun) watch() {
 				pctx, cancel := context.WithTimeout(r.ctx, 20*time.Second)
 				var err error
 				if e.addr.URL != "" {
-					err = debugssh.ProbeHTTPS(pctx, debugHTTPClient, e.addr.URL)
+					err = debugssh.ProbeWS(pctx, e.addr.URL)
 				} else {
 					err = debugssh.ProbeSSH(pctx, e.addr.Host, e.addr.Port)
 				}
@@ -516,7 +501,7 @@ func debugOnLogin(user, fp, source string) {
 		text = fmt.Sprintf("🛠 Входы в доступ для отладки: ключ %s — входов: %d (с %s), последний в %s. Маршруты: %s.",
 			htmlEsc(who), count, tz.Label(since), tz.Label(now), htmlEsc(routes))
 	}
-	text += "\nАдрес — выход туннеля, а не адрес помощника. Если это не ваш помощник — «⚙️ Обслуживание» → «🛠 Доступ для отладки» → ⛔ Закрыть."
+	text += "\nАдрес — выход туннеля, а не адрес помощника. Если это не ваш помощник — «⚙️ Управление» → «👤 Пользователи и доступ» → «🛠 Доступ для отладки» → ⛔ Закрыть."
 	if fresh || ids == nil {
 		got := send(text)
 		dbgMu.Lock()
@@ -571,22 +556,26 @@ func debugHostAlias(fp string) string {
 	return "rtk-" + a
 }
 
-// debugCommands — готовые команды подключения: сначала HTTPS, потом прямой TCP.
+// debugCommands — команды подключения: HTTPS (через скачанный клиент /tmp/rtk) и прямой TCP.
 func debugCommands(st debugState) (https, tcp []string) {
 	alias := debugHostAlias(st.HostFP)
 	for _, a := range st.Addrs {
 		switch {
 		case a.URL != "":
-			https = append(https, fmt.Sprintf("✅ %s:\ncurl -fsSLo /tmp/rtk %s$(uname -m|sed 's/x86_64/amd64/;s/aarch64/arm64/') && chmod +x /tmp/rtk && "+
-				"ssh -o ProxyCommand='/tmp/rtk debug connect %s' -o HostKeyAlias=%s -o StrictHostKeyChecking=accept-new root@rtk",
-				debugLabel(a.Name), debugClientURL(), a.URL, alias))
+			https = append(https, fmt.Sprintf("✅ %s:\nssh -o ProxyCommand='/tmp/rtk debug connect %s' -o HostKeyAlias=%s -o StrictHostKeyChecking=accept-new root@rtk",
+				debugLabel(a.Name), a.URL, alias))
 		case a.Port > 0:
-			tcp = append(tcp, fmt.Sprintf("✅ %s:\nssh -p %d root@%s", debugLabel(a.Name), a.Port, a.Host))
+			tcp = append(tcp, fmt.Sprintf("✅ %s: ssh -p %d root@%s", debugLabel(a.Name), a.Port, a.Host))
 		default:
-			tcp = append(tcp, fmt.Sprintf("✅ %s (нужен cloudflared):\nssh -o ProxyCommand=\"cloudflared access ssh --hostname %%h\" root@%s", debugLabel(a.Name), a.Host))
+			tcp = append(tcp, fmt.Sprintf("✅ %s (нужен cloudflared): ssh -o ProxyCommand=\"cloudflared access ssh --hostname %%h\" root@%s", debugLabel(a.Name), a.Host))
 		}
 	}
 	return
+}
+
+// debugClientLine — скачать клиент (один раз на машине помощника).
+func debugClientLine() string {
+	return "curl -fsSLo /tmp/rtk " + debugClientURL() + "$(uname -m|sed 's/x86_64/amd64/;s/aarch64/arm64/') && chmod +x /tmp/rtk"
 }
 
 // debugMaxText — запас до лимита Telegram (4096) с учётом эмодзи.
@@ -596,50 +585,78 @@ func debugText(st debugState) string {
 	if !st.Open {
 		return "Доступ для отладки закрыт."
 	}
-	head := "🛠 Доступ для отладки открыт\nДействует до: " + debugUntil(st) + "\n"
+	var b strings.Builder
+	b.WriteString("🛠 Доступ для отладки открыт до " + debugUntil(st) + "\n")
 	if st.HostFP != "" {
-		head += "Отпечаток ключа хоста: " + st.HostFP + "\n"
+		b.WriteString("Ключ хоста: " + st.HostFP + "\n")
 	}
-	head += "\nПерешлите это сообщение помощнику (ИИ-агенту или специалисту), чей ключ вы добавили. Пользователь root, вход только по ключу; любой вариант.\n"
+	b.WriteString("Перешлите помощнику, чей ключ добавлен. Пользователь root, вход только по ключу.\n")
 	https, tcp := debugCommands(st)
-	var body strings.Builder
 	if len(https) > 0 {
-		body.WriteString("\n🔐 SSH поверх HTTPS (нужен только исходящий HTTPS, HTTPS_PROXY учитывается; клиент rtk для Linux скачивается с GitHub):\n\n")
-		body.WriteString(strings.Join(https, "\n\n") + "\n")
+		b.WriteString("\n🔐 Через HTTPS (HTTPS_PROXY учитывается). 1) клиент:\n" + debugClientLine() + "\n2) любой адрес:\n\n")
+		b.WriteString(strings.Join(https, "\n\n") + "\n")
 	}
 	if len(tcp) > 0 {
-		body.WriteString("\n🔌 Прямой SSH (нужен исходящий TCP):\n\n" + strings.Join(tcp, "\n\n") + "\n")
+		b.WriteString("\n🔌 Прямой TCP:\n" + strings.Join(tcp, "\n") + "\n")
 	}
-	if len(https)+len(tcp) == 0 {
-		body.WriteString("\n⏳ Поднимаю внешние адреса…\n")
+	var bad, wait []string
+	for _, p := range st.Pending {
+		name, _, _ := strings.Cut(strings.TrimSpace(p[strings.Index(p, " ")+1:]), ":")
+		switch {
+		case strings.HasPrefix(p, "❌"):
+			bad = append(bad, name)
+		default:
+			wait = append(wait, name)
+		}
 	}
-	if len(st.Pending) > 0 {
-		body.WriteString("\n" + strings.Join(st.Pending, "\n") + "\n")
+	if len(https)+len(tcp) == 0 && len(wait) > 0 {
+		b.WriteString("\n⏳ Поднимаю внешние адреса…\n")
+	} else if len(wait) > 0 {
+		b.WriteString("\n⏳ Поднимаются: " + strings.Join(wait, ", ") + "\n")
 	}
-	rules := "\nДля помощника: временный SSH к роутеру (BusyBox + Entware в /opt) из rtk — github.com/nightyshell/router-toolkit, см. AGENTS.md. " +
-		"Файлы: scp/sftp. Журнал: /opt/var/log/rtk.log. Нельзя: /rci/parse и запись конфигурации через RCI, перезагрузка и операции " +
-		"с накопителем без согласия владельца, вывод rtk.conf и токенов, остановка туннеля, через который вы подключены.\n"
-	extra := ""
-	if st.Local > 0 {
-		extra += fmt.Sprintf("\nЕсть другой SSH к роутеру? Встроенный сервер: 127.0.0.1:%d на роутере (ssh -L).\n", st.Local)
+	if len(bad) > 0 {
+		b.WriteString("❌ Не поднялись (повторяю): " + strings.Join(bad, ", ") + "\n")
 	}
-	extra += "\nБез клиента rtk: ssh -o ProxyCommand='websocat --binary wss://<адрес>/ws/<токен> -H \"Bypass-Tunnel-Reminder: 1\"' root@rtk. " +
-		"Каждый вход приходит уведомлением. Адреса pinggy живут 60 минут и меняются сами — «🔄 Обновить»."
-	t := head + body.String() + rules + extra
-	if len([]rune(t)) > debugMaxText { // не влезает в сообщение Telegram — без второстепенного
-		t = head + body.String() + rules
-	}
+	b.WriteString("\nДля помощника: см. AGENTS.md в github.com/nightyshell/router-toolkit. Нельзя: /rci/parse и запись конфигурации через RCI, " +
+		"перезагрузка и операции с накопителем без согласия владельца, вывод rtk.conf и токенов, остановка туннеля, через который вы подключены.")
+	t := b.String()
 	if r := []rune(t); len(r) > debugMaxText {
 		t = string(r[:debugMaxText-1]) + "…"
 	}
 	return t
 }
 
-// debugPublish — обновить сообщение бота о сессии (в демоне).
+// debugPublish — обновить сообщение сессии (в демоне). Правки сводятся: не чаще раза в debugPubEvery,
+// последнее состояние доходит всегда (отложенной правкой). Сообщение одно на сессию — только правится.
 func debugPublish() {
-	st := loadDebug()
-	debugPublishState(st, debugText(st))
+	dbgMu.Lock()
+	if dbgPubTimer != nil { // правка уже запланирована — она возьмёт свежее состояние
+		dbgMu.Unlock()
+		return
+	}
+	wait := debugPubEvery - time.Since(dbgPubLast)
+	if wait < 0 {
+		wait = 0
+	}
+	dbgPubTimer = time.AfterFunc(wait, func() {
+		dbgMu.Lock()
+		dbgPubTimer = nil
+		dbgPubLast = time.Now()
+		dbgMu.Unlock()
+		st := loadDebug()
+		if st.Open {
+			debugPublishState(st, debugText(st))
+		}
+	})
+	dbgMu.Unlock()
 }
+
+var (
+	debugPubEvery = 5 * time.Second
+	dbgPubTimer   *time.Timer
+	dbgPubLast    time.Time
+	dbgPubMu      sync.Mutex // одна правка за раз
+)
 
 func debugPublishState(st debugState, text string) {
 	dbgMu.Lock()
@@ -652,7 +669,16 @@ func debugPublishState(st debugState, text string) {
 	if !st.Open {
 		btns = [][][2]string{{{"🛠 Открыть снова", "w:xg:"}}, {{"⬅️ Меню", "home:"}}}
 	}
-	ed(st.Chat, st.Msg, text, btns)
+	dbgPubMu.Lock()
+	defer dbgPubMu.Unlock()
+	if id := ed(st.Chat, st.Msg, text, btns); id > 0 && id != st.Msg {
+		// старого сообщения нет — отправлено одно новое; запоминаем, чтобы дальше править его
+		cur := loadDebug()
+		if cur.Chat == st.Chat && cur.Msg == st.Msg {
+			cur.Msg = id
+			saveDebug(cur)
+		}
+	}
 }
 
 // ---------- действия (бот и CLI) ----------

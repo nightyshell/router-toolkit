@@ -14,7 +14,7 @@
 | `debug` | 🛠 Доступ для отладки: временный SSH к роутеру для помощника (ИИ-агента или специалиста) по его публичному ключу |
 | `sys` | Сведения о системе и самом rtk |
 
-Статус: **0.1.14-dev** (предрелиз). Собирается и проходит тесты; проверено на Cudy WBR3000UAX с KeenOS 5.1.10 (aarch64) — в том числе Telegram-бот, удалённый доступ через туннели, диагностика накопителя.
+Статус: **0.1.16-dev** (предрелиз). Собирается и проходит тесты; проверено на Cudy WBR3000UAX с KeenOS 5.1.10 (aarch64) — в том числе Telegram-бот, удалённый доступ через туннели, диагностика накопителя.
 Что проверено, а что нет — `docs/ARCHITECTURE.md` (раздел «Статус проверки»).
 
 ## Установка
@@ -27,9 +27,9 @@ curl -fsSL https://raw.githubusercontent.com/nightyshell/router-toolkit/main/scr
 Если на роутере нет `curl` или он не принимает сертификаты, скрипт ставит/обновляет `curl` и `ca-bundle` через opkg.
 Дальше: `rtk setup` — создать бота у @BotFather и привязать владельца.
 
-Переменные: `RTK_VERSION=v0.1.14-dev` (конкретная версия), `RTK_DRY_RUN=1` (только скачать и проверить суммы),
+Переменные: `RTK_VERSION=v0.1.16-dev` (конкретная версия), `RTK_DRY_RUN=1` (только скачать и проверить суммы),
 `RTK_FORCE=1` (переустановить ту же версию), `RTK_REPO=владелец/репозиторий`, `RTK_ARCH=aarch64-3.10` (архитектура вручную).
-Пример: `curl -fsSL …/install.sh | RTK_VERSION=v0.1.14-dev sh`.
+Пример: `curl -fsSL …/install.sh | RTK_VERSION=v0.1.16-dev sh`.
 
 Вручную: скачайте `rtk_<версия>_<архитектура>.ipk` со [страницы релизов](https://github.com/nightyshell/router-toolkit/releases) и `opkg install` его.
 
@@ -38,9 +38,9 @@ curl -fsSL https://raw.githubusercontent.com/nightyshell/router-toolkit/main/scr
 из официальных установщиков Entware; прошивка Keenetic ставит Entware на накопитель и в конце запускает `install.sh`):
 ```sh
 # aarch64 (проверено на Cudy WBR3000UAX)
-opkg disk storage:/ https://github.com/nightyshell/router-toolkit/releases/download/v0.1.14-dev/aarch64-installer-rtk.tar.gz
+opkg disk storage:/ https://github.com/nightyshell/router-toolkit/releases/download/v0.1.16-dev/aarch64-installer-rtk.tar.gz
 # mipsel (роутеры на MIPS; на железе не проверялось)
-opkg disk storage:/ https://github.com/nightyshell/router-toolkit/releases/download/v0.1.14-dev/mipsel-installer-rtk.tar.gz
+opkg disk storage:/ https://github.com/nightyshell/router-toolkit/releases/download/v0.1.16-dev/mipsel-installer-rtk.tar.gz
 ```
 `storage:/` — имя вашего накопителя в прошивке. Если на этапе установки у роутера нет интернета, Entware всё равно установится,
 а rtk можно добавить командой из раздела «Установка».
@@ -48,7 +48,7 @@ opkg disk storage:/ https://github.com/nightyshell/router-toolkit/releases/downl
 ## 🛠 Доступ для отладки
 Чтобы помощник (любой ИИ-агент или специалист) мог посмотреть роутер, не нужен белый IP, проброс портов и отдельные программы:
 1. Помощник присылает **публичный** SSH-ключ (строка `ssh-ed25519 AAAA… имя`, файл `~/.ssh/id_ed25519.pub`).
-2. Бот → «⚙️ Обслуживание» → «🔑 Ключи для отладки» → «➕ Добавить ключ» — вставьте строку.
+2. Бот → «⚙️ Управление» → «👤 Пользователи и доступ» → «🔑 Ключи для отладки» → «➕ Добавить ключ» — вставьте строку.
 3. «🛠 Доступ для отладки» → срок: 1 час, 3 часа или до закрытия. Бот пришлёт отдельное сообщение: адреса, готовые команды `ssh`,
    отпечаток ключа хоста, срок (по времени роутера) и правила для помощника. Перешлите его помощнику.
 4. Кнопки под сообщением: «🔄 Обновить» (адреса), «⏳ Продлить на 1 ч», «⛔ Закрыть». По истечении срока доступ закрывается сам.
@@ -59,7 +59,7 @@ opkg disk storage:/ https://github.com/nightyshell/router-toolkit/releases/downl
   по секретному пути `https://<адрес>/ws/<токен>` (токен новый на каждую сессию; всё остальное отвечает 404). Адрес публикуют
   HTTP-туннели: 🇷🇺 CloudPub (если подключён — работает из России), loca.lt, pinggy, localhost.run, cloudflared. Подключение:
   ```sh
-  curl -fsSLo /tmp/rtk https://github.com/nightyshell/router-toolkit/releases/download/v0.1.14-dev/rtk-linux-$(uname -m|sed 's/x86_64/amd64/;s/aarch64/arm64/') && chmod +x /tmp/rtk
+  curl -fsSLo /tmp/rtk https://github.com/nightyshell/router-toolkit/releases/download/v0.1.16-dev/rtk-linux-$(uname -m|sed 's/x86_64/amd64/;s/aarch64/arm64/') && chmod +x /tmp/rtk
   ssh -o ProxyCommand='/tmp/rtk debug connect https://<адрес>/ws/<токен>' -o HostKeyAlias=rtk-<отпечаток> -o StrictHostKeyChecking=accept-new root@rtk
   ```
   (готовая строка для каждого адреса — в сообщении бота; `HTTPS_PROXY`/`NO_PROXY` учитываются). Без клиента rtk:

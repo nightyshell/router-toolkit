@@ -36,11 +36,11 @@ func (routerMod) Commands() []core.Command {
 		core.Command{Name: "wan_reconnect", Help: "переподключить WAN: interface <id> down/up", Label: "Переподключить WAN", TG: true, Admin: true, Menu: keenetic.MenuNet,
 			Warn: "Интернет пропадёт на несколько секунд. Если бот выходит в Telegram через этот WAN, он тоже пропадёт и вернётся сам.", Run: cmdWANReconnect},
 		core.Command{Name: "raw", Help: "CLI, отладка: raw <GET|POST|DELETE> <путь> [json] — сырой ответ RCI", Run: cmdRaw},
-		core.Command{Name: "rawget", Help: "сырой ответ RCI (только чтение): rawget show/<путь>", Label: "Сырой ответ RCI", TG: true, Menu: keenetic.MenuAdvanced, Run: cmdRawGet,
+		core.Command{Name: "rawget", Help: "сырой ответ RCI (только чтение): rawget show/<путь>", Label: "Сырой ответ RCI", TG: true, Menu: keenetic.MenuDiag, Run: cmdRawGet,
 			Input: &core.Input{Prompt: "Пришлите путь, например show/ip/hotspot", Quick: []string{"show/ip/hotspot", "show/interface", "show/ip/route", "show/version", "show/system", "show/ip/dhcp/bindings", "show/internet/status"}}},
 		core.Command{Name: "ndmcraw", Help: "CLI, отладка: ndmcraw show <...> — сырой вывод ndmc (только show)", Run: cmdNdmcRaw},
 	)
-	cmds = append(cmds, core.Command{Name: "probe", Help: "проверить, какие функции реально отвечают на этом роутере", Label: "Что отвечает на роутере", TG: true, Menu: keenetic.MenuAdvanced, Run: cmdProbe})
+	cmds = append(cmds, core.Command{Name: "probe", Help: "проверить, какие функции реально отвечают на этом роутере", Label: "Что отвечает на роутере", TG: true, Menu: keenetic.MenuDiag, Run: cmdProbe})
 	return cmds
 }
 

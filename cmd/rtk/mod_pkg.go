@@ -3,6 +3,8 @@
 package main
 
 import (
+	"github.com/nightyshell/router-toolkit/internal/menu"
+
 	"context"
 	"errors"
 	"fmt"
@@ -22,7 +24,7 @@ func (pkgMod) Start(context.Context, *core.Env) error { return nil }
 
 func (pkgMod) Commands() []core.Command {
 	return []core.Command{
-		{Name: "profiles", Label: "Наборы пакетов", Help: "наборы пакетов", TG: true, Menu: "📦 Приложения", Run: func(ctx context.Context, env *core.Env, _ []string) error {
+		{Name: "profiles", Label: "Наборы пакетов", Help: "наборы пакетов", TG: true, Menu: menu.Apps, Run: func(ctx context.Context, env *core.Env, _ []string) error {
 			for _, p := range pkg.Profiles {
 				heavy := ""
 				if p.Heavy {
@@ -75,13 +77,13 @@ func (pkgMod) Commands() []core.Command {
 		{Name: "remove", Label: "Удалить пакет", Help: "remove <пакеты>", TG: true, Admin: true, Run: func(ctx context.Context, env *core.Env, a []string) error {
 			return pkg.Remove(ctx, env.Out, a...)
 		}},
-		{Name: "upgradable", Label: "Что можно обновить", Help: "что можно обновить", TG: true, Menu: "📦 Приложения", Run: func(ctx context.Context, env *core.Env, a []string) error {
+		{Name: "upgradable", Label: "Что можно обновить", Help: "что можно обновить", TG: true, Menu: menu.Apps, Run: func(ctx context.Context, env *core.Env, a []string) error {
 			if err := pkg.Update(ctx, env.Out); err != nil {
 				return err
 			}
 			return pkg.Upgradable(ctx, env.Out)
 		}},
-		{Name: "installed", Label: "Установленные пакеты", Help: "установленные пакеты", TG: true, Menu: "📦 Приложения", Run: func(ctx context.Context, env *core.Env, a []string) error {
+		{Name: "installed", Label: "Установленные пакеты", Help: "установленные пакеты", TG: true, Menu: menu.Apps, Run: func(ctx context.Context, env *core.Env, a []string) error {
 			q := ""
 			if len(a) > 0 {
 				q = a[0]
@@ -103,7 +105,7 @@ func (pkgMod) Commands() []core.Command {
 			fmt.Fprintln(env.Out, "✅ Списки пакетов обновлены")
 			return nil
 		}},
-		{Name: "upgrade", Label: "Обновить все пакеты", Help: "обновить все пакеты", TG: true, Menu: "📦 Приложения", Admin: true,
+		{Name: "upgrade", Label: "Обновить все пакеты", Help: "обновить все пакеты", TG: true, Menu: menu.Apps, Admin: true,
 			Warn: "Будут скачаны и обновлены все пакеты Entware. Это может занять несколько минут; обновление может перезапустить службы.",
 			Run: func(ctx context.Context, env *core.Env, a []string) error {
 				if err := pkg.UpgradeAll(ctx, env.Out); err != nil {

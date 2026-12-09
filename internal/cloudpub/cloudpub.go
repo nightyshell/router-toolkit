@@ -108,7 +108,10 @@ func Installed() bool {
 }
 
 // Env — окружение клиента: журнал и кеш в /tmp, а не в $HOME на /opt.
-func Env(extra ...string) []string {
+func Env(extra ...string) []string { return EnvIn(CacheDir, extra...) }
+
+// EnvIn — то же с другим каталогом кеша (второй клиент не должен делить кеш и журнал с первым).
+func EnvIn(cache string, extra ...string) []string {
 	var env []string
 	for _, kv := range os.Environ() {
 		if strings.HasPrefix(kv, "HOME=") || strings.HasPrefix(kv, "XDG_CACHE_HOME=") || strings.HasPrefix(kv, "CLO_PASSWORD=") ||
@@ -117,7 +120,31 @@ func Env(extra ...string) []string {
 		}
 		env = append(env, kv)
 	}
-	return append(append(env, "HOME="+CacheDir, "XDG_CACHE_HOME="+CacheDir), extra...)
+	return append(append(env, "HOME="+cache, "XDG_CACHE_HOME="+cache), extra...)
+}
+
+// Второй, независимый клиент для «🛠 Доступа для отладки». У CloudPub одно соединение на agent_id: два clo с одним
+// конфигом выбивают друг друга (раз в минуту одна из публикаций отвечает 503). Поэтому у отладки свой конфиг
+// (тот же токен, свой agent_id), свой кеш и своё имя публикации.
+const (
+	DebugName     = "rtk-debug"
+	DebugCacheDir = "/tmp/rtk-cloudpub-debug"
+)
+
+// DebugConfPath — конфиг клиента отладки.
+func DebugConfPath() string { return filepath.Join(ConfDir, "clo-debug.toml") }
+
+// DebugPublishArgs — публикация порта клиентом отладки.
+func DebugPublishArgs(port int) []string {
+	return []string{"-l", "warn", "-c", DebugConfPath(), "publish", "-n", DebugName, "http", "127.0.0.1:" + strconv.Itoa(port)}
+}
+
+// DebugEnv — окружение клиента отладки.
+func DebugEnv() []string { return EnvIn(DebugCacheDir) }
+
+// PrepareDebug — как Prepare, но для клиента отладки.
+func PrepareDebug(ctx context.Context) error {
+	return prepare(ctx, DebugConfPath(), DebugEnv(), DebugName)
 }
 
 // PublishArgs — аргументы clo для публикации локального порта (имя «rtk» видно в личном кабинете).
@@ -284,14 +311,14 @@ func lastLine(s string) string {
 }
 
 // ensureConf создаёт конфиг клиента (clo сам заполняет agent_id/hwid) и вписывает токен. Вызывать под mu.
-func ensureConf(ctx context.Context, conf, tok string) error {
+func ensureConf(ctx context.Context, conf string, env []string, tok string) error {
 	if err := os.MkdirAll(filepath.Dir(conf), 0o700); err != nil {
 		return err
 	}
 	os.Chmod(filepath.Dir(conf), 0o700)
 	b, err := os.ReadFile(conf)
 	if err != nil || len(bytes.TrimSpace(b)) == 0 {
-		if _, err := run(ctx, conf, Env(), "options"); err != nil {
+		if _, err := run(ctx, conf, env, "options"); err != nil {
 			return err
 		}
 		if b, err = os.ReadFile(conf); err != nil {
@@ -371,13 +398,13 @@ func Connect(ctx context.Context, c Credentials) (string, error) {
 	chk := filepath.Join(ConfDir, "check.toml")
 	defer os.Remove(chk)
 	os.Remove(chk)
-	if err := ensureConf(ctx, chk, tok); err != nil {
+	if err := ensureConf(ctx, chk, Env(), tok); err != nil {
 		return "", err
 	}
 	if _, err := run(ctx, chk, Env(), "ls"); err != nil {
 		return "", err
 	}
-	if err := ensureConf(ctx, ConfPath(), tok); err != nil {
+	if err := ensureConf(ctx, ConfPath(), Env(), tok); err != nil {
 		return "", err
 	}
 	return tok, nil
@@ -387,6 +414,7 @@ func Connect(ctx context.Context, c Credentials) (string, error) {
 func Disconnect() error {
 	mu.Lock()
 	defer mu.Unlock()
+	os.Remove(DebugConfPath())
 	err := os.Remove(ConfPath())
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -396,7 +424,9 @@ func Disconnect() error {
 
 // Prepare — перед запуском туннеля: клиент на месте, токен в его конфиге, старые выключенные
 // публикации «rtk» убраны (каждый запуск создаёт публикацию; чужие и работающие не трогаем).
-func Prepare(ctx context.Context) error {
+func Prepare(ctx context.Context) error { return prepare(ctx, ConfPath(), Env(), "rtk") }
+
+func prepare(ctx context.Context, conf string, env []string, name string) error {
 	tok := ""
 	if TokenFunc != nil {
 		tok = TokenFunc()
@@ -409,29 +439,32 @@ func Prepare(ctx context.Context) error {
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if err := ensureConf(ctx, ConfPath(), tok); err != nil {
+	if err := ensureConf(ctx, conf, env, tok); err != nil {
 		return err
 	}
-	out, err := run(ctx, ConfPath(), Env(), "ls")
+	out, err := run(ctx, conf, env, "ls")
 	if err != nil {
 		if errors.Is(err, ErrBadToken) {
 			return err
 		}
 		return nil // список не получили — не повод не запускать туннель
 	}
-	for _, guid := range staleRTK(out) {
-		run(ctx, ConfPath(), Env(), "unpublish", guid)
+	for _, guid := range stale(out, name) {
+		run(ctx, conf, env, "unpublish", guid)
 	}
 	return nil
 }
 
 // staleRTK — guid выключенных публикаций с именем «rtk» из вывода clo ls
 // («<статус> <guid> [rtk] http://127.0.0.1:<порт> -> https://<имя>.cloudpub.ru:443/»).
-func staleRTK(ls string) []string {
+func staleRTK(ls string) []string { return stale(ls, "rtk") }
+
+// stale — guid выключенных публикаций с данным именем.
+func stale(ls, name string) []string {
 	var r []string
 	for _, ln := range strings.Split(ls, "\n") {
 		f := strings.Fields(ln)
-		if len(f) < 3 || f[2] != "[rtk]" || f[0] == "online" || f[0] == "starting" {
+		if len(f) < 3 || f[2] != "["+name+"]" || f[0] == "online" || f[0] == "starting" {
 			continue
 		}
 		r = append(r, f[1])

@@ -1,6 +1,8 @@
 package tgbot
 
 import (
+	"github.com/nightyshell/router-toolkit/internal/menu"
+
 	"bytes"
 	"context"
 	"fmt"
@@ -76,7 +78,8 @@ func (b *Bot) onButton(ctx context.Context, chat, msg int64, data string) {
 		b.adoptPanel(ctx, chat, msg)
 	}
 	switch kind {
-	case "m": // раздел меню
+	case "m": // раздел меню (старые названия разделов — через menu.Resolve)
+		rest = menu.Resolve(rest)
 		st.section = rest
 		t, rows := b.sectionScreen(rest)
 		b.show(ctx, chat, msg, t, rows)

@@ -1,15 +1,17 @@
 package tgbot
 
 import (
+	"github.com/nightyshell/router-toolkit/internal/menu"
+
 	"context"
 	"fmt"
 	"strconv"
 	"strings"
 )
 
-// «🛠 Доступ для отладки» (раздел «⚙️ Обслуживание»): ключи помощника и временный SSH к роутеру.
+// «🛠 Доступ для отладки» («⚙️ Управление» → «👤 Пользователи и доступ»): ключи помощника и временный SSH к роутеру.
 
-const dbgSec = "⚙️ Обслуживание"
+const dbgSec = menu.Access
 
 func (b *Bot) debugRows() [][]button {
 	if b.Hooks.DebugState == nil {
