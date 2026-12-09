@@ -1,0 +1,16 @@
+{
+  "hostname": "MyRouter",
+  "domainname": "WORKGROUP",
+  "cpuload": 1,
+  "memory": "234260/524288",
+  "swap": "0/524284",
+  "memtotal": 524288,
+  "memfree": 137024,
+  "membuffers": 18180,
+  "memcache": 134824,
+  "swaptotal": 524284,
+  "swapfree": 524284,
+  "uptime": "90747",
+  "conntotal": 32768,
+  "connfree": 32639
+}

@@ -29,7 +29,7 @@ internal/netx       маршруты: direct | iface:<имя> (SO_BINDTODEVICE) 
 internal/tgcheck    проверка api.telegram.org и подсетей cidr.txt, выбор маршрута по цепочке
 internal/ipcheck    белый/серый IP
 internal/remote     правила iptables с TTL + DuckDNS
-internal/tunnel     localhost.run / pinggy (через dbclient), cloudflared Quick Tunnel
+internal/tunnel     cloudflared Quick Tunnel (http2), localhost.run / pinggy / serveo (через OpenSSH)
 internal/apps       каталог веб-приложений Entware и их портов
 internal/storage    диагностика, советчик, исполнитель планов
 internal/pkg        opkg и профили
@@ -110,5 +110,24 @@ firc 666 (запасные 999/1666/2666/9999), z2k-панель 8088 (без п
 * бот: белый список и двухшаговое подтверждение — тест с фейковым Bot API;
 * советчик накопителей не предлагает разрушительных действий для здоровой ФС — тест;
 * официальный установщик Entware распакован и изучен; форк-установщик собирается и проходит `sh -n`.
-Не проверено (нет доступа к роутеру): всё, что касается RCI/ndmc, iptables/ndm-хуков, dbclient-туннелей,
-реальной флешки, RSS на роутере, установки. URL-формат localhost.run/pinggy в выводе dbclient не проверен.
+Не проверено (нет доступа к роутеру): всё, что касается RCI/ndmc, iptables/ndm-хуков,
+реальной флешки, RSS на роутере, установки.
+
+### Туннели — проверено на роутере (v0.1.7-dev, WBR3000UAX, KeenOS 5.1.10, серый IP, РФ)
+`rtk remote tunnel-test all` (встроенная тестовая страница → туннель → запрос снаружи):
+| провайдер | результат | адрес за | страница открылась за |
+|---|---|---|---|
+| cloudflared (`--protocol http2 --edge-ip-version 4`) | ✓ | 6,6 с (готов после «Registered tunnel connection», ~5–20 с) | 7,5 с |
+| localhost.run (OpenSSH) | ✓ | 2,3 с | 4,1 с |
+| serveo (OpenSSH, keyboard-interactive без ключа) | ✓ | 0,6 с | 1,1 с |
+| pinggy (OpenSSH, порт 443) | ✓ вручную, ✗ при повторных запусках — сервер закрывает соединение (лимит на IP) | ~2 с | — |
+
+* **Dropbear `dbclient` не работает ни с одним сервисом** (`Remote closed the connection`, с `-y -y`, с ключом и без):
+  нужен OpenSSH-клиент (`opkg install openssh-client`). `ssh` из Entware может быть ссылкой на dropbear — rtk это проверяет.
+* localhost.run и pinggy печатают адрес в сессионный канал: OpenSSH запускается с `-T` без `-N`.
+* serveo без зарегистрированного ключа пускает только по keyboard-interactive (с `BatchMode=yes` — «Permission denied»).
+* cloudflared печатает адрес до соединения с edge; до «Registered tunnel connection» адрес отвечает 530. Первое
+  соединение с 198.41.x.x:7844 часто висит на TLS (ТСПУ), со второй попытки — проходит. rtk ждёт готовности,
+  проверяет адрес снаружи (530 = «мёртвый») и переходит к следующему провайдеру; демон раз в 3 минуты проверяет
+  открытые туннели и перезапускает умершие. Если Cloudflare не работает совсем — маршрут подсетей
+  198.41.192.0/24 и 198.41.200.0/24 через VPN на вышестоящем роутере.

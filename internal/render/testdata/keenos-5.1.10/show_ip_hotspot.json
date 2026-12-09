@@ -1,0 +1,85 @@
+{
+  "host": [
+    {
+      "mac": "02:00:00:00:00:01",
+      "via": "02:00:00:00:00:01",
+      "ip": "192.168.10.77",
+      "ip6": [
+        "fd00:1:2:0:4bba:a8a:c4f0:8fac",
+        "fd00:1:2:0:28d3:fc38:a0df:d8e9"
+      ],
+      "hostname": "LAPTOP-1",
+      "name": "LAPTOP-1 - Home network - 2026-12-02 10:10",
+      "mws-backhaul": false,
+      "interface": {
+        "id": "Bridge0",
+        "name": "Home",
+        "description": "Home network"
+      },
+      "dhcp": {
+        "expires": 17685
+      },
+      "registered": true,
+      "access": "permit",
+      "schedule": "",
+      "policy": "",
+      "priority": 6,
+      "active": true,
+      "rxbytes": 1438400270,
+      "txbytes": 211375803,
+      "link": "up",
+      "auto-negotiation": true,
+      "speed": 1000,
+      "duplex": true,
+      "port": "1",
+      "uptime": 7516,
+      "first-seen": 90713,
+      "last-seen": 12,
+      "traffic-shape": {
+        "rx": 0,
+        "tx": 0,
+        "mode": "mac",
+        "schedule": ""
+      }
+    },
+    {
+      "mac": "02:00:00:00:00:01",
+      "via": "02:00:00:00:00:01",
+      "ip": "172.16.83.82",
+      "ip6": [
+        "fd00:1:2:0:4bba:a8a:c4f0:8fac",
+        "fd00:1:2:0:28d3:fc38:a0df:d8e9"
+      ],
+      "hostname": "",
+      "name": "LAPTOP-1 - Home network - 2026-12-02 10:10",
+      "mws-backhaul": false,
+      "interface": {
+        "id": "Bridge0",
+        "name": "Home",
+        "description": "Home network"
+      },
+      "registered": true,
+      "access": "permit",
+      "schedule": "",
+      "policy": "",
+      "priority": 6,
+      "active": true,
+      "rxbytes": 0,
+      "txbytes": 0,
+      "link": "up",
+      "auto-negotiation": true,
+      "speed": 1000,
+      "duplex": true,
+      "port": "1",
+      "uptime": 73953,
+      "first-seen": 73953,
+      "last-seen": 14,
+      "traffic-shape": {
+        "rx": 0,
+        "tx": 0,
+        "mode": "mac",
+        "schedule": ""
+      }
+    }
+  ]
+}

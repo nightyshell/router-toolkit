@@ -2,6 +2,8 @@ package render
 
 import (
 	"fmt"
+	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -220,13 +222,20 @@ func ParseProcesses(raw []byte) []Process {
 	var out []Process
 	for _, m := range rows(Parse(raw), "process", "processes") {
 		p := Process{PID: str(get(m, "pid")), Comm: str(get(m, "comm", "name", "cmd")), State: str(get(m, "state"))}
+		// KeenOS 5.1: "state": "S (sleeping)" — оставляем букву
+		if st, _, ok := strings.Cut(p.State, " "); ok {
+			p.State = st
+		}
 		if f, ok := num(get(m, "vm-rss", "vmrss", "rss")); ok {
-			p.RSSMB = f / 1024 // КиБ
+			p.RSSMB = f / 1024 // КиБ ("708 kB")
 		}
 		if f, ok := num(get(m, "cpu", "cpu-usage", "cpuusage")); ok {
 			p.CPU = f
+		} else if f, ok := num(deep(get(m, "statistics"), "cur")); ok {
+			p.CPU = f // KeenOS 5.1: statistics.cpu.cur
 		}
-		if p.Comm == "" && p.PID == "" {
+		// В конце списка KeenOS кладёт службы NDM ("pid": -1, без comm) — это не процессы
+		if p.Comm == "" || strings.HasPrefix(p.PID, "-") {
 			continue
 		}
 		out = append(out, p)
@@ -329,7 +338,7 @@ func Ifaces(raw []byte) string {
 		case f.Up:
 			icon = "🟡"
 		}
-		tab = append(tab, []string{icon, f.ID, f.Addr})
+		tab = append(tab, []string{icon, f.ID, firstNonEmpty(f.Addr, f.Field("ssid"), f.Field("description"))})
 	}
 	d.Table([]int{2, 24, 15}, tab)
 	d.Raw("Нажмите на интерфейс ниже, чтобы увидеть подробности.")
@@ -361,7 +370,9 @@ func IfaceCard(raw []byte, id string) string {
 		if n, ok := num(get(f.row, "uptime")); ok && n > 0 {
 			d.KV("Работает", Uptime(n))
 		}
-		d.KV("Linux-имя", str(get(f.row, "interface-name", "system-name")))
+		if n := str(get(f.row, "interface-name")); n != "" && n != f.ID {
+			d.KV("Имя в CLI", n) // KeenOS: псевдоним вроде AccessPoint / AccessPoint_5G
+		}
 		d.KV("SSID", str(get(f.row, "ssid")))
 		return d.String()
 	}
@@ -429,12 +440,16 @@ func Wans(raw []byte) string {
 		if w.hasUT {
 			d.KV("Подключено", HM(w.utSec)+" (ч:мм)")
 		}
-		// wb/wr/wm/we — поля Wi-Fi-подключения (повторитель); смысл wb/wr по документации неизвестен
+		// wm/we/wb/wr — Wi-Fi-подключение к вышестоящему роутеру. Сверено на железе с show/interface
+		// (WifiStation0: bw "80", rate 1201): wb — ширина канала, МГц; wr — скорость соединения, Мбит/с.
 		if w.Mode != "" || w.Enc != "" || w.WB != "" || w.WR != "" {
-			d.KV("Wi-Fi: режим", w.Mode)
-			d.KV("Wi-Fi: защита", w.Enc)
-			if w.WB != "" || w.WR != "" {
-				d.KV("Wi-Fi: wb / wr", w.WB+" / "+w.WR)
+			d.KV("Wi-Fi: стандарт", w.Mode)
+			d.KV("Wi-Fi: защита", strings.ToUpper(w.Enc))
+			if w.WB != "" {
+				d.KV("Wi-Fi: ширина канала", w.WB+" МГц")
+			}
+			if w.WR != "" {
+				d.KV("Wi-Fi: скорость", w.WR+" Мбит/с")
 			}
 		}
 	}
@@ -553,8 +568,65 @@ func Routes(raw []byte) string {
 type Client struct {
 	Name, IP, MAC, Via, Access string
 	Online, Wifi, Known        bool
-	RSSI, SSID, Rate           string
+	RSSI, SSID, Rate, Port     string
 	Uptime                     float64
+	IPs                        []string // все IPv4 устройства (KeenOS даёт по записи на каждый IP)
+	dhcp                       bool
+}
+
+// clientName: KeenOS при регистрации даёт имя «hostname - Home network - 2026-12-02 10:10»;
+// такое автоимя сокращаем до hostname, заданное пользователем имя оставляем.
+func clientName(name, host string) string {
+	if host != "" && (name == "" || strings.HasPrefix(name, host+" - ")) {
+		return host
+	}
+	if name == "" {
+		return host
+	}
+	if i := strings.Index(name, " - "); i > 0 && autoNameRe.MatchString(name) {
+		return name[:i]
+	}
+	return name
+}
+
+var autoNameRe = regexp.MustCompile(` - .+ - \d{4}-\d{2}-\d{2} \d{2}:\d{2}$`)
+
+// dedupClients склеивает записи одного MAC (на железе: одно устройство с двумя IP — 192.168.10.77
+// по DHCP и 172.16.x.x — давало две строки). Основной IP — из записи с DHCP-арендой.
+func dedupClients(in []Client) []Client {
+	idx := map[string]int{}
+	var out []Client
+	for _, c := range in {
+		if c.MAC == "" {
+			out = append(out, c)
+			continue
+		}
+		i, seen := idx[c.MAC]
+		if !seen {
+			if c.IP != "" {
+				c.IPs = []string{c.IP}
+			}
+			idx[c.MAC] = len(out)
+			out = append(out, c)
+			continue
+		}
+		o := &out[i]
+		if c.IP != "" {
+			o.IPs = append(o.IPs, c.IP)
+		}
+		if c.dhcp && !o.dhcp {
+			o.IP, o.dhcp = c.IP, true
+			o.IPs = append([]string{c.IP}, slices.DeleteFunc(o.IPs, func(s string) bool { return s == c.IP })...)
+		}
+		if o.Name == "" || o.Name == o.IP {
+			o.Name = c.Name
+		}
+		o.Online = o.Online || c.Online
+		if c.Uptime < o.Uptime && c.Uptime > 0 {
+			o.Uptime = c.Uptime
+		}
+	}
+	return out
 }
 
 func (c Client) Title() string { return firstNonEmpty(c.Name, c.IP, c.MAC) }
@@ -563,7 +635,7 @@ func ParseClients(raw []byte) []Client {
 	var out []Client
 	for _, m := range rows(Parse(raw), "host", "hosts") {
 		c := Client{
-			Name: firstNonEmpty(str(get(m, "name")), str(get(m, "hostname"))),
+			Name: clientName(str(get(m, "name")), str(get(m, "hostname"))),
 			IP:   str(get(m, "ip")), MAC: strings.ToLower(firstNonEmpty(str(get(m, "mac")), str(get(m, "_key")))),
 			Access: str(get(m, "access")), SSID: str(get(m, "ssid")), RSSI: str(get(m, "rssi")),
 		}
@@ -587,8 +659,13 @@ func ParseClients(raw []byte) []Client {
 		if f, ok := num(get(m, "txrate", "speed")); ok {
 			c.Rate = fmt.Sprintf("%.0f Мбит/с", f)
 		}
+		if !c.Wifi {
+			c.Port = str(get(m, "port"))
+		}
+		_, c.dhcp = get(m, "dhcp").(obj)
 		out = append(out, c)
 	}
+	out = dedupClients(out)
 	sort.SliceStable(out, func(i, j int) bool {
 		if out[i].Online != out[j].Online {
 			return out[i].Online
@@ -639,8 +716,18 @@ func ClientCard(c Client) string {
 	var d Doc
 	d.Title(ClientIcon(c) + " " + c.Title())
 	d.KV("Состояние", map[bool]string{true: "онлайн", false: "не в сети"}[c.Online])
-	d.KV("Подключение", map[bool]string{true: "Wi-Fi", false: "кабель/неизвестно"}[c.Wifi])
+	switch {
+	case c.Wifi:
+		d.KV("Подключение", "Wi-Fi")
+	case c.Port != "":
+		d.KV("Подключение", "кабель, порт "+c.Port)
+	default:
+		d.KV("Подключение", "кабель/неизвестно")
+	}
 	d.KV("IP", c.IP)
+	if len(c.IPs) > 1 {
+		d.KV("Другие IP", strings.Join(c.IPs[1:], ", "))
+	}
 	d.KV("MAC", c.MAC)
 	d.KV("Сеть Wi-Fi", c.SSID)
 	d.KV("Сигнал", c.RSSI)
@@ -706,9 +793,57 @@ func WifiClients(raw []byte) string {
 	return listOf("Wi-Fi устройства", raw, []string{"station", "stations", "associations"},
 		[][]string{{"name", "hostname"}, {"ip"}, {"mac"}, {"ap", "interface"}, {"rssi"}})
 }
+
+// NAT: на KeenOS 5.1 show/ip/nat — это таблица трансляций (активные соединения), а не правила:
+// [{"protocol":"TCP","src":..,"dst":..,"sport":..,"dport":..,"bytes":..}, ...].
 func NAT(raw []byte) string {
-	return listOf("Правила NAT", raw, []string{"rule", "rules", "nat"},
-		[][]string{{"protocol", "proto"}, {"interface", "in"}, {"index"}, {"description"}})
+	rs := rows(Parse(raw), "rule", "rules", "nat")
+	if len(rs) == 0 || get(rs[0], "src") == nil {
+		return listOf("Правила NAT", raw, []string{"rule", "rules", "nat"},
+			[][]string{{"protocol", "proto"}, {"interface", "in"}, {"index"}, {"description"}})
+	}
+	byProto := map[string]int{}
+	bySrc := map[string]int{}
+	for _, m := range rs {
+		byProto[strings.ToUpper(str(get(m, "protocol")))]++
+		bySrc[str(get(m, "src"))]++
+	}
+	var d Doc
+	d.Title(fmt.Sprintf("Соединения через NAT: %d", len(rs)))
+	var ps []string
+	for p, n := range byProto {
+		ps = append(ps, fmt.Sprintf("%s %d", firstNonEmpty(p, "?"), n))
+	}
+	sort.Strings(ps)
+	d.KV("По протоколам", strings.Join(ps, ", "))
+	type kv struct {
+		k string
+		n int
+	}
+	var top []kv
+	for k, n := range bySrc {
+		top = append(top, kv{k, n})
+	}
+	sort.Slice(top, func(i, j int) bool { return top[i].n > top[j].n || top[i].n == top[j].n && top[i].k < top[j].k })
+	if len(top) > 5 {
+		top = top[:5]
+	}
+	for _, t := range top {
+		d.Raw("• " + code(t.k) + fmt.Sprintf(" — %d", t.n))
+	}
+	d.Blank()
+	tab := [][]string{{"Прот", "Откуда", "Куда"}}
+	for i, m := range rs {
+		if i == 25 {
+			break
+		}
+		tab = append(tab, []string{str(get(m, "protocol")), str(get(m, "src")) + ":" + str(get(m, "sport")), str(get(m, "dst")) + ":" + str(get(m, "dport"))})
+	}
+	d.Table([]int{4, 21, 21}, tab)
+	if len(rs) > 25 {
+		d.Raw(fmt.Sprintf("…и ещё %d", len(rs)-25))
+	}
+	return d.String()
 }
 func UPnP(raw []byte) string {
 	return listOf("UPnP-пробросы", raw, []string{"redirect", "redirects", "mapping"},

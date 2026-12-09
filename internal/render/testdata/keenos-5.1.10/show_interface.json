@@ -1,0 +1,390 @@
+{
+ "WifiMaster0": {
+  "id": "WifiMaster0",
+  "index": 0,
+  "interface-name": "WifiMaster0",
+  "type": "WifiMaster",
+  "description": "",
+  "traits": [
+   "WifiRadio",
+   "WifiMaster",
+   "MtkWifiMaster"
+  ],
+  "link": "up",
+  "connected": "yes",
+  "state": "up",
+  "mtu": 1500,
+  "tx-queue-length": 1000,
+  "admin-only": false,
+  "hwstate": "on",
+  "bitrate": 573000000,
+  "channel": 3,
+  "bandwidth": "40",
+  "busy-channels": [
+   1,
+   2,
+   3,
+   4,
+   5,
+   6,
+   7,
+   8,
+   9
+  ],
+  "temperature": 62,
+  "summary": {
+   "layer": {
+    "conf": "running",
+    "link": "running"
+   }
+  }
+ },
+ "WifiMaster0/AccessPoint0": {
+  "id": "WifiMaster0/AccessPoint0",
+  "index": 0,
+  "interface-name": "AccessPoint",
+  "type": "AccessPoint",
+  "description": "Wi-Fi access point",
+  "traits": [
+   "Wireless",
+   "Mac",
+   "Ethernet",
+   "Ip",
+   "Ip6",
+   "Supplicant",
+   "EthernetIp",
+   "Wifi",
+   "AccessPoint",
+   "MtkAccessPoint"
+  ],
+  "link": "up",
+  "connected": "yes",
+  "state": "up",
+  "mtu": 1500,
+  "tx-queue-length": 1000,
+  "admin-only": false,
+  "group": "Bridge0",
+  "usedby": [
+   "Bridge0"
+  ],
+  "ipv6": {
+   "addresses": [
+    {
+     "address": "fe80::d60d:abff:fead:97c5",
+     "prefix-length": 64,
+     "proto": "KERNEL",
+     "valid-lifetime": "infinite"
+    }
+   ]
+  },
+  "mac": "02:00:00:00:00:02",
+  "auth-type": "none",
+  "ssid": "HomeNet",
+  "encryption": "wpa2,wpa3",
+  "summary": {
+   "layer": {
+    "conf": "running",
+    "link": "running",
+    "ctrl": "running"
+   }
+  }
+ },
+ "WifiMaster0/AccessPoint1": {
+  "id": "WifiMaster0/AccessPoint1",
+  "index": 1,
+  "interface-name": "WifiMaster0/AccessPoint1",
+  "type": "AccessPoint",
+  "description": "",
+  "traits": [
+   "Wireless",
+   "Mac",
+   "Ethernet",
+   "Ip",
+   "Ip6",
+   "Supplicant",
+   "EthernetIp",
+   "Wifi",
+   "AccessPoint",
+   "MtkAccessPoint"
+  ],
+  "link": "down",
+  "connected": "no",
+  "state": "down",
+  "mtu": 1500,
+  "tx-queue-length": 1000,
+  "admin-only": false,
+  "global": false,
+  "security-level": "private",
+  "ipv6": {},
+  "mac": "02:00:00:00:00:03",
+  "auth-type": "none",
+  "encryption": "",
+  "summary": {
+   "layer": {
+    "conf": "disabled",
+    "link": "disabled",
+    "ipv4": "disabled",
+    "ipv6": "disabled",
+    "ctrl": "disabled"
+   }
+  }
+ },
+ "WifiMaster1": {
+  "id": "WifiMaster1",
+  "index": 1,
+  "interface-name": "WifiMaster1",
+  "type": "WifiMaster",
+  "description": "",
+  "traits": [
+   "WifiRadio",
+   "WifiMaster",
+   "MtkWifiMaster"
+  ],
+  "link": "up",
+  "connected": "yes",
+  "state": "up",
+  "mtu": 1500,
+  "tx-queue-length": 1000,
+  "admin-only": false,
+  "hwstate": "on",
+  "bitrate": 1201000000,
+  "channel": 52,
+  "bandwidth": "80",
+  "busy-channels": [
+   52,
+   56,
+   60,
+   64
+  ],
+  "temperature": 62,
+  "summary": {
+   "layer": {
+    "conf": "running",
+    "link": "running"
+   }
+  }
+ },
+ "WifiMaster1/AccessPoint0": {
+  "id": "WifiMaster1/AccessPoint0",
+  "index": 0,
+  "interface-name": "AccessPoint_5G",
+  "type": "AccessPoint",
+  "description": "5GHz Wi-Fi access point",
+  "traits": [
+   "Wireless",
+   "Mac",
+   "Ethernet",
+   "Ip",
+   "Ip6",
+   "Supplicant",
+   "EthernetIp",
+   "Wifi",
+   "AccessPoint",
+   "MtkAccessPoint"
+  ],
+  "link": "up",
+  "connected": "yes",
+  "state": "up",
+  "mtu": 1500,
+  "tx-queue-length": 1000,
+  "admin-only": false,
+  "group": "Bridge0",
+  "usedby": [
+   "Bridge0"
+  ],
+  "ipv6": {
+   "addresses": [
+    {
+     "address": "fe80::d40d:abff:fe8d:97c5",
+     "prefix-length": 64,
+     "proto": "KERNEL",
+     "valid-lifetime": "infinite"
+    }
+   ]
+  },
+  "mac": "02:00:00:00:00:04",
+  "auth-type": "none",
+  "ssid": "HomeNet",
+  "encryption": "wpa2,wpa3",
+  "summary": {
+   "layer": {
+    "conf": "running",
+    "link": "running",
+    "ctrl": "running"
+   }
+  }
+ },
+ "WifiMaster1/WifiStation0": {
+  "status": "connected",
+  "mode": "802.11ax",
+  "ap": "02:00:00:00:00:05",
+  "channel": 52,
+  "rssi": -21,
+  "mcs": 11,
+  "nss": 2,
+  "bw": "80",
+  "rate": 1201,
+  "noise": -21,
+  "bhmetric": 0,
+  "pmf": false,
+  "id": "WifiMaster1/WifiStation0",
+  "index": 0,
+  "interface-name": "WifiMaster1/WifiStation0",
+  "type": "WifiStation",
+  "description": "Upstream",
+  "traits": [
+   "Wireless",
+   "Mac",
+   "Ethernet",
+   "Ip",
+   "Ip6",
+   "Supplicant",
+   "EthernetIp",
+   "Wifi",
+   "WifiStation",
+   "MtkWifiStation"
+  ],
+  "link": "up",
+  "connected": "yes",
+  "state": "up",
+  "mtu": 1500,
+  "tx-queue-length": 1000,
+  "admin-only": false,
+  "address": "192.168.1.38",
+  "mask": "255.255.255.0",
+  "uptime": 27804,
+  "global": true,
+  "defaultgw": true,
+  "priority": 350,
+  "security-level": "public",
+  "ipv6": {
+   "addresses": [
+    {
+     "address": "fe80::dc0d:abff:fead:97c5",
+     "prefix-length": 64,
+     "proto": "KERNEL",
+     "valid-lifetime": "infinite"
+    }
+   ],
+   "defaultgw": false
+  },
+  "mac": "02:00:00:00:00:06",
+  "auth-type": "none",
+  "ssid": "Upstream",
+  "encryption": "wpa2",
+  "summary": {
+   "layer": {
+    "conf": "running",
+    "link": "running",
+    "ipv4": "running",
+    "ipv6": "disabled",
+    "ctrl": "running"
+   }
+  }
+ },
+ "Bridge0": {
+  "id": "Bridge0",
+  "index": 0,
+  "interface-name": "Home",
+  "type": "Bridge",
+  "description": "Home network",
+  "traits": [
+   "Mac",
+   "Ethernet",
+   "Ip",
+   "Ip6",
+   "Supplicant",
+   "EthernetIp",
+   "Bridge"
+  ],
+  "link": "up",
+  "connected": "yes",
+  "state": "up",
+  "mtu": 1500,
+  "tx-queue-length": 0,
+  "admin-only": false,
+  "address": "192.168.10.1",
+  "mask": "255.255.255.0",
+  "uptime": 90722,
+  "global": false,
+  "security-level": "private",
+  "ipv6": {
+   "addresses": [
+    {
+     "address": "fd61:2a75:49c6:0:d60d:abff:fead:97c5",
+     "prefix-length": 64,
+     "proto": "SLAAC",
+     "valid-lifetime": "infinite"
+    },
+    {
+     "address": "fe80::d60d:abff:fead:97c5",
+     "prefix-length": 64,
+     "proto": "KERNEL",
+     "valid-lifetime": "infinite"
+    }
+   ]
+  },
+  "mac": "02:00:00:00:00:02",
+  "auth-type": "none",
+  "bridge": {
+   "interface": [
+    {
+     "link": true,
+     "interface": "GigabitEthernet0/Vlan1"
+    },
+    {
+     "link": true,
+     "interface": "WifiMaster0/AccessPoint0"
+    },
+    {
+     "link": true,
+     "interface": "WifiMaster1/AccessPoint0"
+    }
+   ]
+  },
+  "summary": {
+   "layer": {
+    "conf": "running",
+    "link": "running",
+    "ipv4": "running",
+    "ipv6": "running",
+    "ctrl": "running"
+   }
+  }
+ },
+ "1": {
+  "id": "GigabitEthernet0/1",
+  "index": 1,
+  "interface-name": "1",
+  "label": "1",
+  "type": "Port",
+  "traits": [
+   "EthernetPort",
+   "SwitchPort",
+   "MtkSwitchPort"
+  ],
+  "link": "up",
+  "speed": "1000",
+  "duplex": "full",
+  "auto-negotiation": "on",
+  "flow-control": "on",
+  "eee": "off",
+  "last-change": "7516.228426",
+  "last-overflow": "0",
+  "cable-diagnostics": false,
+  "admin-only": false,
+  "public": false,
+  "link-group": {
+   "supported": true,
+   "group-id": 0,
+   "master": true,
+   "enabled": false
+  },
+  "summary": {
+   "layer": {
+    "conf": "running",
+    "link": "running"
+   }
+  }
+ }
+}

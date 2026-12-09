@@ -89,6 +89,11 @@ func (xMod) Commands() []core.Command {
 «Включить/выключить интерфейс» и «Установить/Удалить пакет» требовали аргумент и показывали `[cli-doc]`; сборка `-tags no_tgbot` не собиралась (`readyFile`).
 Подробности — docs/BOT.md, раздел «Изменения v0.1.6-dev».
 
+v0.1.7-dev — отладка вживую на роутере пользователя (SSH): туннели (OpenSSH вместо dbclient, serveo, cloudflared http2 +
+ожидание готовности + проверка снаружи + сторожок в демоне, `rtk remote tunnel-test`), форматтеры по реальным
+ответам RCI (обезличенные образцы — internal/render/testdata/keenos-5.1.10), пароль Wi-Fi из RCI, переименование
+устройства без дублей. Подробности — docs/BOT.md «Изменения v0.1.7-dev», docs/ARCHITECTURE.md §8.
+
 ## Обновление rtk на роутере, когда демон запущен через S99rtk
 `S99rtk stop|restart` вызывает `killall rtk` (rc.func Entware: https://github.com/Entware/rtndev/blob/master/entware-opt/files/rc.func), то есть
 останавливает **все** процессы `rtk`, включая другой запущенный `rtk setup`/`rtk bot run`. Если других `rtk` нет, это нормально. Порядок:

@@ -123,7 +123,14 @@ func num(v any) (float64, bool) {
 	case float64:
 		return t, true
 	case string:
-		f, err := strconv.ParseFloat(strings.TrimSpace(t), 64)
+		t = strings.TrimSpace(t)
+		f, err := strconv.ParseFloat(t, 64)
+		if err != nil {
+			// KeenOS 5 отдаёт размеры строками с единицей: "vm-rss": "708 kB"
+			if a, unit, ok := strings.Cut(t, " "); ok && len(unit) <= 3 {
+				f, err = strconv.ParseFloat(a, 64)
+			}
+		}
 		return f, err == nil
 	}
 	return 0, false

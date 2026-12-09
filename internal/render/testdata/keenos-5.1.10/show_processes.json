@@ -1,0 +1,152 @@
+{
+ "process": [
+  {
+   "comm": "init",
+   "oom-adj": "0",
+   "oom-score": "0",
+   "oom-score-adj": "0",
+   "arg": [
+    "",
+    "",
+    "",
+    "",
+    "",
+    ""
+   ],
+   "state": "S (sleeping)",
+   "pid": "1",
+   "ppid": "0",
+   "vm-size": "1080 kB",
+   "vm-rss": "708 kB",
+   "vm-data": "28 kB",
+   "vm-stk": "132 kB",
+   "vm-exe": "12 kB",
+   "vm-lib": "884 kB",
+   "vm-swap": "0 kB",
+   "threads": "1",
+   "fds": 3,
+   "statistics": {
+    "interval": 30,
+    "cpu": {
+     "now": "90746.712727",
+     "min": 0,
+     "max": 0,
+     "avg": 0,
+     "cur": 0
+    }
+   }
+  },
+  {
+   "comm": "ndm",
+   "oom-adj": "-16",
+   "oom-score": "0",
+   "oom-score-adj": "-999",
+   "state": "S (sleeping)",
+   "pid": "421",
+   "ppid": "1",
+   "vm-size": "68540 kB",
+   "vm-rss": "36484 kB",
+   "vm-data": "36864 kB",
+   "vm-stk": "132 kB",
+   "vm-exe": "4 kB",
+   "vm-lib": "29524 kB",
+   "vm-swap": "0 kB",
+   "threads": "38",
+   "fds": 46,
+   "statistics": {
+    "interval": 30,
+    "cpu": {
+     "now": "90746.712889",
+     "min": 0,
+     "max": 1,
+     "avg": 0,
+     "cur": 0
+    }
+   }
+  },
+  {
+   "comm": "rtk",
+   "oom-adj": "0",
+   "oom-score": "12",
+   "oom-score-adj": "0",
+   "arg": [
+    "daemon"
+   ],
+   "state": "S (sleeping)",
+   "pid": "11306",
+   "ppid": "1",
+   "vm-size": "1267028 kB",
+   "vm-rss": "12980 kB",
+   "vm-data": "79368 kB",
+   "vm-stk": "132 kB",
+   "vm-exe": "3208 kB",
+   "vm-lib": "4 kB",
+   "vm-swap": "0 kB",
+   "threads": "9",
+   "fds": 7,
+   "statistics": {
+    "interval": 30,
+    "cpu": {
+     "now": "90746.713271",
+     "min": 0,
+     "max": 2,
+     "avg": 0,
+     "cur": 0
+    }
+   }
+  },
+  {
+   "comm": "cloudflared",
+   "oom-adj": "0",
+   "oom-score": "40",
+   "oom-score-adj": "0",
+   "arg": [
+    "tunnel",
+    "--no-autoupdate",
+    "--protocol",
+    "http2",
+    "--edge-ip-version",
+    "4",
+    "--loglevel",
+    "debug",
+    "--url",
+    "ssh://localhost:222"
+   ],
+   "state": "S (sleeping)",
+   "pid": "12477",
+   "ppid": "9401",
+   "vm-size": "1293044 kB",
+   "vm-rss": "42740 kB",
+   "vm-data": "96116 kB",
+   "vm-stk": "132 kB",
+   "vm-exe": "10488 kB",
+   "vm-lib": "4 kB",
+   "vm-swap": "0 kB",
+   "threads": "9",
+   "fds": 8,
+   "statistics": {
+    "interval": 30,
+    "cpu": {
+     "now": "90746.713297",
+     "min": 0,
+     "max": 0,
+     "avg": 0,
+     "cur": 0
+    }
+   }
+  },
+  {
+   "pid": -1,
+   "object": {
+    "id": "Bridge0 WPA EAP",
+    "state": "STOPPED"
+   },
+   "service": {
+    "configured": false,
+    "alive": false,
+    "started": true,
+    "state": "STOPPED"
+   }
+  }
+ ]
+}

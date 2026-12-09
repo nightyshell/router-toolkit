@@ -4,11 +4,14 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/OWNER/router-toolkit/internal/core"
@@ -119,6 +122,11 @@ func fillUIHooks(h *tgbot.Hooks, env *core.Env, route func() string) {
 		if !idRe.MatchString(id) {
 			return "", "", errors.New("недопустимый идентификатор")
 		}
+		// KeenOS 5.1.10 (проверено на железе): дерево конфигурации RCI отдаёт SSID и PSK открытым текстом:
+		// GET /rci/interface/<id>/ssid → "Имя", GET /rci/interface/<id>/authentication → {"wpa-psk":{"psk":"…"}}.
+		if ssid, pass, err := wifiSecretRCI(id); err == nil && (ssid != "" || pass != "") {
+			return ssid, pass, nil
+		}
 		out, err := keenetic.Ndmc(ctx, "show running-config")
 		if err != nil && out == "" {
 			return "", "", err
@@ -154,7 +162,12 @@ func listIfaces(ctx context.Context, env *core.Env, botRoute string) ([]tgbot.If
 			continue
 		}
 		info := tgbot.IfaceInfo{ID: f.ID, Title: f.Title, Type: f.Type, Addr: f.Addr, Up: f.Up}
-		linux := f.Field("system-name", "interface-name")
+		// «interface-name» в show/interface — это псевдоним CLI (AccessPoint, AccessPoint_5G), а не имя
+		// Linux; имя Linux (apcli1, br0) спрашиваем отдельно и только для поднятых интерфейсов с адресом.
+		linux := ""
+		if strings.HasPrefix(botRoute, "iface:") && f.Up && f.Addr != "" {
+			linux, _ = r.SystemNameOf(ctx, f.ID)
+		}
 		switch {
 		case wan.ID != "" && f.ID == wan.ID:
 			info.Warn = "это ваше подключение к интернету (WAN)"
@@ -185,8 +198,50 @@ func saveConfig(ctx context.Context) error {
 }
 
 // deviceOp: rename → `known host <имя> <mac>`; deny/permit → `ip hotspot host <mac> deny|permit`
-// (хост должен быть зарегистрирован командой known host). Команды из справочника Keenetic CLI
-// (archive.keenetic.ru, NDMS 2.xx); на KeenOS 5.1.10 не проверены.
+// (хост должен быть зарегистрирован командой known host). Команды из справочника Keenetic CLI.
+// На KeenOS 5.1.10 проверено только чтением: узлы конфигурации существуют и имеют ожидаемую форму —
+// GET /rci/known/host → {"<имя>":{"mac":"…"}}, GET /rci/ip/hotspot/host → [{"mac","access":"permit"}].
+// Сами изменения на железе не выполнялись.
+
+func cleanHostName(name string) string {
+	name = strings.NewReplacer(`"`, "", `'`, "", `\`, "", ";", "").Replace(textx.CleanLine(name))
+	return strings.TrimSpace(name)
+}
+
+func quoteArg(s string) string {
+	if strings.ContainsAny(s, " \t") {
+		return `"` + s + `"`
+	}
+	return s
+}
+
+// knownHostNames — имена записей known host с этим MAC (GET /rci/known/host).
+func knownHostNames(mac string) []string {
+	raw, err := keenetic.New().Raw("known/host")
+	if err != nil {
+		return nil
+	}
+	return parseKnownHosts(raw)[strings.ToLower(mac)]
+}
+
+// parseKnownHosts: {"<имя>":{"mac":"…"}} → mac → имена.
+func parseKnownHosts(raw []byte) map[string][]string {
+	var m map[string]struct {
+		MAC string `json:"mac"`
+	}
+	out := map[string][]string{}
+	if json.Unmarshal(raw, &m) != nil {
+		return out
+	}
+	for name, v := range m {
+		k := strings.ToLower(v.MAC)
+		out[k] = append(out[k], name)
+	}
+	for k := range out {
+		sort.Strings(out[k])
+	}
+	return out
+}
 func deviceOp(ctx context.Context, mac, op, arg string) error {
 	mac = strings.ToLower(mac)
 	if !macRe.MatchString(mac) {
@@ -200,24 +255,30 @@ func deviceOp(ctx context.Context, mac, op, arg string) error {
 		}
 	}
 	register := func(name string) error {
-		name = strings.NewReplacer(`"`, "", `'`, "", `\`, "", ";", "").Replace(textx.CleanLine(name))
-		name = strings.TrimSpace(name)
+		name = cleanHostName(name)
 		if name == "" {
 			return errors.New("пустое имя")
 		}
-		arg := name
-		if strings.ContainsAny(name, " \t") {
-			arg = `"` + name + `"`
-		}
-		if out, err := keenetic.Ndmc(ctx, "known host "+arg+" "+mac); err != nil {
+		if out, err := keenetic.Ndmc(ctx, "known host "+quoteArg(name)+" "+mac); err != nil {
 			return fmt.Errorf("%v %s", err, out)
 		}
 		return nil
 	}
 	switch op {
 	case "rename":
+		old := knownHostNames(mac)
 		if err := register(arg); err != nil {
 			return err
+		}
+		// Имя — ключ записи known host (GET /rci/known/host: {"<имя>":{"mac":…}}), поэтому новое имя
+		// создаёт вторую запись; старую с тем же MAC убираем. На железе не выполнялось (только чтение).
+		newName := cleanHostName(arg)
+		for _, n := range old {
+			if n != newName {
+				if out, err := keenetic.Ndmc(ctx, "no known host "+quoteArg(n)); err != nil {
+					log.Printf("rename %s: не удалось убрать старое имя %q: %v %s", mac, n, err, out)
+				}
+			}
 		}
 	case "deny", "permit":
 		if cur == nil || !cur.Known { // правило можно задать только для зарегистрированного устройства
@@ -240,13 +301,56 @@ func deviceOp(ctx context.Context, mac, op, arg string) error {
 
 var apRe = regexp.MustCompile(`^(WifiMaster\d+)/AccessPoint(\d+)$`)
 
+// wifiSecretRCI читает SSID и пароль из дерева конфигурации RCI (только чтение).
+func wifiSecretRCI(id string) (ssid, pass string, err error) {
+	r := keenetic.New()
+	if raw, e := r.Raw("interface/" + id + "/ssid"); e == nil {
+		_ = json.Unmarshal(raw, &ssid)
+	}
+	raw, err := r.Raw("interface/" + id + "/authentication")
+	if err != nil {
+		return ssid, "", err
+	}
+	var a struct {
+		PSK struct {
+			PSK string `json:"psk"`
+		} `json:"wpa-psk"`
+	}
+	_ = json.Unmarshal(raw, &a)
+	return ssid, a.PSK.PSK, nil
+}
+
+// wifiBand: диапазон радиомодуля по его каналу из show/interface (WifiMaster0: channel 3 → 2,4 ГГц,
+// WifiMaster1: channel 52 → 5 ГГц на WBR3000UAX). Без канала — по номеру модуля, как принято в Keenetic.
+func wifiBand(master string, channel float64) string {
+	switch {
+	case channel > 0 && channel <= 14:
+		return "2,4 ГГц"
+	case channel >= 32 && channel < 200:
+		return "5 ГГц"
+	case master == "WifiMaster0":
+		return "2,4 ГГц"
+	case master == "WifiMaster1":
+		return "5 ГГц"
+	}
+	return master
+}
+
 func listWifi() ([]tgbot.WifiNet, error) {
 	raw, err := keenetic.New().Raw("show/interface")
 	if err != nil {
 		return nil, fmt.Errorf("список сетей недоступен: %v", err)
 	}
 	var out []tgbot.WifiNet
-	for _, f := range render.ParseIfaces(raw) {
+	all := render.ParseIfaces(raw)
+	chans := map[string]float64{}
+	for _, f := range all {
+		if f.Type == "WifiMaster" {
+			ch, _ := strconv.ParseFloat(f.Field("channel"), 64)
+			chans[f.ID] = ch
+		}
+	}
+	for _, f := range all {
 		m := apRe.FindStringSubmatch(f.ID)
 		if m == nil {
 			continue
@@ -255,13 +359,7 @@ func listWifi() ([]tgbot.WifiNet, error) {
 		if !f.Up && ssid == "" {
 			continue // неиспользуемая точка доступа
 		}
-		band := m[1]
-		switch m[1] {
-		case "WifiMaster0":
-			band = "2,4 ГГц" // по умолчанию в Keenetic: Master0 — 2,4, Master1 — 5 ГГц (не проверено на этом роутере)
-		case "WifiMaster1":
-			band = "5 ГГц"
-		}
+		band := wifiBand(m[1], chans[m[1]])
 		guest := m[2] != "0" || strings.Contains(strings.ToLower(f.Field("description", "interface-name")), "guest")
 		kind := "Основная"
 		if guest {

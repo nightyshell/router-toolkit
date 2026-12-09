@@ -11,7 +11,7 @@ func TestWansDoubleString(t *testing.T) {
 	// show/wans приходит JSON-строкой с JSON внутри; ut=15260 с → 4:14
 	raw := []byte(`"{\"version\":1,\"wan\":{\"id\":\"WifiMaster0/WifiStation0\",\"ip\":\"192.168.1.5\",\"ut\":15260,\"wb\":80,\"wr\":1201,\"wm\":\"802.11ax\",\"we\":\"wpa2\"},\"wbk\":[]}"`)
 	out := Wans(raw)
-	for _, want := range []string{"WifiMaster0/WifiStation0", "192.168.1.5", "4:14", "802.11ax", "wpa2", "80 / 1201"} {
+	for _, want := range []string{"WifiMaster0/WifiStation0", "192.168.1.5", "4:14", "802.11ax", "WPA2", "80 МГц", "1201 Мбит/с"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("нет %q в\n%s", want, out)
 		}

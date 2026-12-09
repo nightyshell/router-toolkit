@@ -1,0 +1,47 @@
+[
+ {
+  "protocol": "TCP",
+  "src": "192.168.10.77",
+  "dst": "203.0.113.10",
+  "sport": 53394,
+  "dport": 443,
+  "bytes": 4810,
+  "packets": 8,
+  "src-out": "203.0.113.10",
+  "dst-out": "192.168.1.38",
+  "sport-out": 443,
+  "dport-out": 53394,
+  "bytes-out": 92,
+  "packets-out": 2
+ },
+ {
+  "protocol": "TCP",
+  "src": "192.168.10.77",
+  "dst": "203.0.113.11",
+  "sport": 6578,
+  "dport": 80,
+  "bytes": 52,
+  "packets": 1,
+  "src-out": "203.0.113.11",
+  "dst-out": "192.168.1.38",
+  "sport-out": 80,
+  "dport-out": 6578,
+  "bytes-out": 0,
+  "packets-out": 0
+ },
+ {
+  "protocol": "TCP",
+  "src": "192.168.10.77",
+  "dst": "203.0.113.12",
+  "sport": 55722,
+  "dport": 5228,
+  "bytes": 9884,
+  "packets": 181,
+  "src-out": "203.0.113.12",
+  "dst-out": "192.168.1.38",
+  "sport-out": 5228,
+  "dport-out": 55722,
+  "bytes-out": 16761,
+  "packets-out": 184
+ }
+]

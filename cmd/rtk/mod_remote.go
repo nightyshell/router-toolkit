@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"net/netip"
@@ -37,6 +38,7 @@ func (remoteMod) Commands() []core.Command {
 		{Name: "open", Label: "Открыть доступ", Help: "open <app> [часы] [источник-CIDR]: белый IP — порт на WAN, серый — туннель", TG: true, Menu: "🔓 Удалённый доступ", Admin: true, Run: cmdOpen},
 		{Name: "close", Label: "Закрыть доступ", Help: "close <app>", TG: true, Menu: "🔓 Удалённый доступ", Run: cmdClose},
 		{Name: "status", Label: "Открытые доступы", Help: "открытые доступы", TG: true, Menu: "🔓 Удалённый доступ", Run: cmdRemoteStatus},
+		{Name: "tunnel-test", Help: "tunnel-test [провайдер|all]: поднять тестовый туннель к встроенной странице, проверить снаружи и закрыть", Run: cmdTunnelTest},
 		{Name: "fw-apply", Help: "восстановить правила (вызывается ndm-хуком netfilter.d)", Run: cmdFWApply},
 	}
 }
@@ -45,9 +47,11 @@ func (remoteMod) Commands() []core.Command {
 func (remoteMod) Start(ctx context.Context, env *core.Env) error {
 	t := time.NewTicker(time.Minute)
 	defer t.Stop()
+	tick := 0
 	for {
 		select {
 		case <-ctx.Done():
+			stopTunnels()
 			return nil
 		case <-t.C:
 		}
@@ -65,14 +69,82 @@ func (remoteMod) Start(ctx context.Context, env *core.Env) error {
 			if exp, ok := tunExpiry[app]; ok && time.Now().After(exp) {
 				ss.Stop()
 				delete(sessions, app)
+				delete(tunFails, app)
 				log.Printf("туннель %s закрыт по TTL", app)
 			}
+		}
+		tunMu.Unlock()
+		tick++
+		if tick%3 == 0 { // раз в 3 минуты: жив ли туннель снаружи
+			watchTunnels(ctx, env)
+		}
+	}
+}
+
+// watchTunnels перезапускает туннели, которые умерли (процесс завершился или два раза подряд
+// не ответили снаружи). Адрес при этом меняется — новый виден в «Открытые доступы».
+func watchTunnels(ctx context.Context, env *core.Env) {
+	tunMu.Lock()
+	snap := map[string]*tunnel.Session{}
+	for app, ss := range sessions {
+		snap[app] = ss
+	}
+	tunMu.Unlock()
+	for app, ss := range snap {
+		dead := !ss.Alive()
+		if !dead {
+			pctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+			_, err := tunnel.Probe(pctx, nil, ss.URL)
+			cancel()
+			tunMu.Lock()
+			if err != nil {
+				tunFails[app]++
+				log.Printf("туннель %s (%s) не отвечает: %v", app, ss.URL, err)
+			} else {
+				tunFails[app] = 0
+			}
+			dead = tunFails[app] >= 2
+			tunMu.Unlock()
+		}
+		if !dead {
+			continue
+		}
+		ss.Stop()
+		nss, p, err := startTunnel(ctx, env, ss.Port, log.Writer())
+		tunMu.Lock()
+		if cur := sessions[app]; cur != ss { // доступ закрыли/переоткрыли, пока перезапускали
+			tunMu.Unlock()
+			if nss != nil {
+				nss.Stop()
+			}
+			continue
+		}
+		delete(tunFails, app)
+		if err != nil {
+			delete(sessions, app)
+			log.Printf("туннель %s умер и не перезапустился: %v", app, err)
+		} else {
+			sessions[app] = nss
+			log.Printf("туннель %s перезапущен: %s %s", app, p.ID, nss.URL)
 		}
 		tunMu.Unlock()
 	}
 }
 
-var tunExpiry = map[string]time.Time{}
+// stopTunnels — при остановке демона гасим дочерние процессы туннелей.
+func stopTunnels() {
+	tunMu.Lock()
+	defer tunMu.Unlock()
+	for app, ss := range sessions {
+		ss.Stop()
+		delete(sessions, app)
+	}
+}
+
+var (
+	tunExpiry = map[string]time.Time{}
+	tunFails  = map[string]int{} // подряд неудачных проверок снаружи
+)
 
 func wanIf(ctx context.Context, env *core.Env) string {
 	return wanLinux(ctx, env)
@@ -156,29 +228,80 @@ func cmdOpen(ctx context.Context, env *core.Env, a []string) error {
 	if app.Proto != "http" {
 		return errors.New("серый IP: SSH через HTTP-туннель пока не поддержан (план: TCP-режим pinggy/localhost.run или ttyd)")
 	}
-	order := env.Cfg.List("tunnel.providers", []string{"cloudflared", "localhost.run", "pinggy"})
-	var lastErr error
-	for _, id := range order {
+	ss, p, err := startTunnel(ctx, env, port, env.Out)
+	if err != nil {
+		return err
+	}
+	tunMu.Lock()
+	if old := sessions[app.ID]; old != nil {
+		old.Stop()
+	}
+	sessions[app.ID], tunExpiry[app.ID] = ss, time.Now().Add(ttl)
+	delete(tunFails, app.ID)
+	tunMu.Unlock()
+	fmt.Fprintf(env.Out, "Туннель %s: %s → 127.0.0.1:%d (поднялся за %s; ограничения: %s)\n", p.ID, ss.URL, port, ss.Took.Round(time.Second), p.Limits)
+	if p.Hint != "" {
+		fmt.Fprintln(env.Out, p.Hint)
+	}
+	return nil
+}
+
+// tunnelOrder — порядок провайдеров (tunnel.providers), по умолчанию все известные.
+func tunnelOrder(env *core.Env) []string {
+	return env.Cfg.List("tunnel.providers", tunnel.IDs())
+}
+
+// startTunnel перебирает провайдеров, пока один не даст адрес, который отвечает снаружи.
+// «Мёртвый» туннель (Cloudflare 530 — типично при блокировке ТСПУ) останавливается, пробуем следующий.
+func startTunnel(ctx context.Context, env *core.Env, port int, out io.Writer) (*tunnel.Session, tunnel.Provider, error) {
+	var errs []string
+	for _, id := range tunnelOrder(env) {
 		p, ok := tunnel.Find(id)
 		if !ok {
 			continue
 		}
-		ss, err := tunnel.Start(ctx, p, port, 40*time.Second)
+		ss, err := tunnel.Start(ctx, p, port, 60*time.Second)
+		if err == nil {
+			err = probeTunnel(ctx, ss)
+			if err != nil {
+				ss.Stop()
+				if p.Hint != "" {
+					err = fmt.Errorf("%w. %s", err, p.Hint)
+				}
+			}
+		}
 		if err != nil {
-			lastErr = err
-			fmt.Fprintln(env.Out, "✗", err)
+			errs = append(errs, err.Error())
+			fmt.Fprintln(out, "✗", err)
 			continue
 		}
-		tunMu.Lock()
-		if old := sessions[app.ID]; old != nil {
-			old.Stop()
-		}
-		sessions[app.ID], tunExpiry[app.ID] = ss, time.Now().Add(ttl)
-		tunMu.Unlock()
-		fmt.Fprintf(env.Out, "Туннель %s: %s → 127.0.0.1:%d (ограничения: %s)\n", id, ss.URL, port, p.Limits)
-		return nil
+		return ss, p, nil
 	}
-	return fmt.Errorf("ни один туннель не поднялся: %v", lastErr)
+	if len(errs) == 0 {
+		return nil, tunnel.Provider{}, errors.New("нет ни одного провайдера туннелей (tunnel.providers)")
+	}
+	return nil, tunnel.Provider{}, errors.New("ни один туннель не поднялся")
+}
+
+// probeTunnel: несколько попыток — DNS нового имени и маршрут у сервиса появляются не мгновенно.
+func probeTunnel(ctx context.Context, ss *tunnel.Session) error {
+	var err error
+	for i := 0; i < 4; i++ {
+		if i > 0 {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(5 * time.Second):
+			}
+		}
+		pctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+		_, err = tunnel.Probe(pctx, nil, ss.URL)
+		cancel()
+		if err == nil {
+			return nil
+		}
+	}
+	return fmt.Errorf("%s: %s — %w", ss.Provider, ss.URL, err)
 }
 
 func ipAddrFromCfg(ctx context.Context, env *core.Env) netip.Addr {

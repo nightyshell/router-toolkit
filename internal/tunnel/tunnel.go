@@ -1,63 +1,98 @@
 // Package tunnel: публикация локального порта в интернет без белого IP.
-// Провайдеры (все бесплатные; ограничения — docs/ARCHITECTURE.md):
-//   - localhost.run  — SSH reverse tunnel, клиент не нужен (dbclient из Entware), домен ротируется
+// Провайдеры (все бесплатные; ограничения — docs/ARCHITECTURE.md). Проверено на роутере (v0.1.7-dev):
+//   - localhost.run  — SSH reverse tunnel, клиент OpenSSH (/opt/bin/ssh), домен *.lhr.life ротируется
 //   - pinggy         — SSH reverse tunnel на порт 443, бесплатный туннель живёт 60 минут
-//   - cloudflared    — Quick Tunnel *.trycloudflare.com, без аккаунта; бинарник ~25-29 МБ => только на USB
-//   - ngrok (агент)  — 1 постоянный dev-домен на аккаунт; нужен токен и внешний агент (TODO)
+//   - serveo         — SSH reverse tunnel, keyboard-interactive без ключа, у бесплатного — страница-предупреждение
+//   - cloudflared    — Quick Tunnel *.trycloudflare.com, без аккаунта; только --protocol http2 (QUIC режут)
 //
-// Для SSH и TCP-сервисов через HTTP-туннели используется ttyd/websocket или TCP-режим провайдера (TODO).
+// Dropbear dbclient с этими сервисами не работает («Remote closed the connection» — проверено
+// с -y -y, с ключом и без): нужен OpenSSH-клиент (opkg install openssh-client). dbclient остаётся
+// запасным вариантом на случай, если сервис его когда-нибудь примет.
 package tunnel
 
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os/exec"
 	"regexp"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
+
+	"github.com/OWNER/router-toolkit/internal/textx"
 )
 
+// Provider — один бесплатный сервис туннелей.
 type Provider struct {
 	ID      string
-	Binary  string // внешняя программа
-	Args    func(localPort int) []string
+	SSH     bool                    // SSH reverse tunnel: клиент выбирается сам (OpenSSH, затем dbclient)
+	Binary  string                  // внешняя программа (для не-SSH провайдеров)
+	Args    func(port int) []string // аргументы Binary (не-SSH)
+	Remote  func(port int) (host string, sshPort int, fwd string, kbd bool)
 	URLExpr *regexp.Regexp
+	Skip    *regexp.Regexp // URL-ы из вывода, которые не являются адресом туннеля (дашборды, API)
+	Ready   *regexp.Regexp // строка готовности после URL (cloudflared: соединение с edge); nil = готов сразу
 	Limits  string
+	Hint    string // что сказать пользователю, если туннель «мёртвый»
 }
+
+// CFSubnets — подсети edge Cloudflare Tunnel (порт 7844). На части российских провайдеров соединения
+// к ним замирают после ~16–20 КБ (ТСПУ); помогает маршрут этих подсетей через VPN на вышестоящем роутере.
+var CFSubnets = []string{"198.41.192.0/24", "198.41.200.0/24"}
 
 var Providers = []Provider{
 	{
-		ID: "localhost.run", Binary: "dbclient",
+		ID: "cloudflared", Binary: "cloudflared",
 		Args: func(p int) []string {
-			// -y принять ключ хоста (TOFU), -N без shell, -K keepalive.
-			// TODO(проверить на роутере): поведение dbclient без ключа с localhost.run
-			// (документация показывает OpenSSH: ssh -R 80:localhost:8080 localhost.run).
-			return []string{"-y", "-N", "-K", "30", "-R", "80:127.0.0.1:" + strconv.Itoa(p), "nokey@localhost.run"}
+			// http2 + IPv4: QUIC (UDP 7844) у российских провайдеров заблокирован; метрики на случайном порту,
+			// чтобы не конфликтовать с уже запущенным cloudflared.
+			return []string{"tunnel", "--no-autoupdate", "--protocol", "http2", "--edge-ip-version", "4",
+				"--metrics", "127.0.0.1:0", "--url", "http://127.0.0.1:" + strconv.Itoa(p)}
 		},
-		URLExpr: regexp.MustCompile(`https://[a-z0-9.-]+\.lhr\.life|https://[a-z0-9.-]+\.localhost\.run`),
+		URLExpr: regexp.MustCompile(`https://[a-z0-9-]+\.trycloudflare\.com`),
+		Skip:    regexp.MustCompile(`^https://api\.trycloudflare\.com`),
+		Ready:   regexp.MustCompile(`Registered tunnel connection`),
+		Limits:  "временный домен, до 200 одновременных запросов, без SSE",
+		Hint: "Если адрес отвечает ошибкой 530 или страница «зависает» — провайдер режет соединения с Cloudflare. " +
+			"Помогает маршрут подсетей " + strings.Join(CFSubnets, " и ") + " через VPN на вышестоящем роутере.",
+	},
+	{
+		ID: "localhost.run", SSH: true,
+		Remote: func(p int) (string, int, string, bool) {
+			return "nokey@localhost.run", 22, "80:127.0.0.1:" + strconv.Itoa(p), false
+		},
+		URLExpr: regexp.MustCompile(`https://[a-z0-9.-]+\.lhr\.life|https://[a-z0-9-]+\.localhost\.run`),
+		Skip:    regexp.MustCompile(`^https://(admin\.)?localhost\.run`),
 		Limits:  "домен меняется регулярно; общий канал",
 	},
 	{
-		ID: "pinggy", Binary: "dbclient",
-		Args: func(p int) []string {
-			return []string{"-y", "-N", "-K", "30", "-p", "443", "-R", "0:127.0.0.1:" + strconv.Itoa(p), "free.pinggy.io"}
+		ID: "pinggy", SSH: true,
+		Remote: func(p int) (string, int, string, bool) {
+			return "free.pinggy.io", 443, "0:127.0.0.1:" + strconv.Itoa(p), false
 		},
-		URLExpr: regexp.MustCompile(`https://[a-z0-9.-]+\.pinggy[-a-z.]*\.(link|io|online)`),
-		Limits:  "бесплатный туннель 60 минут; сервер может спросить пароль (пустой) — dbclient без TTY, проверить",
+		// Реальный вывод: https://xxxx-1-2-3-4.run.pinggy-free.link и https://xxxx-1-2-3-4.free.pinggy.net
+		URLExpr: regexp.MustCompile(`https://[a-z0-9-]+\.[a-z0-9.-]*pinggy[-a-z0-9.]*\.(link|net|io|online)`),
+		Skip:    regexp.MustCompile(`^https://(dashboard|www|docs)\.pinggy\.io`),
+		Limits:  "бесплатный туннель 60 минут",
 	},
 	{
-		ID: "cloudflared", Binary: "cloudflared",
-		Args: func(p int) []string {
-			return []string{"tunnel", "--no-autoupdate", "--url", "http://127.0.0.1:" + strconv.Itoa(p)}
+		ID: "serveo", SSH: true,
+		Remote: func(p int) (string, int, string, bool) {
+			// Без зарегистрированного ключа serveo пускает только keyboard-interactive (без вопросов).
+			return "serveo.net", 22, "80:127.0.0.1:" + strconv.Itoa(p), true
 		},
-		URLExpr: regexp.MustCompile(`https://[a-z0-9-]+\.trycloudflare\.com`),
-		Limits:  "временный домен, до 200 одновременных запросов, без SSE",
+		URLExpr: regexp.MustCompile(`https://[a-z0-9-]+\.serveo(usercontent)?\.(com|net)`),
+		Skip:    regexp.MustCompile(`^https://(console\.)?serveo\.net`),
+		Limits:  "у бесплатного тарифа браузер сначала показывает страницу-предупреждение",
 	},
 }
 
+// Find ищет провайдера по ID.
 func Find(id string) (Provider, bool) {
 	for _, p := range Providers {
 		if p.ID == id {
@@ -67,54 +102,213 @@ func Find(id string) (Provider, bool) {
 	return Provider{}, false
 }
 
+// IDs — список ID провайдеров.
+func IDs() []string {
+	var r []string
+	for _, p := range Providers {
+		r = append(r, p.ID)
+	}
+	return r
+}
+
+var lookPath = exec.LookPath
+
+// Command — программа и аргументы для запуска провайдера на этой системе.
+func (p Provider) Command(port int) (string, []string, error) {
+	if !p.SSH {
+		if _, err := lookPath(p.Binary); err != nil {
+			return "", nil, fmt.Errorf("%s: не найден %s (opkg install %s)", p.ID, p.Binary, p.Binary)
+		}
+		return p.Binary, p.Args(port), nil
+	}
+	host, sp, fwd, kbd := p.Remote(port)
+	if bin, err := lookPath("ssh"); err == nil && !isDropbear(bin) {
+		// Без -N: localhost.run/pinggy/serveo печатают адрес в сессионный канал (проверено с -T).
+		a := []string{"-T",
+			"-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null",
+			"-o", "ServerAliveInterval=30", "-o", "ServerAliveCountMax=3",
+			"-o", "ExitOnForwardFailure=yes", "-o", "ConnectTimeout=20", "-o", "LogLevel=ERROR"}
+		if kbd {
+			a = append(a, "-o", "PreferredAuthentications=keyboard-interactive", "-o", "PubkeyAuthentication=no")
+		} else {
+			a = append(a, "-o", "BatchMode=yes")
+		}
+		if sp != 22 {
+			a = append(a, "-p", strconv.Itoa(sp))
+		}
+		return bin, append(a, "-R", fwd, host), nil
+	}
+	if _, err := lookPath("dbclient"); err == nil {
+		a := []string{"-y", "-y", "-N", "-K", "30"}
+		if sp != 22 {
+			a = append(a, "-p", strconv.Itoa(sp))
+		}
+		return "dbclient", append(a, "-R", fwd, host), nil
+	}
+	return "", nil, fmt.Errorf("%s: нужен SSH-клиент (opkg install openssh-client)", p.ID)
+}
+
+// isDropbear: на Entware ssh бывает ссылкой на dropbear (multi-call), с ним сервисы не работают.
+func isDropbear(bin string) bool {
+	out, _ := exec.Command(bin, "-V").CombinedOutput()
+	return strings.Contains(strings.ToLower(string(out)), "dropbear")
+}
+
 // Session — запущенный туннель.
 type Session struct {
 	Provider string
 	Port     int
 	URL      string
-	cmd      *exec.Cmd
 	Started  time.Time
+	Took     time.Duration // от запуска до готовности
+
+	cmd  *exec.Cmd
+	done chan struct{}
+	stop sync.Once
 }
 
+// Alive — процесс провайдера ещё работает.
+func (s *Session) Alive() bool {
+	if s == nil || s.done == nil {
+		return false
+	}
+	select {
+	case <-s.done:
+		return false
+	default:
+		return true
+	}
+}
+
+// Stop завершает процесс туннеля (повторный вызов безопасен).
 func (s *Session) Stop() {
-	if s.cmd != nil && s.cmd.Process != nil {
-		s.cmd.Process.Kill()
-		s.cmd.Wait()
+	if s == nil {
+		return
 	}
+	s.stop.Do(func() {
+		if s.cmd != nil && s.cmd.Process != nil {
+			s.cmd.Process.Kill()
+		}
+		if s.done != nil {
+			select {
+			case <-s.done:
+			case <-time.After(5 * time.Second):
+			}
+		}
+	})
 }
 
-// Start запускает провайдера и ждёт публичный URL в его выводе.
+// Start запускает провайдера и ждёт публичный URL (и строку готовности, если она у провайдера есть).
 func Start(ctx context.Context, p Provider, port int, wait time.Duration) (*Session, error) {
-	if _, err := exec.LookPath(p.Binary); err != nil {
-		return nil, fmt.Errorf("%s: не найден %s (opkg install ...)", p.ID, p.Binary)
+	bin, args, err := p.Command(port)
+	if err != nil {
+		return nil, err
 	}
-	cmd := exec.Command(p.Binary, p.Args(port)...)
+	cmd := exec.Command(bin, args...)
 	pr, pw := io.Pipe()
 	cmd.Stdout, cmd.Stderr = pw, pw
 	if err := cmd.Start(); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%s: %w", p.ID, err)
 	}
-	s := &Session{Provider: p.ID, Port: port, cmd: cmd, Started: time.Now()}
-	found := make(chan string, 1)
-	var once sync.Once
+	s := &Session{Provider: p.ID, Port: port, cmd: cmd, Started: time.Now(), done: make(chan struct{})}
+	urlc := make(chan string, 1)
+	readyc := make(chan struct{})
+	var tailMu sync.Mutex
+	var tail []string
 	go func() {
 		sc := bufio.NewScanner(pr)
+		sc.Buffer(make([]byte, 64*1024), 1024*1024)
+		gotURL, ready := false, false
 		for sc.Scan() {
-			if u := p.URLExpr.FindString(sc.Text()); u != "" {
-				once.Do(func() { found <- u })
+			line := textx.CleanCLI(sc.Text())
+			if line == "" {
+				continue
+			}
+			tailMu.Lock()
+			if tail = append(tail, line); len(tail) > 8 {
+				tail = tail[1:]
+			}
+			tailMu.Unlock()
+			if !gotURL {
+				if u := FindURL(p, line); u != "" {
+					gotURL = true
+					urlc <- u
+				}
+			}
+			if gotURL && !ready && (p.Ready == nil || p.Ready.MatchString(line)) {
+				ready = true
+				close(readyc)
 			}
 		}
+		io.Copy(io.Discard, pr) // не блокируем процесс, если сканер остановился на длинной строке
 	}()
-	go func() { cmd.Wait(); pw.Close() }()
-	select {
-	case u := <-found:
-		s.URL = u
-		return s, nil
-	case <-time.After(wait):
+	go func() { cmd.Wait(); pw.Close(); close(s.done) }()
+
+	fail := func(err error) (*Session, error) {
 		s.Stop()
-		return nil, fmt.Errorf("%s: URL не получен за %v", p.ID, wait)
-	case <-ctx.Done():
-		s.Stop()
-		return nil, ctx.Err()
+		tailMu.Lock()
+		last := strings.Join(tail, " | ")
+		tailMu.Unlock()
+		if last != "" {
+			err = fmt.Errorf("%w (вывод: %s)", err, textx.TruncRunes(last, 300))
+		}
+		return nil, err
 	}
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	for {
+		select {
+		case u := <-urlc:
+			s.URL = u
+		case <-readyc:
+			readyc = nil
+			s.Took = time.Since(s.Started)
+			return s, nil
+		case <-s.done:
+			return fail(fmt.Errorf("%s: клиент завершился, не выдав адрес", p.ID))
+		case <-timer.C:
+			if s.URL != "" {
+				return fail(fmt.Errorf("%s: адрес %s получен, но соединение с сервисом не установилось за %v", p.ID, s.URL, wait))
+			}
+			return fail(fmt.Errorf("%s: адрес не получен за %v", p.ID, wait))
+		case <-ctx.Done():
+			return fail(ctx.Err())
+		}
+	}
+}
+
+// FindURL ищет в строке вывода адрес туннеля (пропуская ссылки на дашборды/документацию).
+func FindURL(p Provider, line string) string {
+	for _, u := range p.URLExpr.FindAllString(line, -1) {
+		if p.Skip == nil || !p.Skip.MatchString(u) {
+			return u
+		}
+	}
+	return ""
+}
+
+// ErrDead — туннель поднят, но снаружи не отвечает (Cloudflare 530 и т.п.).
+var ErrDead = errors.New("туннель не отвечает снаружи")
+
+// Probe проверяет туннель снаружи: GET по его URL. Возвращает HTTP-код; 530/1033 и сетевые
+// ошибки — ErrDead. Любой другой код (в т.ч. 502 — нет приложения на порту) значит, что сам туннель жив.
+func Probe(ctx context.Context, hc *http.Client, url string) (int, error) {
+	if hc == nil {
+		hc = &http.Client{Timeout: 20 * time.Second}
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return 0, err
+	}
+	req.Header.Set("User-Agent", "rtk-tunnel-probe")
+	resp, err := hc.Do(req)
+	if err != nil {
+		return 0, fmt.Errorf("%w: %v", ErrDead, err)
+	}
+	io.Copy(io.Discard, io.LimitReader(resp.Body, 64*1024))
+	resp.Body.Close()
+	if resp.StatusCode == 530 {
+		return resp.StatusCode, fmt.Errorf("%w: HTTP 530", ErrDead)
+	}
+	return resp.StatusCode, nil
 }
