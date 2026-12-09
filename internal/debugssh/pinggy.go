@@ -112,7 +112,7 @@ func StartPinggy(ctx context.Context, srv *Server) (*Exposure, error) {
 			}
 			go ssh.DiscardRequests(rq)
 			src := net.JoinHostPort(p.OrigAddr, strconv.Itoa(int(p.OrigPort)))
-			go srv.ServeConn(&chanConn{Channel: ch, remote: src}, src+" через pinggy")
+			go srv.ServeConn(&chanConn{Channel: ch, remote: src}, "через pinggy (TCP), адрес выхода "+src)
 		}
 	}()
 	go func() { // keepalive: обрыв, который TCP сам не замечает

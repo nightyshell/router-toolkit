@@ -41,6 +41,10 @@ func main() {
 		usage()
 		os.Exit(2)
 	}
+	// Клиент для подключающегося (ProxyCommand): работает на любой Linux-машине, без конфига и журнала роутера.
+	if len(args) >= 2 && args[0] == "debug" && args[1] == "connect" {
+		os.Exit(debugConnect(args[2:]))
+	}
 	cfg, err := config.Load(*cfgPath)
 	if err != nil {
 		log.Fatalf("конфиг: %v", err)

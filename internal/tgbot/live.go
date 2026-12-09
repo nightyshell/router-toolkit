@@ -214,6 +214,47 @@ func (b *Bot) Notify(ctx context.Context, text string) error {
 	return nil
 }
 
+// NotifyMsgs — как Notify, но возвращает id отправленных сообщений (чат → сообщение), чтобы потом их править.
+func (b *Bot) NotifyMsgs(ctx context.Context, text string) (map[int64]int64, error) {
+	if b.httpc() == nil {
+		return nil, errors.New("нет связи с Telegram")
+	}
+	ids := map[int64]int64{}
+	var last error
+	for id := range b.Allowed {
+		v := url.Values{"chat_id": {strconv.FormatInt(id, 10)}, "text": {prepText(text)}, "parse_mode": {"HTML"},
+			"reply_markup": {markup([][]button{{{"📟 Открыть меню", "nm:"}}})}}
+		var m struct {
+			MessageID int64 `json:"message_id"`
+		}
+		if err := b.api(ctx, "sendMessage", v, &m); err != nil {
+			last = err
+			continue
+		}
+		ids[id] = m.MessageID
+	}
+	if len(ids) == 0 && last != nil {
+		return nil, last
+	}
+	return ids, nil
+}
+
+// NotifyEdit — изменить текст уведомлений, отправленных NotifyMsgs.
+func (b *Bot) NotifyEdit(ctx context.Context, ids map[int64]int64, text string) error {
+	var last error
+	for chat, msg := range ids {
+		if msg <= 0 {
+			continue
+		}
+		v := url.Values{"chat_id": {strconv.FormatInt(chat, 10)}, "message_id": {strconv.FormatInt(msg, 10)},
+			"text": {prepText(text)}, "parse_mode": {"HTML"}, "reply_markup": {markup([][]button{{{"📟 Открыть меню", "nm:"}}})}}
+		if err := b.api(ctx, "editMessageText", v, nil); err != nil && !strings.Contains(err.Error(), "not modified") {
+			last = err
+		}
+	}
+	return last
+}
+
 // ---- входящий текст ----
 
 func isCommandText(t string) bool { return strings.HasPrefix(strings.TrimSpace(t), "/") }

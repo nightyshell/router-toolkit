@@ -14,7 +14,7 @@
 | `debug` | 🛠 Доступ для отладки: временный SSH к роутеру для помощника (ИИ-агента или специалиста) по его публичному ключу |
 | `sys` | Сведения о системе и самом rtk |
 
-Статус: **0.1.13-dev** (предрелиз). Собирается и проходит тесты; проверено на Cudy WBR3000UAX с KeenOS 5.1.10 (aarch64) — в том числе Telegram-бот, удалённый доступ через туннели, диагностика накопителя.
+Статус: **0.1.14-dev** (предрелиз). Собирается и проходит тесты; проверено на Cudy WBR3000UAX с KeenOS 5.1.10 (aarch64) — в том числе Telegram-бот, удалённый доступ через туннели, диагностика накопителя.
 Что проверено, а что нет — `docs/ARCHITECTURE.md` (раздел «Статус проверки»).
 
 ## Установка
@@ -27,9 +27,9 @@ curl -fsSL https://raw.githubusercontent.com/nightyshell/router-toolkit/main/scr
 Если на роутере нет `curl` или он не принимает сертификаты, скрипт ставит/обновляет `curl` и `ca-bundle` через opkg.
 Дальше: `rtk setup` — создать бота у @BotFather и привязать владельца.
 
-Переменные: `RTK_VERSION=v0.1.13-dev` (конкретная версия), `RTK_DRY_RUN=1` (только скачать и проверить суммы),
+Переменные: `RTK_VERSION=v0.1.14-dev` (конкретная версия), `RTK_DRY_RUN=1` (только скачать и проверить суммы),
 `RTK_FORCE=1` (переустановить ту же версию), `RTK_REPO=владелец/репозиторий`, `RTK_ARCH=aarch64-3.10` (архитектура вручную).
-Пример: `curl -fsSL …/install.sh | RTK_VERSION=v0.1.13-dev sh`.
+Пример: `curl -fsSL …/install.sh | RTK_VERSION=v0.1.14-dev sh`.
 
 Вручную: скачайте `rtk_<версия>_<архитектура>.ipk` со [страницы релизов](https://github.com/nightyshell/router-toolkit/releases) и `opkg install` его.
 
@@ -38,9 +38,9 @@ curl -fsSL https://raw.githubusercontent.com/nightyshell/router-toolkit/main/scr
 из официальных установщиков Entware; прошивка Keenetic ставит Entware на накопитель и в конце запускает `install.sh`):
 ```sh
 # aarch64 (проверено на Cudy WBR3000UAX)
-opkg disk storage:/ https://github.com/nightyshell/router-toolkit/releases/download/v0.1.13-dev/aarch64-installer-rtk.tar.gz
+opkg disk storage:/ https://github.com/nightyshell/router-toolkit/releases/download/v0.1.14-dev/aarch64-installer-rtk.tar.gz
 # mipsel (роутеры на MIPS; на железе не проверялось)
-opkg disk storage:/ https://github.com/nightyshell/router-toolkit/releases/download/v0.1.13-dev/mipsel-installer-rtk.tar.gz
+opkg disk storage:/ https://github.com/nightyshell/router-toolkit/releases/download/v0.1.14-dev/mipsel-installer-rtk.tar.gz
 ```
 `storage:/` — имя вашего накопителя в прошивке. Если на этапе установки у роутера нет интернета, Entware всё равно установится,
 а rtk можно добавить командой из раздела «Установка».
@@ -54,8 +54,20 @@ opkg disk storage:/ https://github.com/nightyshell/router-toolkit/releases/downl
 4. Кнопки под сообщением: «🔄 Обновить» (адреса), «⏳ Продлить на 1 ч», «⛔ Закрыть». По истечении срока доступ закрывается сам.
 
 Как устроено: в rtk встроен SSH-сервер (shell, PTY, scp/sftp, `ssh -L`), он слушает только `127.0.0.1` на случайном порту и работает
-только пока сессия открыта. Наружу его выводят сразу несколько способов: pinggy TCP (встроенный клиент, без программ),
-cloudflared (если уже установлен; подключение через `cloudflared access ssh`), bore.pub. Мёртвый адрес перезапускается сам.
+только пока сессия открыта. Наружу его выводят сразу несколько способов, у каждого в сообщении ✅ или ❌ с причиной:
+* **SSH поверх HTTPS** — для помощников, у которых наружу открыт только HTTPS (в том числе через прокси). SSH идёт внутри WebSocket
+  по секретному пути `https://<адрес>/ws/<токен>` (токен новый на каждую сессию; всё остальное отвечает 404). Адрес публикуют
+  HTTP-туннели: 🇷🇺 CloudPub (если подключён — работает из России), loca.lt, pinggy, localhost.run, cloudflared. Подключение:
+  ```sh
+  curl -fsSLo /tmp/rtk https://github.com/nightyshell/router-toolkit/releases/download/v0.1.14-dev/rtk-linux-$(uname -m|sed 's/x86_64/amd64/;s/aarch64/arm64/') && chmod +x /tmp/rtk
+  ssh -o ProxyCommand='/tmp/rtk debug connect https://<адрес>/ws/<токен>' -o HostKeyAlias=rtk-<отпечаток> -o StrictHostKeyChecking=accept-new root@rtk
+  ```
+  (готовая строка для каждого адреса — в сообщении бота; `HTTPS_PROXY`/`NO_PROXY` учитываются). Без клиента rtk:
+  `ssh -o ProxyCommand='websocat --binary wss://<адрес>/ws/<токен> -H "Bypass-Tunnel-Reminder: 1"' root@rtk`.
+* **Прямой SSH (TCP)**: pinggy TCP (встроенный клиент), cloudflared `ssh://` (если уже установлен; подключение через
+  `cloudflared access ssh`), bore.pub.
+
+Мёртвый адрес перезапускается сам.
 Сессия переживает перезапуск rtk. Из консоли роутера: `rtk debug open [часы|0]`, `rtk debug status`, `rtk debug close`,
 `rtk debug keys`, `rtk debug key-add` (ключ на stdin), `rtk debug key-rm <N|SHA256:…>`.
 
@@ -63,7 +75,9 @@ cloudflared (если уже установлен; подключение чер
 * по умолчанию закрыто; открыть, добавить или удалить ключ может только владелец бота;
 * вход только по ключам из `/opt/etc/rtk/debug_authorized_keys` (0600), без паролей; закрытые ключи бот не принимает;
 * ключ хоста создаётся один раз (`/opt/etc/rtk/debug_host_ed25519`, 0600) — его отпечаток в сообщении позволяет проверить, что подключение к вашему роутеру;
-* каждое открытие, закрытие и вход (отпечаток ключа и откуда) пишутся в `/opt/var/log/rtk.log`, о каждом входе бот присылает уведомление;
+* каждое открытие, закрытие и вход (отпечаток ключа и маршрут) пишутся в `/opt/var/log/rtk.log`; бот присылает уведомление о первом входе
+  ключа, а следующие 30 минут правит то же сообщение (число входов, время последнего) вместо новых. Адрес в уведомлении — выход
+  туннеля/прокси, а не адрес помощника;
 * помощник получает права root — добавляйте только тех, кому доверяете, и закрывайте доступ, когда работа закончена; удаление ключа действует сразу;
 * из России зарубежные туннели могут не подниматься — бот покажет, какой способ не сработал и почему.
 

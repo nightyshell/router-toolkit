@@ -140,7 +140,7 @@ var Providers = []Provider{
 		Args: func(p int) []string {
 			// http2 + IPv4: QUIC (UDP 7844) у российских провайдеров заблокирован; метрики на случайном порту,
 			// чтобы не конфликтовать с уже запущенным cloudflared.
-			return []string{"tunnel", "--no-autoupdate", "--protocol", "http2", "--edge-ip-version", "4",
+			return []string{"tunnel", "--config", cfConfig(), "--no-autoupdate", "--protocol", "http2", "--edge-ip-version", "4",
 				"--metrics", freeAddr(), "--url", "http://127.0.0.1:" + strconv.Itoa(p)}
 		},
 		URLExpr: regexp.MustCompile(`https://[a-z0-9-]+\.trycloudflare\.com`),

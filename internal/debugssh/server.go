@@ -194,7 +194,7 @@ func (s *Server) Listen() (int, error) {
 			if err != nil {
 				return
 			}
-			go s.ServeConn(c, c.RemoteAddr().String())
+			go s.ServeConn(c, "через локальный порт (cloudflared ssh://, bore.pub или ssh -L), "+c.RemoteAddr().String())
 		}
 	}()
 	return ln.Addr().(*net.TCPAddr).Port, nil
@@ -274,7 +274,7 @@ func (s *Server) ServeConn(c net.Conn, source string) {
 	s.mu.Unlock()
 	defer func() { s.mu.Lock(); delete(s.conns, sc); s.mu.Unlock() }()
 	fp := sc.Permissions.Extensions["fp"]
-	s.logf("отладка: вход по SSH: пользователь %s, ключ %s %s, откуда %s", sc.User(), fp, sc.Permissions.Extensions["comment"], source)
+	s.logf("отладка: вход по SSH: пользователь %s, ключ %s %s, %s", sc.User(), fp, sc.Permissions.Extensions["comment"], source)
 	if s.OnLogin != nil {
 		s.OnLogin(sc.User(), fp, source)
 	}

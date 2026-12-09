@@ -11,12 +11,62 @@ func TestDebugText(t *testing.T) {
 		t.Fatal("закрытая сессия")
 	}
 	st := debugState{Open: true, Opened: time.Now(), Expiry: time.Now().Add(time.Hour), HostFP: "SHA256:host",
-		Addrs: []debugAddr{{Name: "pinggy", Host: "abc.a.free.pinggy.link", Port: 40123}, {Name: "cloudflared", Host: "x-y.trycloudflare.com"}}}
+		Addrs: []debugAddr{{Name: "pinggy", Host: "abc.a.free.pinggy.link", Port: 40123}, {Name: "cloudflared", Host: "x-y.trycloudflare.com"},
+			{Name: "https-loca.lt", URL: "https://abc.loca.lt/ws/tok123"}}}
 	s := debugText(st)
 	for _, w := range []string{"ssh -p 40123 root@abc.a.free.pinggy.link", "cloudflared access ssh --hostname %h", "x-y.trycloudflare.com",
-		"SHA256:host", "/rci/parse", "AGENTS.md"} {
+		"SHA256:host", "/rci/parse", "AGENTS.md",
+		"ProxyCommand='/tmp/rtk debug connect https://abc.loca.lt/ws/tok123'", "releases/download/", "rtk-linux-$(uname -m", "✅ loca.lt (HTTPS)", "SSH поверх HTTPS"} {
 		if !strings.Contains(s, w) {
 			t.Errorf("нет %q в:\n%s", w, s)
 		}
+	}
+}
+
+func TestDebugClientURL(t *testing.T) {
+	old := version
+	defer func() { version = old }()
+	for in, want := range map[string]string{"v0.1.14-dev": "v0.1.14-dev", "v0.1.14-dev-3-gabc123": "v0.1.14-dev", "dev": "v0.1.14-dev"} {
+		version = in
+		if u := debugClientURL(); !strings.Contains(u, "/download/"+want+"/rtk-linux-") {
+			t.Errorf("%s: %s", in, u)
+		}
+	}
+}
+
+func TestDebugTextFitsTelegram(t *testing.T) {
+	st := debugState{Open: true, HostFP: "SHA256:fq7Q/xyvM2bRZZq63PM1o3YdQC8keZhv2BmDpEDKurQ", Local: 40000}
+	for _, n := range []string{"https-cloudpub", "https-loca.lt", "https-pinggy", "https-localhost.run", "https-cloudflared"} {
+		st.Addrs = append(st.Addrs, debugAddr{Name: n, URL: "https://some-long-generated-name-1234.example-tunnel-domain.link/ws/1d429a3c8359959ba26d0013"})
+	}
+	st.Addrs = append(st.Addrs, debugAddr{Name: "pinggy", Host: "xnblm-1-2-3-4.run.pinggy-free.link", Port: 32853},
+		debugAddr{Name: "cloudflared", Host: "alert-discount-fate-actors.trycloudflare.com"}, debugAddr{Name: "bore.pub", Host: "bore.pub", Port: 41234})
+	s := debugText(st)
+	if n := len([]rune(s)); n > debugMaxText || !strings.Contains(s, "/rci/parse") || strings.Count(s, "debug connect") != 5 {
+		t.Fatalf("длина %d:\n%s", n, s)
+	}
+}
+
+func TestDebugLoginNotesAggregate(t *testing.T) {
+	d := t.TempDir()
+	oldS, oldK := debugStatePath, debugKeysPath
+	debugStatePath, debugKeysPath = d+"/st.json", d+"/keys"
+	defer func() { debugStatePath, debugKeysPath = oldS, oldK; setDebugBot(nil, nil, nil) }()
+	sends, edits := 0, []string{}
+	setDebugBot(nil, func(string) map[int64]int64 { sends++; return map[int64]int64{1: 10} },
+		func(ids map[int64]int64, s string) { edits = append(edits, s) })
+	dbgLogins = map[string]*debugLoginNote{}
+	for i := 0; i < 3; i++ {
+		debugOnLogin("root", "SHA256:aaa", "через loca.lt (HTTPS), адрес выхода 1.2.3.4")
+	}
+	debugOnLogin("root", "SHA256:bbb", "через CloudPub (HTTPS), адрес выхода 5.6.7.8")
+	if sends != 2 || len(edits) != 2 || !strings.Contains(edits[1], "входов: 3") || !strings.Contains(edits[1], "через loca.lt") {
+		t.Fatalf("sends=%d edits=%q", sends, edits)
+	}
+	// через 30 минут — новое сообщение
+	dbgLogins["SHA256:aaa"].sentAt = time.Now().Add(-31 * time.Minute)
+	debugOnLogin("root", "SHA256:aaa", "x")
+	if sends != 3 {
+		t.Fatalf("после 30 минут: sends=%d", sends)
 	}
 }
