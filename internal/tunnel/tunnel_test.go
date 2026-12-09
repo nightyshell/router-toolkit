@@ -69,8 +69,8 @@ func TestProbe(t *testing.T) {
 	code := 502
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(code) }))
 	defer srv.Close()
-	if _, err := Probe(context.Background(), nil, srv.URL); err != nil {
-		t.Fatal("502 = туннель жив, приложения нет:", err)
+	if _, err := Probe(context.Background(), nil, srv.URL); !errors.Is(err, ErrDead) {
+		t.Fatal("502 от сервиса туннеля = туннель мёртв:", err)
 	}
 	code = 530
 	if _, err := Probe(context.Background(), nil, srv.URL); !errors.Is(err, ErrDead) {

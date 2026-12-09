@@ -26,9 +26,9 @@ curl -fsSL https://raw.githubusercontent.com/nightyshell/router-toolkit/main/scr
 Если на роутере нет `curl` или он не принимает сертификаты, скрипт ставит/обновляет `curl` и `ca-bundle` через opkg.
 Дальше: `rtk setup` — создать бота у @BotFather и привязать владельца.
 
-Переменные: `RTK_VERSION=v0.1.9-dev` (конкретная версия), `RTK_DRY_RUN=1` (только скачать и проверить суммы),
+Переменные: `RTK_VERSION=v0.1.10-dev` (конкретная версия), `RTK_DRY_RUN=1` (только скачать и проверить суммы),
 `RTK_FORCE=1` (переустановить ту же версию), `RTK_REPO=владелец/репозиторий`, `RTK_ARCH=aarch64-3.10` (архитектура вручную).
-Пример: `curl -fsSL …/install.sh | RTK_VERSION=v0.1.9-dev sh`.
+Пример: `curl -fsSL …/install.sh | RTK_VERSION=v0.1.10-dev sh`.
 
 Вручную: скачайте `rtk_<версия>_<архитектура>.ipk` со [страницы релизов](https://github.com/nightyshell/router-toolkit/releases) и `opkg install` его.
 
@@ -37,9 +37,9 @@ curl -fsSL https://raw.githubusercontent.com/nightyshell/router-toolkit/main/scr
 из официальных установщиков Entware; прошивка Keenetic ставит Entware на накопитель и в конце запускает `install.sh`):
 ```sh
 # aarch64 (проверено на Cudy WBR3000UAX)
-opkg disk storage:/ https://github.com/nightyshell/router-toolkit/releases/download/v0.1.9-dev/aarch64-installer-rtk.tar.gz
+opkg disk storage:/ https://github.com/nightyshell/router-toolkit/releases/download/v0.1.10-dev/aarch64-installer-rtk.tar.gz
 # mipsel (роутеры на MIPS; на железе не проверялось)
-opkg disk storage:/ https://github.com/nightyshell/router-toolkit/releases/download/v0.1.9-dev/mipsel-installer-rtk.tar.gz
+opkg disk storage:/ https://github.com/nightyshell/router-toolkit/releases/download/v0.1.10-dev/mipsel-installer-rtk.tar.gz
 ```
 `storage:/` — имя вашего накопителя в прошивке. Если на этапе установки у роутера нет интернета, Entware всё равно установится,
 а rtk можно добавить командой из раздела «Установка».

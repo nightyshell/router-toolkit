@@ -178,8 +178,8 @@ func (b *Bot) initTelegram(ctx context.Context) {
 			log.Printf("tg deleteWebhook: %v", err)
 		}
 	}
+	// /start в список не включаем: он делает то же, что /menu (обработчик /start остаётся).
 	cmds, _ := json.Marshal([]map[string]string{
-		{"command": "start", "description": "Главное меню"},
 		{"command": "menu", "description": "Показать меню"},
 		{"command": "status", "description": "Статус роутера"},
 	})

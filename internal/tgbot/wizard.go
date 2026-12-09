@@ -177,13 +177,22 @@ func (b *Bot) runWizardOpen(ctx context.Context, chat, msg int64, w wizState) {
 		ui := &tgUI{b: b, chat: chat, out: &buf, msg: msg}
 		env.UI = ui
 		env.Progress = b.progressFn(ctx, chat, ui)
+		env.Screen = &tgScreen{b: b, chat: chat, ui: ui}
+		env.Flags = &core.OutFlags{}
 		cctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 		defer cancel()
 		args := []string{w.app, strconv.Itoa(w.hours), "--" + w.method}
 		if err := c.Run(cctx, &env, args); err != nil { // подтверждение уже было кнопкой мастера
 			fmt.Fprintf(&buf, "\nОшибка: %v", err)
 		}
-		b.showResult(ctx, chat, msg, buf.String(), "m:🔓 Удалённый доступ")
+		target := msg
+		if ui.msg != 0 {
+			target = ui.msg
+		}
+		if env.Flags != nil && env.Flags.OwnScreen {
+			return // команда сама ведёт своё сообщение (кнопки доступа) — не затираем его итогом
+		}
+		b.showResult(ctx, chat, target, buf.String(), "m:🔓 Удалённый доступ")
 	}()
 }
 

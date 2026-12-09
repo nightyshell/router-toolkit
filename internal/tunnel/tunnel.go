@@ -347,7 +347,7 @@ func FindURL(p Provider, line string) string {
 var ErrDead = errors.New("туннель не отвечает снаружи")
 
 // Probe проверяет туннель снаружи: GET по его URL. Возвращает HTTP-код; 530/1033 и сетевые
-// ошибки — ErrDead. Любой другой код (в т.ч. 502 — нет приложения на порту) значит, что сам туннель жив.
+// ошибки — ErrDead; 502–504 от сервиса туннеля тоже (см. ниже).
 func Probe(ctx context.Context, hc *http.Client, url string) (int, error) {
 	if hc == nil {
 		hc = Client()
@@ -370,9 +370,10 @@ func Probe(ctx context.Context, hc *http.Client, url string) (int, error) {
 	if resp.StatusCode == 530 {
 		return resp.StatusCode, fmt.Errorf("%w: HTTP 530", ErrDead)
 	}
-	// localhost.run отвечает «502 … no tunnel», пока имя не привязано к живому SSH-соединению
-	if resp.StatusCode >= 502 && resp.StatusCode <= 504 && strings.Contains(strings.ToLower(string(body)), "no tunnel") {
-		return resp.StatusCode, fmt.Errorf("%w: HTTP %d no tunnel", ErrDead, resp.StatusCode)
+	// 502–504: сервис туннеля не достучался до клиента (localhost.run/serveo отдают 502, когда SSH-соединения
+	// уже нет). Наш прокси сам отвечает 502 только если не отвечает приложение за ним — это не смерть туннеля.
+	if resp.StatusCode >= 502 && resp.StatusCode <= 504 && !strings.Contains(string(body), "Приложение за туннелем") {
+		return resp.StatusCode, fmt.Errorf("%w: HTTP %d", ErrDead, resp.StatusCode)
 	}
 	return resp.StatusCode, nil
 }

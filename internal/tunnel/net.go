@@ -2,11 +2,13 @@ package tunnel
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 )
@@ -48,7 +50,49 @@ func Lookup(ctx context.Context, host string) ([]string, error) {
 	if last == nil {
 		last = err
 	}
+	// На роутере обычный DNS (UDP/TCP 53) для некоторых зон, например *.trycloudflare.com, отвечает
+	// «нет такого имени», хотя через DNS-over-HTTPS имя видно. Поэтому последняя попытка — DoH.
+	if ips := lookupDoH(ctx, host); len(ips) > 0 {
+		return sortV4(ips), nil
+	}
 	return nil, last
+}
+
+// lookupDoH — A-записи через DNS-over-HTTPS (cloudflare-dns.com, dns.google).
+func lookupDoH(ctx context.Context, host string) []string {
+	hc := &http.Client{Timeout: 6 * time.Second}
+	for _, base := range []string{"https://cloudflare-dns.com/dns-query", "https://dns.google/resolve"} {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"?type=A&name="+url.QueryEscape(host), nil)
+		if err != nil {
+			continue
+		}
+		req.Header.Set("Accept", "application/dns-json")
+		resp, err := hc.Do(req)
+		if err != nil {
+			continue
+		}
+		var d struct {
+			Answer []struct {
+				Type int    `json:"type"`
+				Data string `json:"data"`
+			} `json:"Answer"`
+		}
+		err = json.NewDecoder(io.LimitReader(resp.Body, 64*1024)).Decode(&d)
+		resp.Body.Close()
+		if err != nil {
+			continue
+		}
+		var ips []string
+		for _, a := range d.Answer {
+			if a.Type == 1 && net.ParseIP(a.Data) != nil {
+				ips = append(ips, a.Data)
+			}
+		}
+		if len(ips) > 0 {
+			return ips
+		}
+	}
+	return nil
 }
 
 func sortV4(ips []string) []string {

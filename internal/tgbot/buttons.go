@@ -55,6 +55,10 @@ func (b *Bot) onButton(ctx context.Context, chat, msg int64, data string) {
 		b.liveMenu(ctx, chat, "")
 		return
 	}
+	if kind == "ar" || kind == "ac" { // кнопки под сообщением о доступе: не трогаем «живое» меню
+		b.accessButton(ctx, chat, msg, kind, rest)
+		return
+	}
 	if kind == "dm" { // «Скрыть сейчас» под присланной картинкой/файлом с паролем: убрать это сообщение
 		b.deleteMsg(ctx, chat, msg)
 		return
@@ -225,6 +229,7 @@ func (b *Bot) runCommand(ctx context.Context, chat, msg int64, name string, args
 		ui := &tgUI{b: b, chat: chat, out: &buf, msg: msg}
 		env.UI = ui
 		env.Progress = b.progressFn(ctx, chat, ui)
+		env.Screen = &tgScreen{b: b, chat: chat, ui: ui}
 		cctx, cancel := context.WithTimeout(ctx, 30*time.Minute)
 		defer cancel()
 		if err := core.Exec(cctx, &env, c, args); err != nil {
@@ -237,6 +242,9 @@ func (b *Bot) runCommand(ctx context.Context, chat, msg int64, name string, args
 		target := msg
 		if u := env.UI.(*tgUI); u.msg != 0 {
 			target = u.msg
+		}
+		if env.Flags.OwnScreen {
+			return // команда сама ведёт своё сообщение
 		}
 		o := resOpt{HTML: env.Flags.HTML}
 		var row []button

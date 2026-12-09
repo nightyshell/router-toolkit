@@ -22,7 +22,7 @@ func TestRenderAccess(t *testing.T) {
 		{Name: "cloudflared", URL: "https://b.trycloudflare.com/?k=K", State: linkUp, Note: "только что создан"},
 	}
 	mid := renderAccess("Веб-интерфейс роутера", exp, true, v, false)
-	for _, want := range []string{"до 12:19 МСК", "1. pinggy\nhttps://a.pinggy.link/?k=K", "2. cloudflared", "⏳ localhost.run — запускается", "✖ serveo — не поднялся: адрес не получен"} {
+	for _, want := range []string{"до 12:19 МСК", "1. pinggy\nhttps://a.pinggy.link/?k=K", "2. cloudflared", "⏳ localhost.run — запускается", "❌ serveo — не поднялся: адрес не получен"} {
 		if !strings.Contains(mid, want) {
 			t.Fatalf("нет %q в:\n%s", want, mid)
 		}

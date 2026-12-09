@@ -286,6 +286,7 @@ func (b *Bot) dispatch(ctx context.Context, u update) {
 		if !b.Allowed[cb.From.ID] || cb.Message == nil {
 			return
 		}
+		log.Printf("кнопка: %s", callbackName(cb.Data))
 		b.onButton(ctx, cb.Message.Chat.ID, cb.Message.MessageID, cb.Data)
 	}
 }
@@ -453,4 +454,63 @@ func (b *Bot) progressFn(ctx context.Context, chat int64, u *tgUI) func(string) 
 			u.msg = id
 		}
 	}
+}
+
+// tgScreen — core.Screen: сообщение бота, которое обновляется вместе с кнопками.
+type tgScreen struct {
+	b    *Bot
+	chat int64
+	ui   *tgUI
+}
+
+func (s *tgScreen) Update(text string, buttons [][][2]string) {
+	var rows [][]button
+	for _, r := range buttons {
+		var row []button
+		for _, b := range r {
+			row = append(row, button{b[0], b[1]})
+		}
+		rows = append(rows, row)
+	}
+	s.b.mu.Lock()
+	msg := s.ui.msg
+	s.b.mu.Unlock()
+	if id := s.b.show(context.Background(), s.chat, msg, text, rows); id > 0 {
+		s.b.mu.Lock()
+		s.ui.msg = id
+		s.b.mu.Unlock()
+	}
+}
+
+func (s *tgScreen) Ref() (int64, int64) {
+	s.b.mu.Lock()
+	defer s.b.mu.Unlock()
+	return s.chat, s.ui.msg
+}
+
+// EditMessage меняет текст и кнопки сообщения бота по его id (для фоновых обновлений и восстановления после перезапуска).
+func (b *Bot) EditMessage(chat, msg int64, text string, buttons [][][2]string) {
+	var rows [][]button
+	for _, r := range buttons {
+		var row []button
+		for _, x := range r {
+			row = append(row, button{x[0], x[1]})
+		}
+		rows = append(rows, row)
+	}
+	b.show(context.Background(), chat, msg, text, rows)
+}
+
+// callbackName — имя кнопки для журнала: первые два сегмента callback_data (раздел и шаг), без аргументов,
+// где могут быть имена и прочие данные.
+func callbackName(data string) string {
+	parts := strings.Split(data, ":")
+	if len(parts) > 2 {
+		parts = parts[:2]
+	}
+	n := strings.Join(parts, ":")
+	if len(n) > 40 {
+		n = n[:40]
+	}
+	return n
 }

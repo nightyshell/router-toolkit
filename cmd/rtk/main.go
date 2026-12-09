@@ -17,6 +17,7 @@ import (
 	"github.com/nightyshell/router-toolkit/internal/config"
 	"github.com/nightyshell/router-toolkit/internal/core"
 	"github.com/nightyshell/router-toolkit/internal/keenetic"
+	"github.com/nightyshell/router-toolkit/internal/rlog"
 	"github.com/nightyshell/router-toolkit/internal/tz"
 )
 
@@ -91,7 +92,10 @@ func main() {
 }
 
 func runDaemon(ctx context.Context, env *core.Env) {
-	log.SetFlags(log.LstdFlags | log.Lmsgprefix)
+	if err := rlog.Setup(rlog.DefaultPath); err != nil {
+		log.Printf("журнал %s недоступен: %v", rlog.DefaultPath, err)
+	}
+	log.SetFlags(log.LstdFlags)
 	log.Printf("rtk %s: старт демона", version)
 	errc := make(chan error, 8)
 	var wg sync.WaitGroup

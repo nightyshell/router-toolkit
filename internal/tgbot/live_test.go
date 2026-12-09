@@ -155,10 +155,13 @@ func TestInitTelegramWebhookAndCommands(t *testing.T) {
 		t.Fatalf("calls: %+v", m.all())
 	}
 	c, _ := m.last("setMyCommands")
-	for _, w := range []string{"start", "menu", "status"} {
+	for _, w := range []string{"menu", "status"} {
 		if !strings.Contains(c.Form["commands"], w) {
 			t.Errorf("нет команды %s", w)
 		}
+	}
+	if strings.Contains(c.Form["commands"], `"start"`) {
+		t.Error("/start не должен быть в списке команд (делает то же, что /menu)")
 	}
 	c, _ = m.last("setChatMenuButton")
 	if !strings.Contains(c.Form["menu_button"], `"commands"`) {

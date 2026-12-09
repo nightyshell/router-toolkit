@@ -20,6 +20,9 @@ type Env struct {
 	TG  bool // команда выполняется из Telegram-бота: вывод не обрезаем, бот сам разобьёт на страницы
 	// Progress — «живой» статус долгой команды: бот заменяет им текст своего сообщения (nil в CLI и тестах).
 	Progress func(text string)
+	// Screen — сообщение бота, в котором идёт команда: его можно обновлять вместе с кнопками и позже, уже после
+	// завершения команды (фоновые повторы, перезапуск демона). nil в CLI.
+	Screen Screen
 	// Flags — служебные пометки результата для бота (nil в CLI).
 	Flags *OutFlags
 }
@@ -28,6 +31,8 @@ type Env struct {
 type OutFlags struct {
 	HTML    bool        // вывод — HTML (каждая строка самодостаточна, значения экранированы)
 	Buttons [][2]string // доп. кнопки под результатом: {подпись, callback_data}
+	// OwnScreen — команда сама показывает результат в сообщении бота (с нужными кнопками); бот не заменяет его своим итогом.
+	OwnScreen bool
 }
 
 // SetHTML помечает вывод как HTML (только в Telegram).
@@ -143,4 +148,12 @@ func ConfirmText(c *Command) string {
 		t += "\n\n" + c.Warn
 	}
 	return t
+}
+
+// Screen — сообщение Telegram, закреплённое за долгой операцией.
+type Screen interface {
+	// Update заменяет текст и кнопки сообщения (кнопки — ряды {подпись, callback}).
+	Update(text string, buttons [][][2]string)
+	// Ref — чат и id сообщения (для сохранения между перезапусками демона).
+	Ref() (chat, msg int64)
 }

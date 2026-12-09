@@ -65,6 +65,9 @@ type Hooks struct {
 	Apps   func() []AppInfo
 	IPKind func(ctx context.Context) (white bool, text string)
 	Opens  func() []OpenAccess
+	// AccessRefresh / AccessClose — кнопки «🔄 Обновить» и «⛔ Закрыть доступ» под сообщением об открытом доступе.
+	AccessRefresh func(app string) bool
+	AccessClose   func(app string) bool
 	// Rename сохраняет новое имя роутера (в конфиг).
 	Rename func(name string) error
 

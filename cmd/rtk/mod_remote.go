@@ -64,17 +64,20 @@ func (remoteMod) Start(ctx context.Context, env *core.Env) error {
 			}
 		}
 		tunMu.Lock()
+		var expired []*access
 		for app, a := range accesses {
 			if time.Now().After(a.Expiry) {
+				expired = append(expired, a)
 				dropApp(app)
 				log.Printf("доступ %s закрыт по TTL", app)
 			}
 		}
 		tunMu.Unlock()
-		tick++
-		if tick%3 == 0 { // раз в 3 минуты: жив ли туннель снаружи
-			watchTunnels(ctx)
+		for _, a := range expired {
+			notifyExpired(a)
 		}
+		tick++
+		watchTunnels(ctx) // раз в минуту: жив ли каждый туннель снаружи
 	}
 }
 
@@ -175,19 +178,23 @@ func cmdOpen(ctx context.Context, env *core.Env, a []string) error {
 		return err
 	}
 	acc := openTunnels(env, app.ID, remote.AppTitle(app.ID), px.Port, px, time.Now().Add(ttl))
-	text := waitOpen(ctx, env, acc, key != "")
+	acc.startDirect()
 	tunMu.Lock()
-	up := acc.upCount()
-	reasons := failReasons(viewOf(acc))
-	if up == 0 && acc.settled() {
-		dropApp(app.ID)
+	acc.target = target
+	acc.screen = env.Screen
+	if env.Screen != nil {
+		acc.chat, acc.msg = env.Screen.Ref()
 	}
+	saveAccesses()
 	tunMu.Unlock()
-	if up == 0 {
-		if ctx.Err() == nil && reasons != "" {
-			return fmt.Errorf("%w: %s. Попробуйте позже или проверьте интернет на роутере", errNoTunnels, reasons)
+	go acc.followUpdates()
+	text := waitOpen(ctx, env, acc, key != "")
+	if env.Screen != nil {
+		if env.Flags != nil {
+			env.Flags.OwnScreen = true
 		}
-		return errNoTunnels
+		acc.publish()
+		return nil
 	}
 	fmt.Fprintln(env.Out, text)
 	return nil

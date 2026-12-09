@@ -34,7 +34,6 @@ const (
 )
 
 const (
-	linkRetries   = 3                 // сколько раз сторожок пробует поднять упавший туннель заново
 	openDeadline  = 100 * time.Second // сколько команда «открыть доступ» ждёт остальные ссылки
 	startWait     = 60 * time.Second
 	reachableWait = 45 * time.Second
@@ -49,6 +48,13 @@ type link struct {
 	Fails   int    // подряд неудачных проверок снаружи
 	Retries int
 	Since   time.Time
+
+	retryAt   time.Time   // когда следующая автоматическая попытка (после неудачи)
+	retryT    *time.Timer // таймер этой попытки
+	gaveUp    bool        // попытки исчерпаны (1, 3, 10 мин) — дальше только вручную «Обновить»
+	held      bool        // место в sem занято этим туннелем
+	lastError string      // техническая причина для журнала (без ключей)
+	died      bool        // работал и перестал открываться снаружи (в сообщении ❌, даже пока перезапускается)
 }
 
 type access struct {
@@ -63,6 +69,13 @@ type access struct {
 	sem    chan struct{} // свободные места под одновременные туннели
 	wake   chan struct{} // что-то изменилось (для обновления сообщения)
 	env    *core.Env
+
+	screen   core.Screen // сообщение бота (в этом процессе)
+	chat     int64       // …или сохранённые id сообщения (после перезапуска демона)
+	msg      int64
+	target   string // адрес приложения, на который смотрит прокси (для восстановления)
+	restored bool
+	direct   *directInfo // «прямой» доступ по белому IP (remote.direct = true)
 }
 
 var (
@@ -125,11 +138,25 @@ func (a *access) launch() {
 		tunMu.Lock()
 		l.State, l.Since = linkStarting, time.Now() // место занято: этот туннель следующий
 		tunMu.Unlock()
+		tunMu.Lock()
+		l.held = true
+		tunMu.Unlock()
 		go func(l *link) {
 			if !a.bring(l) {
-				<-a.sem
+				a.release(l)
 			}
 		}(l)
+	}
+}
+
+// release освобождает место туннеля (один раз).
+func (a *access) release(l *link) {
+	tunMu.Lock()
+	held := l.held
+	l.held = false
+	tunMu.Unlock()
+	if held {
+		<-a.sem
 	}
 }
 
@@ -149,11 +176,18 @@ func (a *access) bring(l *link) bool {
 	}
 	if err != nil {
 		l.State, l.Why, l.S = linkFailed, tunnel.Short(err), nil
-		log.Printf("туннель %s/%s не поднялся: %v", a.App, l.P.ID, err)
+		l.lastError = err.Error()
+		log.Printf("туннель %s/%s не поднялся: %v", a.App, l.P.ID, redactErr(err))
+		a.scheduleRetry(l)
 		return false
 	}
-	l.S, l.State, l.Note = s, linkUp, note
-	log.Printf("туннель %s/%s поднят за %s: %s", a.App, l.P.ID, s.Took.Round(time.Second), s.URL)
+	l.S, l.State, l.Note, l.died = s, linkUp, note, false
+	l.Retries, l.gaveUp, l.retryAt = 0, false, time.Time{}
+	if l.retryT != nil {
+		l.retryT.Stop()
+		l.retryT = nil
+	}
+	log.Printf("туннель %s/%s поднят за %s: %s", a.App, l.P.ID, s.Took.Round(time.Second), hostOf(s.URL))
 	return true
 }
 
@@ -216,20 +250,34 @@ func dropApp(app string) {
 	for _, l := range a.Links {
 		l.S.Stop()
 	}
+	a.stopDirect()
 	if a.Proxy != nil {
 		a.Proxy.Close()
 	}
+	for _, l := range a.Links {
+		if l.retryT != nil {
+			l.retryT.Stop()
+		}
+	}
 	delete(accesses, app)
+	if !stopping {
+		saveAccesses()
+	}
 }
 
 // stopTunnels — при остановке демона гасим дочерние процессы туннелей.
+// Состояние сохраняется заранее (persistBeforeStop), чтобы после перезапуска поднять доступы снова.
 func stopTunnels() {
 	tunMu.Lock()
 	defer tunMu.Unlock()
+	stopping = true
+	saveAccesses()
 	for app := range accesses {
 		dropApp(app)
 	}
 }
+
+var stopping bool // демон останавливается: не стирать сохранённые доступы
 
 // watchTunnels — сторожок: каждый туннель проверяется и перезапускается отдельно. Умерший процесс или два
 // подряд молчания снаружи → перезапуск только этого туннеля (адрес у него сменится). Упавшие при запуске
@@ -263,6 +311,9 @@ func watchTunnels(ctx context.Context) {
 				tunMu.Lock()
 				if err != nil {
 					j.l.Fails++
+					if errors.Is(err, tunnel.ErrDead) {
+						j.l.Fails = 2 // явный ответ сервиса «туннеля нет» (502/503/504/530) — достаточно одной проверки
+					}
 					log.Printf("туннель %s/%s (%s) не отвечает: %v", j.a.App, j.l.P.ID, j.s.URL, err)
 				} else {
 					j.l.Fails = 0
@@ -278,60 +329,39 @@ func watchTunnels(ctx context.Context) {
 				tunMu.Unlock()
 				return
 			}
-			j.l.State = linkStarting
+			// Помечаем ❌ в сообщении и пробуем поднять заново сразу; если не выйдет — повторы через 1, 3, 10 мин.
+			j.l.State = linkFailed
+			j.l.died = true
+			j.l.Why = "ссылка перестала открываться снаружи"
+			if !j.s.Alive() {
+				j.l.Why = "процесс туннеля завершился"
+			}
+			j.l.S = nil
 			tunMu.Unlock()
+			log.Printf("туннель %s/%s: %s — перезапускаю", j.a.App, j.l.P.ID, j.l.Why)
 			j.s.Stop()
+			j.a.poke()
 			if !j.a.bring(j.l) {
-				<-j.a.sem
+				j.a.release(j.l)
 			}
 		}(j)
 	}
 	wg.Wait()
-
-	tunMu.Lock()
-	defer tunMu.Unlock()
-	for app, a := range accesses {
-		for _, l := range a.Links { // упавшие при запуске — ещё попытка, если есть место
-			if l.State == linkFailed && l.Retries < linkRetries {
-				select {
-				case a.sem <- struct{}{}:
-					l.Retries++
-					l.State = linkQueued
-					go func(a *access, l *link) {
-						if !a.bring(l) {
-							<-a.sem
-						}
-					}(a, l)
-				default:
-				}
-			}
-		}
-		if a.settled() && a.upCount() == 0 {
-			retry := false
-			for _, l := range a.Links {
-				if l.State == linkFailed && l.Retries < linkRetries {
-					retry = true
-				}
-			}
-			if !retry {
-				log.Printf("доступ %s: ни один туннель не поднялся, закрываю", app)
-				dropApp(app)
-			}
-		}
-	}
+	// Упавшие при запуске туннели повторяются по своему расписанию (1, 3, 10 мин), см. scheduleRetry.
 }
 
 // ---------- сообщение для пользователя ----------
 
 type linkView struct {
-	Name, URL, Why, Note, Limits string
-	State                        linkState
+	Name, URL, Why, Note, Limits, Retry string
+	State                               linkState
+	Died                                bool
 }
 
 func viewOf(a *access) []linkView {
 	var v []linkView
 	for _, l := range a.Links {
-		lv := linkView{Name: l.P.ID, State: l.State, Why: l.Why, Note: l.Note, Limits: l.P.Limits}
+		lv := linkView{Name: l.P.ID, State: l.State, Died: l.died, Why: l.Why, Note: l.Note, Limits: l.P.Limits, Retry: retryText(l)}
 		if l.State == linkUp {
 			lv.URL = a.url(l)
 		}
@@ -375,9 +405,17 @@ func renderAccess(title string, exp time.Time, gate bool, v []linkView, final bo
 				rest = append(rest, "⏳ "+l.Name+" — ждёт очереди")
 			}
 		case linkStarting:
-			rest = append(rest, "⏳ "+l.Name+" — запускается…")
+			if l.Died {
+				rest = append(rest, "❌ "+l.Name+" — "+l.Why+", перезапускаю…")
+			} else {
+				rest = append(rest, "⏳ "+l.Name+" — запускается…")
+			}
 		case linkFailed:
-			rest = append(rest, "✖ "+l.Name+" — не поднялся: "+l.Why)
+			line := "❌ " + l.Name + " — не поднялся: " + l.Why
+			if l.Retry != "" {
+				line += " (" + l.Retry + ")"
+			}
+			rest = append(rest, line)
 		}
 	}
 	if len(rest) > 0 {
@@ -414,8 +452,9 @@ func waitOpen(ctx context.Context, env *core.Env, a *access, gate bool) string {
 	show := func(final bool) string {
 		tunMu.Lock()
 		v := viewOf(a)
+		d := a.directText()
 		tunMu.Unlock()
-		return renderAccess(a.Title, a.Expiry, gate, v, final)
+		return renderAccess(a.Title, a.Expiry, gate, v, final) + d
 	}
 	for {
 		tunMu.Lock()
@@ -424,7 +463,9 @@ func waitOpen(ctx context.Context, env *core.Env, a *access, gate bool) string {
 		if done {
 			return show(true)
 		}
-		if env.Progress != nil {
+		if env.Screen != nil {
+			env.Screen.Update(show(false), accessButtons(a.App))
+		} else if env.Progress != nil {
 			env.Progress(show(false))
 		}
 		select {
@@ -484,4 +525,22 @@ func failReasons(v []linkView) string {
 		}
 	}
 	return strings.Join(r, "; ")
+}
+
+// retryText — когда будет следующая автоматическая попытка.
+func retryText(l *link) string {
+	if l.State != linkFailed {
+		return ""
+	}
+	if l.gaveUp {
+		return "автоповторы закончились — нажмите «Обновить»"
+	}
+	if l.retryAt.IsZero() {
+		return ""
+	}
+	d := time.Until(l.retryAt)
+	if d < time.Minute {
+		return "повтор меньше чем через минуту"
+	}
+	return fmt.Sprintf("повтор через %d мин", int(d.Round(time.Minute)/time.Minute))
 }

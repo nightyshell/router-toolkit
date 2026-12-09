@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"strconv"
+	"sync"
 
 	"github.com/nightyshell/router-toolkit/internal/core"
 	"github.com/nightyshell/router-toolkit/internal/tgbot"
@@ -31,6 +32,7 @@ func (tgMod) Commands() []core.Command {
 
 func (tgMod) Start(ctx context.Context, env *core.Env) error {
 	if !env.Cfg.Bool("bot.enabled", false) {
+		go restoreAccessesHook(env) // бота нет — просто поднимаем сохранённые туннели
 		return nil
 	}
 	b, err := newBot(ctx, env)
@@ -57,8 +59,14 @@ func newBot(ctx context.Context, env *core.Env) (*tgbot.Bot, error) {
 	}
 	b := &tgbot.Bot{Token: tok, Allowed: allowed, Routes: tgRoutes(ctx, env), Env: env}
 	b.Status = func(c context.Context) string { return statusText(c, env, b.Route()) }
-	b.OnReady = func(route string) { writeReady(env, route) }
+	SetBotEditor(b.EditMessage)
+	b.OnReady = func(route string) {
+		writeReady(env, route)
+		restoreOnce.Do(func() { go restoreAccessesHook(env) })
+	}
 	b.Hooks = botHooks(env, b.Route)
 	b.StatePath = env.Cfg.Str("state.bot_file", "/opt/var/run/rtk-bot-state.json")
 	return b, nil
 }
+
+var restoreOnce sync.Once
