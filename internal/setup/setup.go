@@ -21,6 +21,7 @@ import (
 
 	"github.com/OWNER/router-toolkit/internal/config"
 	"github.com/OWNER/router-toolkit/internal/pairing"
+	"github.com/OWNER/router-toolkit/internal/textx"
 	"github.com/OWNER/router-toolkit/internal/tgapi"
 )
 
@@ -86,11 +87,25 @@ func (s *Setup) ask(q, def string) (string, error) {
 	if err != nil && line == "" {
 		return "", errInput
 	}
-	line = strings.TrimSpace(line)
+	line = textx.CleanLine(line)
 	if line == "" {
 		return def, nil
 	}
 	return line, nil
+}
+
+// parseYesNo: д/да/y/yes/н/нет/n/no в любом регистре и раскладке ввода (после нормализации).
+// ok=false — не распознано.
+func parseYesNo(a string) (yes bool, ok bool) {
+	a = strings.ToLower(textx.CleanLine(a))
+	a = strings.Trim(a, ".!,)")
+	switch a {
+	case "д", "да", "y", "yes", "1", "+", "ага":
+		return true, true
+	case "н", "нет", "n", "no", "0", "-":
+		return false, true
+	}
+	return false, false
 }
 
 func (s *Setup) yesNo(q string, def bool) (bool, error) {
@@ -103,15 +118,13 @@ func (s *Setup) yesNo(q string, def bool) (bool, error) {
 		if err != nil {
 			return false, err
 		}
-		switch strings.ToLower(a) {
-		case "":
+		if a == "" {
 			return def, nil
-		case "д", "да", "y", "yes", "1":
-			return true, nil
-		case "н", "нет", "n", "no", "0":
-			return false, nil
 		}
-		s.p("Ответьте «д» или «н».")
+		if yes, ok := parseYesNo(a); ok {
+			return yes, nil
+		}
+		s.p("Не понял ответ. Напишите «д» (да) или «н» (нет) и нажмите Enter.")
 	}
 	return def, errors.New("не удалось разобрать ответ")
 }
@@ -124,9 +137,9 @@ func RandHex(n int) string {
 	return hex.EncodeToString(b)
 }
 
-func cleanName(s string) string {
+func CleanName(s string) string {
 	var sb strings.Builder
-	for _, r := range strings.TrimSpace(s) {
+	for _, r := range textx.CleanLine(s) {
 		if r >= 0x20 && r != 0x7f && r != '#' {
 			sb.WriteRune(r)
 		}
@@ -249,7 +262,7 @@ func (s *Setup) Run(ctx context.Context) (err error) {
 	}
 	def := s.Cfg.Str("router.name", "")
 	if def == "" && s.Hostname != nil {
-		def = cleanName(s.Hostname(ctx))
+		def = CleanName(s.Hostname(ctx))
 	}
 	if def == "" {
 		def = "router"
@@ -258,9 +271,27 @@ func (s *Setup) Run(ctx context.Context) (err error) {
 	if err != nil {
 		return err
 	}
-	name = cleanName(name)
+	name = CleanName(name)
 	if name == "" {
 		name = def
+	}
+	for {
+		s.p("Имя роутера будет: «%s»", name)
+		okName, err := s.yesNo("Верно?", true)
+		if err != nil {
+			return err
+		}
+		if okName {
+			break
+		}
+		name, err = s.ask("Введите имя роутера заново", def)
+		if err != nil {
+			return err
+		}
+		name = CleanName(name)
+		if name == "" {
+			name = def
+		}
 	}
 
 	// --- шаг 6: конфиг ---
@@ -655,4 +686,56 @@ func (s *Setup) PrintStatus(ctx context.Context) {
 	if s.Status != nil {
 		s.p("\n%s", s.Status(ctx))
 	}
+}
+
+// Rename — `rtk setup --rename [имя]`: сменить имя роутера. Без аргумента — интерактивно с подтверждением.
+// Конфиг демон читает при старте, поэтому если он запущен, Rename его перезапускает.
+func (s *Setup) Rename(ctx context.Context, newName string) error {
+	cur := s.Cfg.Str("router.name", "")
+	if newName == "" {
+		if cur != "" {
+			s.p("Текущее имя роутера: «%s»", cur)
+		}
+		for {
+			n, err := s.ask("Новое имя роутера", cur)
+			if err != nil {
+				return err
+			}
+			n = CleanName(n)
+			if n == "" {
+				s.p("Имя не может быть пустым.")
+				continue
+			}
+			s.p("Имя роутера будет: «%s»", n)
+			ok, err := s.yesNo("Верно?", true)
+			if err != nil {
+				return err
+			}
+			if ok {
+				newName = n
+				break
+			}
+		}
+	} else {
+		newName = CleanName(newName)
+		if newName == "" {
+			return errors.New("имя не может быть пустым")
+		}
+	}
+	if err := s.Cfg.Update(map[string]string{"router.name": newName}); err != nil {
+		return err
+	}
+	s.p("✅ Имя роутера: «%s»", newName)
+	if s.Svc.Running() {
+		err := s.Svc.Stop(ctx)
+		if err == nil {
+			err = s.Svc.Start(ctx)
+		}
+		if err != nil {
+			s.p("⚠️ Демон не перезапущен (%v): новое имя появится в боте после перезапуска демона.", err)
+		} else {
+			s.p("Демон перезапущен, чтобы бот увидел новое имя.")
+		}
+	}
+	return nil
 }

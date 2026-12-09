@@ -15,7 +15,8 @@ import (
 type Env struct {
 	Cfg *config.Config
 	Out io.Writer
-	UI  UI // интерактив: CLIUI, Telegram или NoUI
+	UI  UI   // интерактив: CLIUI, Telegram или NoUI
+	TG  bool // команда выполняется из Telegram-бота: вывод не обрезаем, бот сам разобьёт на страницы
 }
 
 // Command — подкоманда CLI (и команда Telegram-бота, если TG=true).
@@ -25,6 +26,7 @@ type Command struct {
 	TG    bool   // доступна из Telegram-бота
 	Admin bool   // опасная операция: требует подтверждения
 	Menu  string // раздел меню бота (кнопка), пусто = только через /команду
+	Label string // короткая подпись кнопки в боте (без синтаксиса команд и пометок вида [cli-doc]); пусто = Help
 	Run   func(ctx context.Context, env *Env, args []string) error
 }
 

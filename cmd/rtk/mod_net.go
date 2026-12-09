@@ -24,10 +24,10 @@ func (netMod) Start(context.Context, *core.Env) error { return nil }
 
 func (netMod) Commands() []core.Command {
 	return []core.Command{
-		{Name: "ip", Help: "белый или серый IP", TG: true, Menu: "🧭 Диагностика", Run: cmdIP},
-		{Name: "tg", Help: "доступ к Telegram по всем маршрутам", TG: true, Menu: "🧭 Диагностика", Run: cmdTG},
-		{Name: "tgcidr", Help: "проверка подсетей Telegram (cidr.txt) по маршруту", TG: true, Menu: "🧭 Диагностика", Run: cmdTGCIDR},
-		{Name: "ifaces", Help: "интерфейсы NDMS (RCI)", TG: true, Menu: "🧭 Диагностика", Run: cmdIfaces},
+		{Name: "ip", Label: "Белый или серый IP", Help: "белый или серый IP", TG: true, Menu: "🧭 Диагностика", Run: cmdIP},
+		{Name: "tg", Label: "Доступ к Telegram", Help: "доступ к Telegram по всем маршрутам", TG: true, Menu: "🧭 Диагностика", Run: cmdTG},
+		{Name: "tgcidr", Label: "Подсети Telegram", Help: "проверка подсетей Telegram (cidr.txt) по маршруту", TG: true, Menu: "🧭 Диагностика", Run: cmdTGCIDR},
+		{Name: "ifaces", Label: "Интерфейсы NDMS", Help: "интерфейсы NDMS (RCI)", TG: true, Menu: "🧭 Диагностика", Run: cmdIfaces},
 	}
 }
 

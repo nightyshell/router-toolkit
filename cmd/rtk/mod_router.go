@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/OWNER/router-toolkit/internal/textx"
 	"strings"
 
 	"github.com/OWNER/router-toolkit/internal/core"
@@ -25,17 +26,17 @@ func (routerMod) Commands() []core.Command {
 	for _, f := range keenetic.Features {
 		f := f
 		cmds = append(cmds, core.Command{
-			Name: f.ID, Help: f.Title + " [" + string(f.Ev) + "]", TG: true, Admin: f.Danger, Menu: f.Menu,
+			Name: f.ID, Help: f.Title + " [" + string(f.Ev) + "]", Label: f.Label, TG: true, Admin: f.Danger, Menu: f.Menu,
 			Run: func(ctx context.Context, env *core.Env, a []string) error { return runFeature(ctx, env, f, a) },
 		})
 	}
 	cmds = append(cmds,
-		core.Command{Name: "wan", Help: "текущий WAN: id, Linux-имя, адрес; --debug — кандидаты и очки", TG: true, Menu: "🌐 Интернет", Run: cmdWAN},
+		core.Command{Name: "wan", Help: "текущий WAN: id, Linux-имя, адрес; --debug — кандидаты и очки", Label: "Текущий WAN", TG: true, Menu: "🌐 Интернет", Run: cmdWAN},
 		core.Command{Name: "raw", Help: "CLI, отладка: raw <GET|POST|DELETE> <путь> [json] — сырой ответ RCI", Run: cmdRaw},
-		core.Command{Name: "rawget", Help: "сырой ответ RCI (только чтение): rawget show/<путь>", TG: true, Menu: "📊 Система", Run: cmdRawGet},
+		core.Command{Name: "rawget", Help: "сырой ответ RCI (только чтение): rawget show/<путь>", Label: "Сырой ответ RCI", TG: true, Menu: "📊 Система", Run: cmdRawGet},
 		core.Command{Name: "ndmcraw", Help: "CLI, отладка: ndmcraw show <...> — сырой вывод ndmc (только show)", Run: cmdNdmcRaw},
 	)
-	cmds = append(cmds, core.Command{Name: "probe", Help: "проверить, какие функции реально отвечают на этом роутере", TG: true, Menu: "📊 Система", Run: cmdProbe})
+	cmds = append(cmds, core.Command{Name: "probe", Help: "проверить, какие функции реально отвечают на этом роутере", Label: "Проверка функций", TG: true, Menu: "📊 Система", Run: cmdProbe})
 	return cmds
 }
 
@@ -55,7 +56,7 @@ func runFeature(ctx context.Context, env *core.Env, f keenetic.Feature, a []stri
 		}
 		// в Telegram помещается ~4000 символов: берём хвост
 		txt := strings.Join(lines, "\n")
-		if len(txt) > 3300 {
+		if len(txt) > 3300 && !env.TG {
 			txt = "…\n" + txt[len(txt)-3300:]
 		}
 		fmt.Fprintf(env.Out, "%s\n\n(способ: %s)\n", txt, via)
@@ -78,7 +79,11 @@ func runFeature(ctx context.Context, env *core.Env, f keenetic.Feature, a []stri
 		if rawMode {
 			body = string(raw)
 		} else {
-			body = keenetic.FormatComponents(raw, 3500)
+			lim := 3500
+			if env.TG {
+				lim = 0
+			}
+			body = keenetic.FormatComponents(raw, lim)
 		}
 		fmt.Fprintf(env.Out, "%s\n\n(способ: %s)\n", body, via)
 		return nil
@@ -88,7 +93,11 @@ func runFeature(ctx context.Context, env *core.Env, f keenetic.Feature, a []stri
 		if err != nil {
 			return fmt.Errorf("%s: RCI не ответил (%v). Возможно, в этой сборке функции нет", f.Title, err)
 		}
-		fmt.Fprintln(env.Out, keenetic.Pretty(raw, 3500))
+		lim := 3500
+		if env.TG {
+			lim = 0
+		}
+		fmt.Fprintln(env.Out, keenetic.Pretty(raw, lim))
 		return nil
 	}
 	cmd := f.CLI
@@ -198,8 +207,8 @@ func cmdRawGet(ctx context.Context, env *core.Env, a []string) error {
 		return err
 	}
 	s := string(b)
-	if len(s) > 3500 {
-		s = s[:3500] + "\n…(обрезано)"
+	if len(s) > 3500 && !env.TG {
+		s = textx.TruncBytes(s, 3500, "\n…(обрезано)")
 	}
 	fmt.Fprintf(env.Out, "HTTP %d, %d байт\n%s\n", code, len(b), s)
 	return nil

@@ -33,10 +33,10 @@ var (
 
 func (remoteMod) Commands() []core.Command {
 	return []core.Command{
-		{Name: "apps", Help: "известные веб-приложения и что из них запущено", TG: true, Menu: "🔓 Удалённый доступ", Run: cmdApps},
-		{Name: "open", Help: "open <app> [часы] [источник-CIDR]: белый IP — порт на WAN, серый — туннель", TG: true, Menu: "🔓 Удалённый доступ", Admin: true, Run: cmdOpen},
-		{Name: "close", Help: "close <app>", TG: true, Menu: "🔓 Удалённый доступ", Run: cmdClose},
-		{Name: "status", Help: "открытые доступы", TG: true, Menu: "🔓 Удалённый доступ", Run: cmdRemoteStatus},
+		{Name: "apps", Label: "Веб-приложения", Help: "известные веб-приложения и что из них запущено", TG: true, Menu: "🔓 Удалённый доступ", Run: cmdApps},
+		{Name: "open", Label: "Открыть доступ", Help: "open <app> [часы] [источник-CIDR]: белый IP — порт на WAN, серый — туннель", TG: true, Menu: "🔓 Удалённый доступ", Admin: true, Run: cmdOpen},
+		{Name: "close", Label: "Закрыть доступ", Help: "close <app>", TG: true, Menu: "🔓 Удалённый доступ", Run: cmdClose},
+		{Name: "status", Label: "Открытые доступы", Help: "открытые доступы", TG: true, Menu: "🔓 Удалённый доступ", Run: cmdRemoteStatus},
 		{Name: "fw-apply", Help: "восстановить правила (вызывается ndm-хуком netfilter.d)", Run: cmdFWApply},
 	}
 }
@@ -103,8 +103,20 @@ func cmdOpen(ctx context.Context, env *core.Env, a []string) error {
 		app = apps.App{ID: "port" + a[0], Port: p, Proto: "http"}
 	}
 	hours := 2
-	if len(a) > 1 {
-		hours, _ = strconv.Atoi(a[1])
+	method := "" // "" = авто; "tunnel" = только туннель; "port" = порт на WAN (нужен белый IP)
+	var rest []string
+	for _, x := range a[1:] {
+		switch x {
+		case "--tunnel":
+			method = "tunnel"
+		case "--port":
+			method = "port"
+		default:
+			rest = append(rest, x)
+		}
+	}
+	if len(rest) > 0 {
+		hours, _ = strconv.Atoi(rest[0])
 	}
 	ttl := time.Duration(max(hours, 1)) * time.Hour
 	port := app.ActualPort()
@@ -114,11 +126,14 @@ func cmdOpen(ctx context.Context, env *core.Env, a []string) error {
 		return fmt.Errorf("не удалось определить тип IP: %w", err)
 	}
 	fmt.Fprintln(env.Out, res)
-	if res.White && env.Cfg.Str("remote.mode", "auto") != "tunnel" {
+	if method == "port" && !res.White {
+		return errors.New("порт на WAN доступен только при белом IP; сейчас IP серый — выберите туннель")
+	}
+	if method != "tunnel" && res.White && env.Cfg.Str("remote.mode", "auto") != "tunnel" {
 		s := remote.Load()
 		src := ""
-		if len(a) > 2 {
-			src = a[2]
+		if len(rest) > 1 {
+			src = rest[1]
 		}
 		s.Rules = append(s.Rules, remote.Rule{App: app.ID, Port: port, Source: src, Expires: time.Now().Add(ttl)})
 		if err := s.Save(); err != nil {

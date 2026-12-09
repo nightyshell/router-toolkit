@@ -228,7 +228,7 @@ func (e *env) sentTo(chat int64, sub string) bool {
 
 func TestSetupHappyNoID(t *testing.T) {
 	// есть бот? да; токен; ID пропущен; имя — по умолчанию из hostname
-	e := newEnv(t, "д\n"+goodToken+"\n\n\n", "bot.enabled = false\nbot.token =\nip.services = a\n")
+	e := newEnv(t, "д\n"+goodToken+"\n\n\n\n", "bot.enabled = false\nbot.token =\nip.services = a\n")
 	e.tg.script = []func(string) []map[string]any{
 		func(code string) []map[string]any { return []map[string]any{startMsg(4242, "/start "+code)} },
 	}
@@ -268,7 +268,7 @@ func TestSetupHappyNoID(t *testing.T) {
 func read(t *testing.T, p string) string { b, _ := os.ReadFile(p); return string(b) }
 
 func TestSetupNoBotShowsInstructions(t *testing.T) {
-	e := newEnv(t, "н\n\n"+goodToken+"\n\nname1\n", "")
+	e := newEnv(t, "н\n\n"+goodToken+"\n\nname1\n\n", "")
 	e.tg.script = []func(string) []map[string]any{
 		func(code string) []map[string]any { return []map[string]any{startMsg(7, "/start "+code)} },
 	}
@@ -287,7 +287,7 @@ func TestSetupNoBotShowsInstructions(t *testing.T) {
 }
 
 func TestSetupExpectedIDWrongUserThenRight(t *testing.T) {
-	e := newEnv(t, "д\n"+goodToken+"\n555\n\n", "")
+	e := newEnv(t, "д\n"+goodToken+"\n555\n\n\n", "")
 	e.tg.script = []func(string) []map[string]any{
 		func(code string) []map[string]any { return []map[string]any{startMsg(999, "/start "+code)} }, // чужой с верным кодом
 		func(code string) []map[string]any { return []map[string]any{startMsg(555, "/start "+code)} },
@@ -307,7 +307,7 @@ func TestSetupExpectedIDWrongUserThenRight(t *testing.T) {
 }
 
 func TestSetupIDRejectsUsername(t *testing.T) {
-	e := newEnv(t, "д\n"+goodToken+"\n@roman\n888\n\n", "")
+	e := newEnv(t, "д\n"+goodToken+"\n@roman\n888\n\n\n", "")
 	e.tg.script = []func(string) []map[string]any{
 		func(code string) []map[string]any { return []map[string]any{startMsg(888, "/start "+code)} },
 	}
@@ -352,7 +352,7 @@ func TestSetupTTLExpires(t *testing.T) {
 }
 
 func TestSetupExpiredThenNewCodeBinds(t *testing.T) {
-	e := newEnv(t, "д\n"+goodToken+"\n\nд\n\n", "")
+	e := newEnv(t, "д\n"+goodToken+"\n\nд\n\n\n", "")
 	e.s.TTL = 300 * time.Millisecond
 	e.tg.script = []func(string) []map[string]any{
 		func(code string) []map[string]any {
@@ -374,7 +374,7 @@ func TestSetupRerunKeepsEverything(t *testing.T) {
 	conf := "bot.enabled = true\nbot.token = " + goodToken + "\nbot.username = my_test_bot\nbot.owner_id = 4242\nbot.allowed_users = 4242\n" +
 		"router.id = aabbccddeeff00112233445566778899\nrouter.name = Home\nrouter.secret = deadbeef\n"
 	// оставить бота: д; оставить владельца: д; имя: Enter
-	e := newEnv(t, "д\nд\n\n", conf)
+	e := newEnv(t, "д\nд\n\n\n", conf)
 	e.svc.running = true
 	if err := e.run(t); err != nil {
 		t.Fatalf("%v\n%s", err, e.out.String())
@@ -395,7 +395,7 @@ func TestSetupRerunKeepsEverything(t *testing.T) {
 func TestSetupRerunNewTokenRepairs(t *testing.T) {
 	// токен меняется → владелец должен подтвердиться кодом заново, router.id сохраняется
 	conf := "bot.token = 999999999:OLD_old_old_old_old_old_old_old_0\nbot.owner_id = 4242\nbot.allowed_users = 4242\nrouter.id = aabbccddeeff00112233445566778899\n"
-	e := newEnv(t, "н\nд\n"+goodToken+"\n\n\n", conf)
+	e := newEnv(t, "н\nд\n"+goodToken+"\n\n\n\n", conf)
 	e.tg.script = []func(string) []map[string]any{
 		func(code string) []map[string]any { return []map[string]any{startMsg(4242, "/start "+code)} },
 	}
@@ -413,7 +413,7 @@ func TestSetupRerunNewTokenRepairs(t *testing.T) {
 }
 
 func TestSetupBadTokensThenGood(t *testing.T) {
-	e := newEnv(t, "д\nмусор\n111111111:BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB\n"+goodToken+"\n\n\n", "")
+	e := newEnv(t, "д\nмусор\n111111111:BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB\n"+goodToken+"\n\n\n\n", "")
 	e.tg.script = []func(string) []map[string]any{
 		func(code string) []map[string]any { return []map[string]any{startMsg(2, "/start "+code)} },
 	}
@@ -442,7 +442,7 @@ func TestSetupNoTelegramAccess(t *testing.T) {
 }
 
 func TestSetupManualRouteSaved(t *testing.T) {
-	e := newEnv(t, "д\n2\nsocks5://127.0.0.1:1080\n"+goodToken+"\n\n\n", "")
+	e := newEnv(t, "д\n2\nsocks5://127.0.0.1:1080\n"+goodToken+"\n\n\n\n", "")
 	e.net.ok, e.net.routeOK = false, true
 	e.tg.script = []func(string) []map[string]any{
 		func(code string) []map[string]any { return []map[string]any{startMsg(3, "/start "+code)} },
@@ -456,7 +456,7 @@ func TestSetupManualRouteSaved(t *testing.T) {
 }
 
 func TestSetupWebhookConflict(t *testing.T) {
-	e := newEnv(t, "д\n"+goodToken+"\n\nд\n\n", "")
+	e := newEnv(t, "д\n"+goodToken+"\n\nд\n\n\n", "")
 	e.tg.webhook = true
 	e.tg.script = []func(string) []map[string]any{
 		func(code string) []map[string]any { return []map[string]any{startMsg(8, "/start "+code)} },
@@ -529,10 +529,89 @@ func TestTokenScrubbedFromErrors(t *testing.T) {
 }
 
 func TestCleanName(t *testing.T) {
-	if got := cleanName("  Дом\n#1\x00 "); got != "Дом1" {
+	if got := CleanName("  Дом\n#1\x00 "); got != "Дом1" {
 		t.Fatalf("%q", got)
 	}
-	if n := len([]rune(cleanName(strings.Repeat("я", 100)))); n != 40 {
+	if n := len([]rune(CleanName(strings.Repeat("я", 100)))); n != 40 {
 		t.Fatal(n)
+	}
+}
+
+func TestParseYesNoNormalized(t *testing.T) {
+	yes := []string{"д", "Д", "да", "ДА", "Да", "y", "Y", "yes", "YES", "\ufeffд", "д\r", " д ", "\x1b[Aд", "д\x1b[3~", "да."}
+	no := []string{"н", "Н", "нет", "НЕТ", "n", "no", "\ufeffн\r"}
+	for _, s := range yes {
+		if v, ok := parseYesNo(s); !ok || !v {
+			t.Errorf("yes %q -> %v %v", s, v, ok)
+		}
+	}
+	for _, s := range no {
+		if v, ok := parseYesNo(s); !ok || v {
+			t.Errorf("no %q -> %v %v", s, v, ok)
+		}
+	}
+	for _, s := range []string{"может", "x", ""} {
+		if _, ok := parseYesNo(s); ok {
+			t.Errorf("не должно распознаваться: %q", s)
+		}
+	}
+}
+
+func TestFirstAnswerWithJunkAccepted(t *testing.T) {
+	// как на железе: первый ответ «д» с мусором (BOM) раньше отклонялся
+	e := newEnv(t, "\ufeffд\r\n"+goodToken+"\n\n\n\n", "")
+	e.tg.script = []func(string) []map[string]any{
+		func(code string) []map[string]any { return []map[string]any{startMsg(5, "/start "+code)} },
+	}
+	if err := e.run(t); err != nil {
+		t.Fatalf("%v\n%s", err, e.out.String())
+	}
+	if strings.Contains(e.out.String(), "Не понял ответ") || strings.Contains(e.out.String(), "Ответьте") {
+		t.Fatalf("ответ отклонён:\n%s", e.out.String())
+	}
+}
+
+func TestRouterNameBackspaceAndConfirm(t *testing.T) {
+	// «Туц» + три DEL + «New router 1», затем подтверждение имени «д»
+	e := newEnv(t, "д\n"+goodToken+"\n\nТуц\x7f\x7f\x7fNew router 1\nд\n", "")
+	e.tg.script = []func(string) []map[string]any{
+		func(code string) []map[string]any { return []map[string]any{startMsg(6, "/start "+code)} },
+	}
+	if err := e.run(t); err != nil {
+		t.Fatalf("%v\n%s", err, e.out.String())
+	}
+	if got := e.conf(t).Str("router.name", ""); got != "New router 1" {
+		t.Fatalf("имя %q", got)
+	}
+	if !strings.Contains(e.out.String(), "Имя роутера будет: «New router 1»") {
+		t.Fatalf("нет показа имени:\n%s", e.out.String())
+	}
+}
+
+func TestRouterNameRejectedThenRetyped(t *testing.T) {
+	// подтверждение «н» → повторный ввод
+	e := newEnv(t, "д\n"+goodToken+"\n\nПлохое\nн\nХорошее\nд\n", "")
+	e.tg.script = []func(string) []map[string]any{
+		func(code string) []map[string]any { return []map[string]any{startMsg(6, "/start "+code)} },
+	}
+	if err := e.run(t); err != nil {
+		t.Fatalf("%v\n%s", err, e.out.String())
+	}
+	if got := e.conf(t).Str("router.name", ""); got != "Хорошее" {
+		t.Fatalf("имя %q", got)
+	}
+}
+
+func TestRenameCLI(t *testing.T) {
+	e := newEnv(t, "", "router.name = Old\n")
+	e.svc.running = true
+	if err := e.s.Rename(context.Background(), "Новое имя"); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.conf(t).Str("router.name", ""); got != "Новое имя" {
+		t.Fatalf("%q", got)
+	}
+	if e.svc.stops != 1 || e.svc.starts != 1 {
+		t.Fatalf("демон должен перезапуститься: %+v", e.svc)
 	}
 }

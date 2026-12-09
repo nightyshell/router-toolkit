@@ -16,7 +16,6 @@ import (
 	"log"
 	"net/http"
 	"net/url"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -46,6 +45,11 @@ type Bot struct {
 	mu      sync.Mutex
 	busy    map[int64]bool         // одна выполняемая команда на чат (RAM и порядок)
 	pending map[string]chan string // token -> ответ на кнопку
+	pendMsg map[string]int64       // token -> сообщение с вопросом (редактируем его)
+	chats   map[int64]*chatState
+	wizs    map[int64]*wizState
+
+	Hooks Hooks
 }
 
 type message struct {
@@ -211,11 +215,11 @@ func (b *Bot) dispatch(ctx context.Context, u update) {
 		b.onText(ctx, u.Message.Chat.ID, u.Message.Text)
 	case u.Callback != nil:
 		cb := u.Callback
-		b.api(ctx, "answerCallbackQuery", url.Values{"callback_query_id": {cb.ID}}, nil)
+		b.answer(ctx, cb.ID, "") // всегда отвечаем, иначе у пользователя крутится «часики»
 		if !b.Allowed[cb.From.ID] || cb.Message == nil {
 			return
 		}
-		b.onButton(ctx, cb.Message.Chat.ID, cb.Data)
+		b.onButton(ctx, cb.Message.Chat.ID, cb.Message.MessageID, cb.Data)
 	}
 }
 
@@ -232,46 +236,44 @@ func menus() map[string][]string {
 	return m
 }
 
-func (b *Bot) mainMenu(ctx context.Context, chat int64) {
-	m := menus()
-	names := make([]string, 0, len(m))
-	for k := range m {
-		names = append(names, k)
-	}
-	sort.Strings(names)
-	var rows [][]button
-	for i := 0; i < len(names); i += 2 {
-		row := []button{{names[i], "m:" + names[i]}}
-		if i+1 < len(names) {
-			row = append(row, button{names[i+1], "m:" + names[i+1]})
-		}
-		rows = append(rows, row)
-	}
-	rows = append(rows, []button{{"📟 Статус", "status:"}})
-	b.Send(ctx, chat, "Главное меню", rows)
+// mainMenu: msg=0 — новое сообщение (/start, /menu), иначе редактируем экран.
+func (b *Bot) mainMenu(ctx context.Context, chat, msg int64) {
+	t, rows := b.menuScreen()
+	b.show(ctx, chat, msg, t, rows)
 }
 
-func (b *Bot) sendStatus(ctx context.Context, chat int64) {
-	txt := "rtk работает"
+func (b *Bot) statusText(ctx context.Context) string {
 	if b.Status != nil {
-		txt = b.Status(ctx)
+		return b.Status(ctx)
 	}
-	b.Send(ctx, chat, txt, [][]button{{{"⬅️ Меню", "home:"}}})
+	return "rtk работает"
+}
+
+func (b *Bot) sendStatus(ctx context.Context, chat, msg int64) {
+	b.show(ctx, chat, msg, b.statusText(ctx), [][]button{{{"⬅️ Меню", "home:"}}})
 }
 
 func (b *Bot) onText(ctx context.Context, chat int64, text string) {
+	st := b.state(chat)
+	b.mu.Lock()
+	await := st.await
+	b.mu.Unlock()
+	if await == "rename" && !strings.HasPrefix(strings.TrimSpace(text), "/") {
+		b.finishRename(ctx, chat, text)
+		return
+	}
 	f := strings.Fields(text)
 	if len(f) == 0 || !strings.HasPrefix(f[0], "/") {
-		b.mainMenu(ctx, chat)
+		b.mainMenu(ctx, chat, 0)
 		return
 	}
 	name := strings.TrimPrefix(strings.SplitN(f[0], "@", 2)[0], "/")
 	switch name {
 	case "start", "menu":
-		b.mainMenu(ctx, chat)
+		b.mainMenu(ctx, chat, 0)
 		return
 	case "status":
-		b.sendStatus(ctx, chat)
+		b.sendStatus(ctx, chat, 0)
 		return
 	case "help":
 		var sb strings.Builder
@@ -282,81 +284,131 @@ func (b *Bot) onText(ctx context.Context, chat int64, text string) {
 				}
 			}
 		}
-		b.Send(ctx, chat, sb.String(), nil)
+		b.showResult(ctx, chat, 0, sb.String(), "")
 		return
 	}
-	b.runCommand(ctx, chat, name, f[1:])
+	b.runCommand(ctx, chat, 0, name, f[1:])
 }
 
-func (b *Bot) onButton(ctx context.Context, chat int64, data string) {
+func (b *Bot) onButton(ctx context.Context, chat, msg int64, data string) {
 	kind, rest, _ := strings.Cut(data, ":")
+	if kind != "rn" { // любое другое нажатие отменяет ожидание текста для переименования
+		st := b.state(chat)
+		b.mu.Lock()
+		st.await = ""
+		b.mu.Unlock()
+	}
 	switch kind {
 	case "m": // раздел меню
-		var rows [][]button
-		for _, cmd := range menus()[rest] {
-			mod, name, _ := strings.Cut(cmd, "_")
-			c, err := core.Find(mod, name)
-			if err != nil {
-				continue
-			}
-			label := c.Help
-			if len(label) > 40 {
-				label = label[:40]
-			}
-			if c.Admin {
-				label = "⚠️ " + label
-			}
-			rows = append(rows, []button{{label, "c:" + cmd}})
-		}
-		rows = append(rows, []button{{"⬅️ Меню", "home:"}})
-		b.Send(ctx, chat, rest, rows)
+		b.state(chat).section = rest
+		t, rows := b.sectionScreen(rest)
+		b.show(ctx, chat, msg, t, rows)
 	case "c":
-		b.runCommand(ctx, chat, rest, nil)
+		b.onCommandButton(ctx, chat, msg, rest)
 	case "a": // ответ на вопрос: a:<token>:<choice>
 		tok, choice, _ := strings.Cut(rest, ":")
 		b.mu.Lock()
 		ch := b.pending[tok]
 		delete(b.pending, tok)
+		if b.pendMsg != nil {
+			b.pendMsg[tok] = msg
+		}
 		b.mu.Unlock()
 		if ch != nil {
 			ch <- choice
 		}
+	case "pg":
+		n, _ := strconv.Atoi(rest)
+		b.showPage(ctx, chat, msg, n)
+	case "noop":
 	case "status":
-		b.sendStatus(ctx, chat)
+		b.sendStatus(ctx, chat, msg)
 	case "home":
-		b.mainMenu(ctx, chat)
+		b.mainMenu(ctx, chat, msg)
+	case "rn":
+		b.startRename(ctx, chat, msg)
+	case "w":
+		b.wizardButton(ctx, chat, msg, rest)
 	}
+}
+
+// sectionOf — раздел меню команды "mod_cmd" (для кнопки «◀ Назад»).
+func sectionOf(name string) string {
+	for sec, keys := range menus() {
+		for _, k := range keys {
+			if k == name {
+				return sec
+			}
+		}
+	}
+	return ""
+}
+
+func backTo(sec string) string {
+	if sec == "" {
+		return ""
+	}
+	return "m:" + sec
+}
+
+// onCommandButton — нажата кнопка команды в разделе.
+func (b *Bot) onCommandButton(ctx context.Context, chat, msg int64, name string) {
+	switch name {
+	case "remote_open":
+		if b.Hooks.Apps != nil {
+			b.wizardOpenStart(ctx, chat, msg)
+			return
+		}
+	case "remote_close":
+		if b.Hooks.Opens != nil {
+			b.wizardCloseStart(ctx, chat, msg)
+			return
+		}
+	}
+	b.runCommand(ctx, chat, msg, name, nil)
 }
 
 // runCommand выполняет команду модуля в отдельной горутине (чтобы во время
 // выполнения приходили ответы на кнопки), не более одной на чат.
-func (b *Bot) runCommand(ctx context.Context, chat int64, name string, args []string) {
+// msg — экран, который редактируем (0 = команда из текста, новое сообщение).
+func (b *Bot) runCommand(ctx context.Context, chat, msg int64, name string, args []string) {
 	mod, cmd, _ := strings.Cut(name, "_")
 	c, err := core.Find(mod, cmd)
 	if err != nil || !c.TG {
-		b.Send(ctx, chat, "Неизвестная команда, см. /help", nil)
+		b.show(ctx, chat, msg, "Неизвестная команда, см. /help", [][]button{{{"⬅️ Меню", "home:"}}})
 		return
 	}
 	b.mu.Lock()
 	if b.busy[chat] {
 		b.mu.Unlock()
-		b.Send(ctx, chat, "Подождите: выполняется предыдущая команда", nil)
+		if msg == 0 {
+			b.sendNew(ctx, chat, "Подождите: выполняется предыдущая команда", nil)
+		}
 		return
 	}
 	b.busy[chat] = true
 	b.mu.Unlock()
+	back := backTo(sectionOf(name))
+	if msg != 0 {
+		b.show(ctx, chat, msg, "⏳ Выполняю: "+ButtonLabel(c), nil)
+	}
 	go func() {
 		defer func() { b.mu.Lock(); delete(b.busy, chat); b.mu.Unlock() }()
 		var buf bytes.Buffer
 		env := *b.Env
 		env.Out = &buf
-		env.UI = &tgUI{b: b, chat: chat, out: &buf}
+		env.TG = true
+		env.UI = &tgUI{b: b, chat: chat, out: &buf, msg: msg}
 		cctx, cancel := context.WithTimeout(ctx, 30*time.Minute)
 		defer cancel()
 		if err := core.Exec(cctx, &env, c, args); err != nil {
 			fmt.Fprintf(&buf, "\nОшибка: %v", err)
 		}
-		b.Send(ctx, chat, buf.String(), [][]button{{{"⬅️ Меню", "home:"}}})
+		target := msg
+		if u := env.UI.(*tgUI); u.msg != 0 {
+			target = u.msg
+		}
+		b.showResult(ctx, chat, target, buf.String(), back)
 	}()
 }
 
@@ -365,6 +417,7 @@ type tgUI struct {
 	b    *Bot
 	chat int64
 	out  *bytes.Buffer
+	msg  int64 // экран, который редактируем
 }
 
 func (u *tgUI) ask(ctx context.Context, text string, opts []core.Choice) (string, error) {
@@ -394,9 +447,11 @@ func (u *tgUI) ask(ctx context.Context, text string, opts []core.Choice) (string
 		}
 	}
 	rows = append(rows, []button{{"✖️ Отмена", "a:" + tok + ":x"}})
-	if err := u.b.Send(ctx, u.chat, text, rows); err != nil {
-		return "", err
+	id := u.b.show(ctx, u.chat, u.msg, text, rows)
+	if id == 0 {
+		return "", core.ErrCancelled
 	}
+	u.msg = id
 	select {
 	case <-ctx.Done():
 		return "", ctx.Err()

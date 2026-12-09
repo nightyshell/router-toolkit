@@ -61,6 +61,7 @@ func newBot(ctx context.Context, env *core.Env) (*tgbot.Bot, error) {
 	b := &tgbot.Bot{Token: tok, Allowed: allowed, Routes: tgRoutes(ctx, env), Env: env}
 	b.Status = func(c context.Context) string { return statusText(c, env, b.Route()) }
 	b.OnReady = func(route string) { writeReady(env, route) }
+	b.Hooks = botHooks(env)
 	return b, nil
 }
 

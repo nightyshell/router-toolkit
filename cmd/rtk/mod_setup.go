@@ -82,9 +82,17 @@ func routerHostname(ctx context.Context) string {
 
 // runSetup — `rtk setup [--reset [--yes]] [--status]`.
 func runSetup(ctx context.Context, env *core.Env, args []string) error {
-	var reset, status, yes bool
-	for _, a := range args {
+	var reset, status, yes, rename bool
+	var renameArg string
+	for i := 0; i < len(args); i++ {
+		a := args[i]
 		switch a {
+		case "--rename":
+			rename = true
+			if i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") {
+				renameArg = args[i+1]
+				i++
+			}
 		case "--reset":
 			reset = true
 		case "--status":
@@ -95,6 +103,7 @@ func runSetup(ctx context.Context, env *core.Env, args []string) error {
 			fmt.Println("rtk setup            интерактивная настройка Telegram-бота (повторный запуск безопасен)")
 			fmt.Println("rtk setup --status   показать текущую настройку (без сети, токен скрыт)")
 			fmt.Println("rtk setup --reset    стереть токен и привязку (спросит подтверждение; --yes — без вопроса)")
+			fmt.Println("rtk setup --rename [имя]  сменить имя роутера (с подтверждением)")
 			return nil
 		default:
 			return fmt.Errorf("неизвестный аргумент %q (см. rtk setup --help)", a)
@@ -116,6 +125,9 @@ func runSetup(ctx context.Context, env *core.Env, args []string) error {
 		Status:    func(c context.Context) string { return statusText(c, env, "") },
 	}
 	switch {
+	case rename:
+		setup.DrainStdin(os.Stdin)
+		return s.Rename(ctx, renameArg)
 	case status:
 		s.PrintStatus(ctx)
 		return nil
@@ -135,5 +147,6 @@ func runSetup(ctx context.Context, env *core.Env, args []string) error {
 		case <-done:
 		}
 	}()
+	setup.DrainStdin(os.Stdin)
 	return s.Run(ctx)
 }

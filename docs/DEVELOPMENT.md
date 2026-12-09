@@ -69,10 +69,28 @@ func (xMod) Commands() []core.Command {
 * Накопители: `storage diag` видит `/dev/sda1` (tfat, 3,7 ГиБ).
 * WAN (v0.1.3-dev): живой WAN — `WifiMaster1/WifiStation0` (192.168.1.38 ← 192.168.1.1). 0.1.2-dev ошибочно выбирал down `GigabitEthernet0/Vlan2` (ISP) из-за `defaultgw`+`priority`. Новый порядок: `show/internet/status.gateway.interface` (главный источник; `gateway.address` — next-hop, не адрес WAN) → `show/wans` `wan.id`/`wan.ip` (ответ может быть экранированной JSON-строкой) → default `0.0.0.0/0` из `show/ip/route` → ранжирование `show/interface` (живой с адресом всегда выше down). Linux-имя: `system-name` или совпадение IPv4, иначе `Linux: ?`. Юнит-тесты покрывают реальные JSON с железа и сценарий ISP down vs WifiStation up. **Проверено на железе (v0.1.3-dev, 2026-12-03): `rtk router wan --debug` → `WifiMaster1/WifiStation0`, Linux `apcli1`, 192.168.1.38.**
 
-## Не проверено на железе (v0.1.4-dev, `rtk setup`)
-Проверено только на сборочной машине (юнит-тесты с мок-Telegram, PTY-запуск: скрытый ввод токена, реальный ответ api.telegram.org 401 на фиктивный токен):
-* весь сценарий на роутере: `rtk setup` с настоящим ботом, привязка кодом/ID, запись конфига на UBIFS, приветствие, `/status`;
-* запуск демона из `setup` (Setsid, поиск процесса по /proc) и автозапуск `S99rtk` после перезагрузки;
-* поле `hostname` в `show/system` на 5.1.10 (иначе берётся hostname системы);
-* скрытый ввод токена в SSH-терминале роутера (ioctl TCGETS/TCSETS на aarch64 и mipsel собираются, но на mipsel не запускались).
+## Проверено на железе: v0.1.4-dev (2026-12-09)
+`rtk setup` прошёл целиком: Telegram доступен через `iface:apcli1`, `getMe` OK (@MegaRouterBot), ID владельца введён, привязка по коду OK, конфиг с правами 600,
+`S99rtk` включён, демон опрашивает Telegram, приветствие отправлено, `/status` в боте работает, меню и «белый или серый IP» работают.
 
+Найдены и исправлены в v0.1.5-dev (на железе ещё не проверено):
+* первый ответ «д» в setup отклонялся — ввод теперь нормализуется (BOM, `\r`, управляющие, ANSI escape), stdin терминала очищается до первого вопроса;
+* имя роутера записалось как «ТуцNew router 1» — символы Backspace/DEL (0x08/0x7f) удаляют предыдущую руну, невалидный UTF-8 и управляющие убираются, имя показывается и подтверждается;
+* подписи кнопок были обрезаны по байтам (рваный UTF-8) и содержали справку/`[cli-doc]` — отдельные короткие подписи, обрезка по рунам;
+* шаблонные кнопки `open <app> …`/`close <app>` — мастера с кнопками;
+* каждое нажатие слало новое сообщение — теперь редактируется то же сообщение; длинные ответы постранично ◀ ▶.
+
+## Обновление rtk на роутере, когда демон запущен через S99rtk
+`S99rtk stop|restart` вызывает `killall rtk` (rc.func Entware: https://github.com/Entware/rtndev/blob/master/entware-opt/files/rc.func), то есть
+останавливает **все** процессы `rtk`, включая другой запущенный `rtk setup`/`rtk bot run`. Если других `rtk` нет, это нормально. Порядок:
+```
+cd /opt/tmp
+gunzip -c rtk-aarch64-k3.10.gz > rtk && chmod +x rtk
+./rtk version                                   # проверить, что новый бинарник запускается, до замены
+/opt/etc/init.d/S99rtk stop                     # killall rtk
+cp rtk /opt/bin/rtk                             # демон уже остановлен, файл свободен
+/opt/etc/init.d/S99rtk start
+/opt/etc/init.d/S99rtk check
+rtk setup --status
+```
+Конфиг `/opt/etc/rtk/rtk.conf` при обновлении не трогается. Если `S99rtk` нет, остановить демон можно по pid из `/proc/*/cmdline` (только `rtk daemon`).

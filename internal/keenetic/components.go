@@ -3,6 +3,7 @@ package keenetic
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/OWNER/router-toolkit/internal/textx"
 	"sort"
 	"strings"
 )
@@ -137,7 +138,7 @@ func FormatComponents(raw []byte, limit int) string {
 		// не JSON списка — отдаём как есть (например запасной show/version)
 		s := strings.TrimSpace(string(raw))
 		if limit > 0 && len(s) > limit {
-			s = s[:limit] + "\n…(обрезано)"
+			s = textx.TruncBytes(s, limit, "\n…(обрезано)")
 		}
 		return s
 	}
@@ -178,7 +179,7 @@ func FormatComponents(raw []byte, limit int) string {
 	}
 	s := strings.TrimRight(b.String(), "\n")
 	if limit > 0 && len(s) > limit {
-		s = s[:limit] + "\n…(обрезано, полный список: rtk router components — без лимита; сырой JSON: rtk router components --raw)"
+		s = textx.TruncBytes(s, limit, "\n…(обрезано, полный список: rtk router components — без лимита; сырой JSON: rtk router components --raw)")
 	}
 	return s
 }

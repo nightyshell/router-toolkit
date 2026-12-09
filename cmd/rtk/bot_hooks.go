@@ -1,0 +1,30 @@
+//go:build !no_tgbot
+
+package main
+
+import (
+	"github.com/OWNER/router-toolkit/internal/core"
+	"github.com/OWNER/router-toolkit/internal/setup"
+	"github.com/OWNER/router-toolkit/internal/tgbot"
+)
+
+// botHooks — функции для мастеров бота. Реализации remote подключаются в bot_hooks_remote.go.
+func botHooks(env *core.Env) tgbot.Hooks {
+	h := tgbot.Hooks{
+		Rename: func(name string) error {
+			name = setup.CleanName(name)
+			if name == "" {
+				return errEmptyName
+			}
+			return env.Cfg.Update(map[string]string{"router.name": name})
+		},
+	}
+	fillRemoteHooks(&h, env)
+	return h
+}
+
+var errEmptyName = errString("имя не может быть пустым")
+
+type errString string
+
+func (e errString) Error() string { return string(e) }

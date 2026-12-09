@@ -21,7 +21,7 @@ func (sysMod) Start(context.Context, *core.Env) error { return nil }
 
 func (sysMod) Commands() []core.Command {
 	return []core.Command{
-		{Name: "info", Help: "архитектура, память, аптайм, RSS самого rtk", TG: true, Menu: "📊 Система", Run: func(ctx context.Context, env *core.Env, _ []string) error {
+		{Name: "info", Label: "Сведения о системе", Help: "архитектура, память, аптайм, RSS самого rtk", TG: true, Menu: "📊 Система", Run: func(ctx context.Context, env *core.Env, _ []string) error {
 			fmt.Fprintf(env.Out, "rtk %s %s/%s\n", version, runtime.GOOS, runtime.GOARCH)
 			if b, err := os.ReadFile("/proc/meminfo"); err == nil {
 				for _, l := range strings.Split(string(b), "\n")[:3] {

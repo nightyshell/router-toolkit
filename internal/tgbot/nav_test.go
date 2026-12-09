@@ -1,0 +1,421 @@
+package tgbot
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+	"unicode/utf8"
+
+	"github.com/OWNER/router-toolkit/internal/config"
+	"github.com/OWNER/router-toolkit/internal/core"
+	"github.com/OWNER/router-toolkit/internal/textx"
+)
+
+// mockTG записывает все вызовы Bot API.
+type mockTG struct {
+	mu    sync.Mutex
+	calls []call
+	next  int64
+	srv   *httptest.Server
+}
+
+type call struct {
+	Method string
+	Form   map[string]string
+}
+
+func newMock(t *testing.T) *mockTG {
+	m := &mockTG{next: 100}
+	m.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.ParseForm()
+		parts := strings.Split(r.URL.Path, "/")
+		method := parts[len(parts)-1]
+		f := map[string]string{}
+		for k := range r.Form {
+			f[k] = r.Form.Get(k)
+		}
+		m.mu.Lock()
+		m.calls = append(m.calls, call{method, f})
+		m.next++
+		id := m.next
+		m.mu.Unlock()
+		if method == "sendMessage" {
+			fmt.Fprintf(w, `{"ok":true,"result":{"message_id":%d}}`, id)
+			return
+		}
+		w.Write([]byte(`{"ok":true,"result":true}`))
+	}))
+	t.Cleanup(m.srv.Close)
+	return m
+}
+
+func (m *mockTG) all() []call {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return append([]call(nil), m.calls...)
+}
+
+func (m *mockTG) count(method string) int {
+	n := 0
+	for _, c := range m.all() {
+		if c.Method == method {
+			n++
+		}
+	}
+	return n
+}
+
+func (m *mockTG) last(method string) (call, bool) {
+	cs := m.all()
+	for i := len(cs) - 1; i >= 0; i-- {
+		if cs[i].Method == method {
+			return cs[i], true
+		}
+	}
+	return call{}, false
+}
+
+type kb struct {
+	InlineKeyboard [][]struct {
+		Text string `json:"text"`
+		Data string `json:"callback_data"`
+	} `json:"inline_keyboard"`
+}
+
+func buttonsOf(c call) []struct {
+	Text string `json:"text"`
+	Data string `json:"callback_data"`
+} {
+	var k kb
+	json.Unmarshal([]byte(c.Form["reply_markup"]), &k)
+	var out []struct {
+		Text string `json:"text"`
+		Data string `json:"callback_data"`
+	}
+	for _, r := range k.InlineKeyboard {
+		out = append(out, r...)
+	}
+	return out
+}
+
+// --- тестовые модули, повторяющие состав меню реального rtk ---
+
+type fakeMod struct {
+	name string
+	cmds []core.Command
+}
+
+func (f fakeMod) Name() string                         { return f.name }
+func (fakeMod) Start(context.Context, *core.Env) error { return nil }
+func (f fakeMod) Commands() []core.Command             { return f.cmds }
+
+var registered bool
+
+func bigText(lines int) string {
+	var sb strings.Builder
+	for i := 0; i < lines; i++ {
+		fmt.Fprintf(&sb, "строка %03d — запись журнала с кириллицей и emoji 📟\n", i)
+	}
+	return sb.String()
+}
+
+func out(s string) func(context.Context, *core.Env, []string) error {
+	return func(_ context.Context, env *core.Env, _ []string) error {
+		fmt.Fprint(env.Out, s)
+		return nil
+	}
+}
+
+func registerFake() {
+	if registered {
+		return
+	}
+	registered = true
+	c := func(name, label, menu string, run func(context.Context, *core.Env, []string) error, admin bool) core.Command {
+		return core.Command{Name: name, Label: label, Help: label + " [cli-doc]", TG: true, Menu: menu, Admin: admin, Run: run}
+	}
+	core.Register(fakeMod{"router", []core.Command{
+		c("version", "Модель и версия", "📊 Система", out("model"), false),
+		c("log", "Системный журнал", "📜 Журнал", out(bigText(300)), false),
+		c("components", "Компоненты и обновления", "⬆️ Обновления", out(bigText(120)), false),
+		c("clients", "Устройства в сети", "👥 Клиенты", out(bigText(80)), false),
+		c("ifaces", "Интерфейсы", "🌐 Интернет", out("ifaces"), false),
+		c("wifi", "Wi-Fi клиенты", "📶 Wi-Fi", out("wifi"), false),
+		c("nat", "NAT и проброс портов", "🔀 Правила", out("nat"), false),
+		c("usb", "USB-устройства", "💾 Накопители", out("usb"), false),
+	}})
+	core.Register(fakeMod{"remote", []core.Command{
+		c("open", "Открыть доступ", "🔓 Удалённый доступ", func(_ context.Context, env *core.Env, a []string) error {
+			fmt.Fprintf(env.Out, "OPEN %v\nhttps://example.trycloudflare.com", a)
+			return nil
+		}, true),
+		c("close", "Закрыть доступ", "🔓 Удалённый доступ", func(_ context.Context, env *core.Env, a []string) error {
+			fmt.Fprintf(env.Out, "CLOSE %v", a)
+			return nil
+		}, false),
+		c("status", "Открытые доступы", "🔓 Удалённый доступ", out("none"), false),
+	}})
+	core.Register(fakeMod{"warp", []core.Command{c("register", "Получить профиль WARP", "🛡 Обход/WARP", out("warp"), true)}})
+	core.Register(fakeMod{"net", []core.Command{
+		c("ip", "Белый или серый IP", "🧭 Диагностика", out("СЕРЫЙ"), false),
+		c("tg", "Доступ к Telegram", "🧭 Диагностика", out("tg"), false),
+	}})
+	core.Register(fakeMod{"pkg", []core.Command{c("profiles", "Наборы пакетов", "📦 Пакеты", out("profiles"), false)}})
+}
+
+func newTestBot(t *testing.T, m *mockTG) *Bot {
+	registerFake()
+	cfg, _ := config.Load("/nonexistent")
+	b := &Bot{Token: "T", Allowed: map[int64]bool{1: true}, APIBase: m.srv.URL, Env: &core.Env{Cfg: cfg},
+		hc: &http.Client{Timeout: 5 * time.Second}}
+	b.busy = map[int64]bool{}
+	b.pending = map[string]chan string{}
+	return b
+}
+
+func cb(chat, msg int64, data string) update {
+	return update{Callback: &struct {
+		ID   string `json:"id"`
+		From struct {
+			ID int64 `json:"id"`
+		} `json:"from"`
+		Message *message `json:"message"`
+		Data    string   `json:"data"`
+	}{ID: "cb1", From: struct {
+		ID int64 `json:"id"`
+	}{1}, Message: &message{MessageID: msg, Chat: struct {
+		ID int64 `json:"id"`
+	}{chat}}, Data: data}}
+}
+
+func txt(chat int64, text string) update {
+	return update{Message: &message{From: struct {
+		ID int64 `json:"id"`
+	}{1}, Chat: struct {
+		ID int64 `json:"id"`
+	}{chat}, Text: text}}
+}
+
+func waitIdle(b *Bot, chat int64) {
+	for i := 0; i < 200; i++ {
+		b.mu.Lock()
+		busy := b.busy[chat]
+		b.mu.Unlock()
+		if !busy {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestNavigationEditsSameMessage(t *testing.T) {
+	m := newMock(t)
+	b := newTestBot(t, m)
+	ctx := context.Background()
+	b.dispatch(ctx, txt(10, "/menu"))
+	if m.count("sendMessage") != 1 {
+		t.Fatalf("меню должно быть новым сообщением: %d", m.count("sendMessage"))
+	}
+	// нажатия: раздел, назад, статус — только editMessageText
+	for _, d := range []string{"m:📊 Система", "home:", "status:", "home:", "m:🧭 Диагностика"} {
+		b.dispatch(ctx, cb(10, 101, d))
+	}
+	if m.count("sendMessage") != 1 {
+		t.Fatalf("навигация отправила новые сообщения: send=%d", m.count("sendMessage"))
+	}
+	if m.count("editMessageText") != 5 {
+		t.Fatalf("edit=%d", m.count("editMessageText"))
+	}
+	if m.count("answerCallbackQuery") != 5 {
+		t.Fatalf("каждый callback должен получить answerCallbackQuery: %d", m.count("answerCallbackQuery"))
+	}
+	for _, c := range m.all() {
+		if c.Method == "editMessageText" && c.Form["message_id"] != "101" {
+			t.Fatalf("редактируется не то сообщение: %s", c.Form["message_id"])
+		}
+	}
+}
+
+func TestAllMenuSectionsLabels(t *testing.T) {
+	m := newMock(t)
+	b := newTestBot(t, m)
+	ctx := context.Background()
+	b.dispatch(ctx, txt(10, "/menu"))
+	menu, _ := m.last("sendMessage")
+	var sections []string
+	for _, bt := range buttonsOf(menu) {
+		if strings.HasPrefix(bt.Data, "m:") {
+			sections = append(sections, strings.TrimPrefix(bt.Data, "m:"))
+		}
+	}
+	if len(sections) < 10 {
+		t.Fatalf("разделов мало: %v", sections)
+	}
+	for _, sec := range sections {
+		b.dispatch(ctx, cb(10, 101, "m:"+sec))
+		c, _ := m.last("editMessageText")
+		bs := buttonsOf(c)
+		if len(bs) == 0 {
+			t.Fatalf("%s: нет кнопок", sec)
+		}
+		for _, bt := range bs {
+			lbl := bt.Text
+			if !utf8.ValidString(lbl) {
+				t.Errorf("%s: невалидный UTF-8 в подписи %q", sec, lbl)
+			}
+			if textx.Runes(lbl) > labelMax+3 { // + «⚠️ »
+				t.Errorf("%s: подпись длиннее лимита: %q (%d)", sec, lbl, textx.Runes(lbl))
+			}
+			for _, bad := range []string{"[cli-doc]", "[rci-used]", "<", ">", "--"} {
+				if strings.Contains(lbl, bad) {
+					t.Errorf("%s: подпись содержит %q: %q", sec, bad, lbl)
+				}
+			}
+			if len(bt.Data) > 64 {
+				t.Errorf("callback_data > 64 байт: %q", bt.Data)
+			}
+		}
+	}
+}
+
+func TestLongResultPaginated(t *testing.T) {
+	m := newMock(t)
+	b := newTestBot(t, m)
+	ctx := context.Background()
+	b.dispatch(ctx, cb(10, 101, "m:📜 Журнал"))
+	b.dispatch(ctx, cb(10, 101, "c:router_log"))
+	waitIdle(b, 10)
+	c, _ := m.last("editMessageText")
+	var hasPrev, hasNext bool
+	for _, bt := range buttonsOf(c) {
+		if bt.Text == "◀" {
+			hasPrev = true
+		}
+		if bt.Text == "▶" {
+			hasNext = true
+		}
+	}
+	if hasPrev || !hasNext {
+		t.Fatalf("на первой странице ожидалась только ▶: prev=%v next=%v", hasPrev, hasNext)
+	}
+	if textx.Runes(c.Form["text"]) > 4096 || !utf8.ValidString(c.Form["text"]) {
+		t.Fatal("страница вне лимита")
+	}
+	if m.count("sendMessage") != 0 {
+		t.Fatal("результат не должен быть новым сообщением при нажатии кнопки")
+	}
+	b.dispatch(ctx, cb(10, 101, "pg:1"))
+	c, _ = m.last("editMessageText")
+	if !strings.Contains(c.Form["text"], "строка 0") && !strings.Contains(c.Form["reply_markup"], "2/") {
+		t.Fatalf("вторая страница не показана: %s", c.Form["reply_markup"])
+	}
+	if !strings.Contains(c.Form["reply_markup"], "2/") {
+		t.Fatalf("нет счётчика страниц: %s", c.Form["reply_markup"])
+	}
+}
+
+func TestRemoteOpenWizard(t *testing.T) {
+	m := newMock(t)
+	b := newTestBot(t, m)
+	b.Hooks = Hooks{
+		Apps: func() []AppInfo {
+			return []AppInfo{{ID: "awg-manager", Name: "AWG Manager", Port: 2222, Running: true, HTTP: true},
+				{ID: "ssh", Name: "SSH", Port: 222, HTTP: false}}
+		},
+		IPKind: func(context.Context) (bool, string) { return false, "IP: СЕРЫЙ" },
+		Opens: func() []OpenAccess {
+			return []OpenAccess{{App: "awg-manager", Title: "AWG Manager", Kind: "туннель cloudflared", Detail: "https://x"}}
+		},
+	}
+	ctx := context.Background()
+	b.dispatch(ctx, cb(10, 101, "c:remote_open"))
+	c, _ := m.last("editMessageText")
+	if !strings.Contains(c.Form["text"], "Выберите приложение") || !strings.Contains(c.Form["reply_markup"], "w:oa:awg-manager") {
+		t.Fatalf("шаг 1: %s %s", c.Form["text"], c.Form["reply_markup"])
+	}
+	b.dispatch(ctx, cb(10, 101, "w:oa:awg-manager"))
+	c, _ = m.last("editMessageText")
+	for _, h := range []string{"w:oh:1", "w:oh:3", "w:oh:24"} {
+		if !strings.Contains(c.Form["reply_markup"], h) {
+			t.Fatalf("нет срока %s", h)
+		}
+	}
+	b.dispatch(ctx, cb(10, 101, "w:oh:3"))
+	c, _ = m.last("editMessageText")
+	if !strings.Contains(c.Form["reply_markup"], "w:om:tunnel") || strings.Contains(c.Form["reply_markup"], "w:om:port") {
+		t.Fatalf("серый IP: должен быть только туннель: %s", c.Form["reply_markup"])
+	}
+	b.dispatch(ctx, cb(10, 101, "w:om:tunnel"))
+	c, _ = m.last("editMessageText")
+	if !strings.Contains(c.Form["text"], "Подтвердите") || !strings.Contains(c.Form["reply_markup"], "w:oc:yes") {
+		t.Fatalf("нет подтверждения: %s", c.Form["text"])
+	}
+	b.dispatch(ctx, cb(10, 101, "w:oc:yes"))
+	waitIdle(b, 10)
+	c, _ = m.last("editMessageText")
+	if !strings.Contains(c.Form["text"], "OPEN [awg-manager 3 --tunnel]") || !strings.Contains(c.Form["text"], "https://") {
+		t.Fatalf("результат: %s", c.Form["text"])
+	}
+	if m.count("sendMessage") != 0 {
+		t.Fatal("мастер не должен слать новые сообщения")
+	}
+
+	// закрыть
+	b.dispatch(ctx, cb(10, 101, "c:remote_close"))
+	c, _ = m.last("editMessageText")
+	if !strings.Contains(c.Form["reply_markup"], "w:cl:0") {
+		t.Fatalf("список открытых: %s", c.Form["reply_markup"])
+	}
+	b.dispatch(ctx, cb(10, 101, "w:cl:0"))
+	c, _ = m.last("editMessageText")
+	if !strings.Contains(c.Form["reply_markup"], "w:cc:awg-manager") {
+		t.Fatal("нет подтверждения закрытия")
+	}
+	b.dispatch(ctx, cb(10, 101, "w:cc:awg-manager"))
+	c, _ = m.last("editMessageText")
+	if !strings.Contains(c.Form["text"], "CLOSE [awg-manager]") {
+		t.Fatalf("закрытие: %s", c.Form["text"])
+	}
+}
+
+func TestWhiteIPOffersPort(t *testing.T) {
+	m := newMock(t)
+	b := newTestBot(t, m)
+	b.Hooks = Hooks{
+		Apps:   func() []AppInfo { return []AppInfo{{ID: "z2k", Name: "z2k", HTTP: true}} },
+		IPKind: func(context.Context) (bool, string) { return true, "IP: БЕЛЫЙ" },
+	}
+	ctx := context.Background()
+	b.dispatch(ctx, cb(10, 101, "c:remote_open"))
+	b.dispatch(ctx, cb(10, 101, "w:oa:z2k"))
+	b.dispatch(ctx, cb(10, 101, "w:oh:24"))
+	c, _ := m.last("editMessageText")
+	if !strings.Contains(c.Form["reply_markup"], "w:om:port") || !strings.Contains(c.Form["reply_markup"], "w:om:tunnel") {
+		t.Fatalf("белый IP: нужны оба способа: %s", c.Form["reply_markup"])
+	}
+}
+
+func TestRenameFlow(t *testing.T) {
+	m := newMock(t)
+	b := newTestBot(t, m)
+	var saved string
+	b.Hooks = Hooks{Rename: func(n string) error { saved = n; return nil }}
+	ctx := context.Background()
+	b.dispatch(ctx, cb(10, 101, "m:📊 Система"))
+	c, _ := m.last("editMessageText")
+	if !strings.Contains(c.Form["reply_markup"], "rn:") {
+		t.Fatal("нет кнопки «Имя роутера» в разделе Система")
+	}
+	b.dispatch(ctx, cb(10, 101, "rn:"))
+	// пользователь набрал по-русски, стёр и ввёл новое имя; в потоке остались DEL
+	b.dispatch(ctx, txt(10, "Туц\x7f\x7f\x7fNew router 1"))
+	if saved != "New router 1" {
+		t.Fatalf("сохранено %q", saved)
+	}
+}

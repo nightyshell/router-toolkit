@@ -20,7 +20,7 @@ func (pkgMod) Start(context.Context, *core.Env) error { return nil }
 
 func (pkgMod) Commands() []core.Command {
 	return []core.Command{
-		{Name: "profiles", Help: "наборы пакетов", TG: true, Menu: "📦 Пакеты", Run: func(ctx context.Context, env *core.Env, _ []string) error {
+		{Name: "profiles", Label: "Наборы пакетов", Help: "наборы пакетов", TG: true, Menu: "📦 Пакеты", Run: func(ctx context.Context, env *core.Env, _ []string) error {
 			for _, p := range pkg.Profiles {
 				heavy := ""
 				if p.Heavy {
@@ -30,7 +30,7 @@ func (pkgMod) Commands() []core.Command {
 			}
 			return nil
 		}},
-		{Name: "profile", Help: "установить набор: profile storage", TG: true, Menu: "📦 Пакеты", Admin: true, Run: func(ctx context.Context, env *core.Env, a []string) error {
+		{Name: "profile", Label: "Установить набор", Help: "установить набор: profile storage", TG: true, Menu: "📦 Пакеты", Admin: true, Run: func(ctx context.Context, env *core.Env, a []string) error {
 			if len(a) == 0 {
 				return errors.New("укажите профиль")
 			}
@@ -44,13 +44,13 @@ func (pkgMod) Commands() []core.Command {
 			}
 			return fmt.Errorf("нет профиля %q", a[0])
 		}},
-		{Name: "install", Help: "opkg install <пакеты>", TG: true, Menu: "📦 Пакеты", Admin: true, Run: func(ctx context.Context, env *core.Env, a []string) error {
+		{Name: "install", Label: "Установить пакет", Help: "opkg install <пакеты>", TG: true, Menu: "📦 Пакеты", Admin: true, Run: func(ctx context.Context, env *core.Env, a []string) error {
 			return pkg.Install(ctx, env.Out, a...)
 		}},
-		{Name: "remove", Help: "opkg remove <пакеты>", TG: true, Menu: "📦 Пакеты", Admin: true, Run: func(ctx context.Context, env *core.Env, a []string) error {
+		{Name: "remove", Label: "Удалить пакет", Help: "opkg remove <пакеты>", TG: true, Menu: "📦 Пакеты", Admin: true, Run: func(ctx context.Context, env *core.Env, a []string) error {
 			return pkg.Remove(ctx, env.Out, a...)
 		}},
-		{Name: "upgradable", Help: "что можно обновить", TG: true, Menu: "📦 Пакеты", Run: func(ctx context.Context, env *core.Env, a []string) error {
+		{Name: "upgradable", Label: "Доступные обновления", Help: "что можно обновить", TG: true, Menu: "📦 Пакеты", Run: func(ctx context.Context, env *core.Env, a []string) error {
 			if err := pkg.Update(ctx, env.Out); err != nil {
 				return err
 			}

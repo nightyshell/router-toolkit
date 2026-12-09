@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/OWNER/router-toolkit/internal/textx"
 	"io"
 	"net/http"
 	"sort"
@@ -52,7 +53,7 @@ func (a Attempt) String() string {
 func trunc(b []byte, n int) string {
 	s := strings.TrimSpace(string(b))
 	if len(s) > n {
-		s = s[:n] + "…"
+		s = textx.TruncBytes(s, n, "…")
 	}
 	return s
 }
