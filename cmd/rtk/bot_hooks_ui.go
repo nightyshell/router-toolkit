@@ -436,6 +436,10 @@ func fillUpdateHooks(h *tgbot.Hooks, env *core.Env) {
 	h.UpdateRun = func(ctx context.Context, tag string, out io.Writer) error {
 		return updApply(ctx, env, tag, true, out)
 	}
+	h.BeginUpdate = func(chat, msg int64, tag string) bool { return beginUpdate(version, tag, chat, msg) }
+	h.EndUpdate = endUpdateFailed
+	h.UpdateProgress = updateProgress
+	h.UpdateCurrent = func() string { return version }
 }
 
 func fillNotifyHooks(h *tgbot.Hooks, env *core.Env) {

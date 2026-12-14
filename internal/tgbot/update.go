@@ -4,6 +4,7 @@ import (
 	"context"
 	"github.com/nightyshell/router-toolkit/internal/safe"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nightyshell/router-toolkit/internal/menu"
@@ -73,27 +74,49 @@ func (b *Bot) updateStep(ctx context.Context, chat, msg int64, step, arg string)
 		if tag == "" {
 			return
 		}
+		if !b.beginUpdate(chat, msg, tag) {
+			b.show(ctx, chat, msg, updatingText, nil)
+			return
+		}
+		var mu sync.Mutex
 		var lines []string
+		cur := msg
 		show := func(extra string) {
+			mu.Lock()
+			defer mu.Unlock()
 			t := "🔄 Обновление rtk до " + tag + "\n\n" + strings.Join(lines, "\n")
 			if extra != "" {
 				t += "\n\n" + extra
 			}
-			b.show(ctx, chat, msg, t, nil)
+			cur = b.show(ctx, chat, cur, t, nil) // без кнопок: во время обновления ничего нажимать не нужно
 		}
 		show("⏳ Работаю…")
 		go func() {
 			defer safe.Recover("tgbot/update")
 			cctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 			defer cancel()
-			err := h.UpdateRun(cctx, tag, lineWriter(func(l string) { lines = append(lines, "• "+l); show("⏳ Работаю…") }))
+			err := h.UpdateRun(cctx, tag, lineWriter(func(l string) {
+				mu.Lock()
+				lines = append(lines, "• "+l)
+				mu.Unlock()
+				show("⏳ Работаю…")
+			}))
 			if err != nil {
-				b.show(ctx, chat, msg, "🔄 Обновление rtk до "+tag+"\n\n"+strings.Join(lines, "\n")+"\n\n❌ "+err.Error()+"\n\nУстановленная версия не изменилась.",
-					[][]button{{{"🔄 Повторить", "w:su:"}}, menuBack(menu.Entware)})
+				b.endUpdate()
+				mu.Lock()
+				defer mu.Unlock()
+				b.show(ctx, chat, cur, "⚠️ Обновление не удалось, вернулась "+curVersion(h)+"\n\n"+strings.Join(lines, "\n")+"\n\n❌ "+err.Error(),
+					[][]button{{{"🏠 Меню", "nm:"}}})
 				return
 			}
-			b.show(ctx, chat, msg, "🔄 Обновление rtk до "+tag+"\n\n"+strings.Join(lines, "\n")+"\n\n✅ Скачано и проверено. rtk перезапускается — бот вернётся через полминуты и напишет «rtk обновлён».",
-				[][]button{{{"⬅️ Меню", "home:"}}})
+			mu.Lock()
+			defer mu.Unlock()
+			// запоминаем итоговое сообщение о ходе обновления: новый демон после перезапуска его отредактирует
+			if h.UpdateProgress != nil {
+				h.UpdateProgress(chat, cur)
+			}
+			b.show(ctx, chat, cur, "🔄 Обновление rtk до "+tag+"\n\n"+strings.Join(lines, "\n")+
+				"\n\n✅ Скачано и проверено. rtk перезапускается — бот вернётся через полминуты и напишет «rtk обновлён».\n\n"+updatingText, nil)
 		}()
 	}
 }
@@ -107,4 +130,11 @@ func (f lineWriter) Write(p []byte) (int, error) {
 		}
 	}
 	return len(p), nil
+}
+
+func curVersion(h Hooks) string {
+	if h.UpdateCurrent != nil {
+		return h.UpdateCurrent()
+	}
+	return "прежняя версия"
 }

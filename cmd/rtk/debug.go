@@ -135,6 +135,9 @@ func debugButtons() [][][2]string {
 
 // debugReconcile — привести работающую сессию к состоянию из файла (вызывается демоном).
 func debugReconcile() {
+	if updatePaused() { // идёт обновление rtk: туннели отладки не трогаем
+		return
+	}
 	st := loadDebug()
 	dbgMu.Lock()
 	running := dbg != nil
@@ -344,6 +347,9 @@ func (r *debugRun) watch() {
 		case <-t.C:
 		}
 		st := loadDebug()
+		if updatePaused() { // идёт обновление rtk: не закрываем и не перезапускаем
+			continue
+		}
 		if !st.Expiry.IsZero() && time.Now().After(st.Expiry) {
 			debugShutdown("истёк срок")
 			return

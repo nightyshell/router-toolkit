@@ -60,6 +60,7 @@ type Bot struct {
 	inited bool
 
 	mu       sync.Mutex
+	upd      updPause
 	detached map[[2]int64]bool      // отдельные сообщения (сессия отладки, доступ): не меню, меню их не трогает
 	busy     map[int64]bool         // одна выполняемая команда на чат (RAM и порядок)
 	busyAt   map[int64]time.Time    // когда чат занят (зависшая команда не блокирует чат дольше busyMax)
@@ -398,9 +399,19 @@ func (b *Bot) dispatch(ctx context.Context, u update) {
 			log.Printf("tg: отклонён user %d", u.Message.From.ID)
 			return
 		}
+		if b.updating() {
+			log.Printf("обновление: сообщение не выполнено (идёт обновление)")
+			b.updBlockText(ctx, u.Message.Chat.ID)
+			return
+		}
 		b.onText(ctx, u.Message.Chat.ID, u.Message.MessageID, u.Message.Text)
 	case u.Callback != nil:
 		cb := u.Callback
+		if b.updating() && b.Allowed[cb.From.ID] {
+			log.Printf("обновление: кнопка не выполнена (идёт обновление)")
+			b.answer(ctx, cb.ID, updatingText) // всплывающая подсказка, новых сообщений нет
+			return
+		}
 		b.answer(ctx, cb.ID, "") // всегда отвечаем, иначе у пользователя крутится «часики»
 		if !b.Allowed[cb.From.ID] || cb.Message == nil {
 			return

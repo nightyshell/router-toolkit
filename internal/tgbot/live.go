@@ -257,6 +257,32 @@ func (b *Bot) Notify(ctx context.Context, text string) error {
 	return nil
 }
 
+// NotifyMenu — как Notify, но с кнопкой «🏠 Меню» (nm: открывает меню новым сообщением). Возвращает ошибку, если не доставлено никому.
+func (b *Bot) NotifyMenu(ctx context.Context, text string) error { return b.Notify(ctx, text) }
+
+// EditOrSend правит сообщение chat/msg (HTML) и ставит кнопки buttons; если правка не удалась — отправляет новое
+// сообщение в тот же чат. true — сообщение доставлено (правкой или новым).
+func (b *Bot) EditOrSend(ctx context.Context, chat, msg int64, text string, buttons [][][2]string) bool {
+	var rows [][]button
+	for _, r := range buttons {
+		var row []button
+		for _, x := range r {
+			row = append(row, button{x[0], x[1]})
+		}
+		rows = append(rows, row)
+	}
+	if msg > 0 {
+		v := url.Values{"chat_id": {strconv.FormatInt(chat, 10)}, "message_id": {strconv.FormatInt(msg, 10)},
+			"text": {prepText(text)}, "parse_mode": {"HTML"}, "reply_markup": {markup(rows)}}
+		err := b.api(ctx, "editMessageText", v, nil)
+		if err == nil || strings.Contains(err.Error(), "not modified") {
+			return true
+		}
+		log.Printf("tg editMessageText (итог обновления): %v", err)
+	}
+	return b.sendNewMode(ctx, chat, text, rows, true) != 0
+}
+
 // NotifyClient — уведомление о новом клиенте с кнопками управления (владельцу: зарегистрировать, политика,
 // диапазон Wi-Fi, заблокировать; остальным — только карточка). Нажатие открывает НОВОЕ сообщение, а это остаётся как есть.
 func (b *Bot) NotifyClient(ctx context.Context, text, mac string) error {

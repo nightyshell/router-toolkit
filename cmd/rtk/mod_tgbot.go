@@ -79,6 +79,7 @@ func newBot(ctx context.Context, env *core.Env) (*tgbot.Bot, error) {
 	})
 	b.OnReady = func(route string) {
 		writeReady(env, route)
+		reportUpdateResult(env, b)
 		restoreOnce.Do(func() { go restoreAccessesHook(env) })
 	}
 	b.Hooks = botHooks(env, b.Route)

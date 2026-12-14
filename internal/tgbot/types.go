@@ -133,8 +133,16 @@ type Hooks struct {
 	DeviceOp func(ctx context.Context, mac, op, arg string) error // op: rename | deny | permit
 	// Управление клиентом (только владелец). act: register | unregister | wake | policy | schedule | priority |
 	// limit | ip | band | vht. Возвращает пояснение; ошибка — отказ роутера (показывается в боте).
-	ClientSet  func(ctx context.Context, mac, act, arg string) (string, error)
-	ClientOpts func(ctx context.Context, mac string) (ClientOpts, error)
+	// Блокировка на время самообновления (v0.1.21): BeginUpdate(chat, msg, tag) пишет файл блокировки и возвращает false,
+	// если обновление уже идёт; EndUpdate снимает её при неудаче.
+	BeginUpdate func(chat, msg int64, tag string) bool
+	EndUpdate   func()
+	// UpdateProgress запоминает сообщение о ходе обновления (чат, сообщение), чтобы после перезапуска его отредактировать.
+	UpdateProgress func(chat, msg int64)
+	// UpdateCurrent — текущая версия rtk (для сообщения о неудаче).
+	UpdateCurrent func() string
+	ClientSet     func(ctx context.Context, mac, act, arg string) (string, error)
+	ClientOpts    func(ctx context.Context, mac string) (ClientOpts, error)
 
 	Wifi       func(ctx context.Context) ([]WifiNet, error)
 	WifiOp     func(ctx context.Context, id, op, arg string) error // op: on | off | password

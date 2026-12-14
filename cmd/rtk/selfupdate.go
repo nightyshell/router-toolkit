@@ -85,19 +85,27 @@ func updApply(ctx context.Context, env *core.Env, tag string, restart bool, out 
 		return errors.New("обновление уже идёт")
 	}
 	defer updMu.Unlock()
+	if !updActive.Load() { // из командной строки (из бота блокировка ставится раньше, с адресом сообщения)
+		if !beginUpdate(version, tag, 0, 0) {
+			return errors.New("обновление уже идёт")
+		}
+	}
 	say := func(s string) { fmt.Fprintln(out, s) }
 	err := updNet(ctx, env, true, 10*time.Minute, func(hc *http.Client) error {
 		return selfupdate.Replace(ctx, hc, selfupdate.Options{Repo: updRepo(env), Tag: tag, Bin: updBin(env), Log: say})
 	})
 	if err != nil {
+		endUpdateFailed()
 		return err
 	}
 	if !restart {
+		endUpdateFailed() // перезапуска не будет — блокировка не нужна
 		say("перезапуск не запрошен: новая версия заработает после перезапуска демона (/opt/etc/init.d/S99rtk restart)")
 		return nil
 	}
 	dir := updDir()
 	if err := selfupdate.Restart(selfupdate.RestartOptions{Bin: updBin(env), Ready: readyFile(env), Dir: dir, NewTag: tag}); err != nil {
+		endUpdateFailed()
 		return fmt.Errorf("версия %s установлена, но перезапуск не запущен: %w", tag, err)
 	}
 	say("демон перезапустится через несколько секунд (в фоне); если новая версия не запустится — вернётся прежняя")

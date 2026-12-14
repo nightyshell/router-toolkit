@@ -6,7 +6,6 @@ import (
 	"context"
 	"github.com/nightyshell/router-toolkit/internal/safe"
 	"log"
-	"strings"
 	"time"
 
 	"github.com/nightyshell/router-toolkit/internal/core"
@@ -76,6 +75,9 @@ func startMonitor(ctx context.Context, env *core.Env, b *tgbot.Bot) {
 		ReleaseFile: env.Cfg.Str("state.release_file", "/opt/etc/rtk/last-release"),
 		Version:     version,
 	})
+	if _, ok, stale := readUpdateLock(); ok || stale {
+		updReported.Store(true) // итог самообновления сообщит reportUpdateResult (после подключения к Telegram)
+	}
 	interval := env.Cfg.Dur("notify.interval", 60*time.Second)
 	go func() {
 		defer safe.Recover("rtk/notify")
@@ -85,13 +87,11 @@ func startMonitor(ctx context.Context, env *core.Env, b *tgbot.Bot) {
 			return
 		case <-time.After(20 * time.Second):
 		}
-		// Откат после неудачного самообновления: сообщить один раз.
-		if r := selfupdate.TakeResult(updDir()); r != "" {
-			_ = b.Notify(ctx, "⚠️ <b>Обновление rtk не удалось</b>\nНовая версия ("+strings.TrimPrefix(r, "rollback ")+
-				") не запустилась, возвращена прежняя: "+version+". Журнал: "+selfupdate.LogFile(updDir()))
-		}
 		log.Printf("notify: монитор запущен, период %v", interval)
 		m.RunEvents(ctx, interval, func(ctx context.Context, e monitor.Event) error {
+			if e.Kind == monitor.KindUpdated && updReported.Load() {
+				return nil // об этом обновлении уже сообщил reportUpdateResult
+			}
 			if e.Kind == monitor.KindNew && e.MAC != "" {
 				return b.NotifyClient(ctx, e.Text, e.MAC)
 			}
