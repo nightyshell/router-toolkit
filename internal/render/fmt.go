@@ -572,6 +572,20 @@ type Client struct {
 	Uptime                     float64
 	IPs                        []string // все IPv4 устройства (KeenOS даёт по записи на каждый IP)
 	dhcp                       bool
+
+	// Расширенные поля (v0.1.20, «Списки клиентов»): все читаются терпимо, пустые — «не известно».
+	Hostname         string  // имя, которое устройство сообщило само (DHCP)
+	Private          bool    // приватный (случайный) MAC: второй бит первого октета
+	Policy           string  // id политики доступа ("" — по умолчанию)
+	Schedule         string  // расписание ("" — всегда)
+	Priority         int     // 1..7, 0 — не задан (6 по умолчанию)
+	LimitRx, LimitTx float64 // ограничение скорости, кбит/с (0 — нет)
+	RxBytes, TxBytes float64 // счётчики hotspot: rxbytes — принято клиентом, txbytes — отправлено им (см. docs/BOT.md)
+	SegID, Segment   string  // Bridge0, «Home network»
+	AP, Band, Mode   string  // WifiMaster1/AccessPoint0, «5 ГГц», «802.11ax»
+	Security         string
+	IPv6             int
+	Duplex           string
 }
 
 // clientName: KeenOS при регистрации даёт имя «hostname - Home network - 2026-12-02 10:10»;
@@ -622,6 +636,20 @@ func dedupClients(in []Client) []Client {
 			o.Name = c.Name
 		}
 		o.Online = o.Online || c.Online
+		o.RxBytes, o.TxBytes = max(o.RxBytes, c.RxBytes), max(o.TxBytes, c.TxBytes)
+		o.IPv6 = max(o.IPv6, c.IPv6)
+		o.Hostname = firstNonEmpty(o.Hostname, c.Hostname)
+		o.Policy = firstNonEmpty(o.Policy, c.Policy)
+		o.Schedule = firstNonEmpty(o.Schedule, c.Schedule)
+		if o.Priority == 0 {
+			o.Priority = c.Priority
+		}
+		o.LimitRx, o.LimitTx = max(o.LimitRx, c.LimitRx), max(o.LimitTx, c.LimitTx)
+		o.AP, o.Mode, o.Security = firstNonEmpty(o.AP, c.AP), firstNonEmpty(o.Mode, c.Mode), firstNonEmpty(o.Security, c.Security)
+		o.Known = o.Known || c.Known
+		if o.Access != "deny" {
+			o.Access = firstNonEmpty(c.Access, o.Access)
+		}
 		if c.Uptime < o.Uptime && c.Uptime > 0 {
 			o.Uptime = c.Uptime
 		}
@@ -646,6 +674,26 @@ func ParseClients(raw []byte) []Client {
 			c.IP = ""
 		}
 		c.Via = str(get(m, "interface", "via"))
+		c.Hostname = str(get(m, "hostname"))
+		c.Private = PrivateMAC(c.MAC)
+		c.Policy, c.Schedule = str(get(m, "policy")), str(get(m, "schedule"))
+		if f, ok := num(get(m, "priority")); ok {
+			c.Priority = int(f)
+		}
+		if ts := asObj(get(m, "traffic-shape")); ts != nil {
+			c.LimitRx, _ = num(get(ts, "rx"))
+			c.LimitTx, _ = num(get(ts, "tx"))
+		}
+		c.RxBytes, _ = num(get(m, "rxbytes"))
+		c.TxBytes, _ = num(get(m, "txbytes"))
+		if io := asObj(get(m, "interface")); io != nil {
+			c.SegID = str(get(io, "id"))
+			c.Segment = firstNonEmpty(str(get(io, "description")), str(get(io, "name")), c.SegID)
+		}
+		c.AP, c.Mode, c.Security = str(get(m, "ap")), str(get(m, "mode")), str(get(m, "security"))
+		if l, ok := get(m, "ip6").([]any); ok {
+			c.IPv6 = len(l)
+		}
 		act, known := yes(get(m, "active"))
 		if !known {
 			act, _ = yes(get(m, "link"))
@@ -707,39 +755,6 @@ func Clients(raw []byte) string {
 	d.Title(fmt.Sprintf("Устройства: %d онлайн из %d", Online(cl), len(cl)))
 	for _, c := range cl {
 		d.Raw(ClientIcon(c) + " <b>" + Esc(c.Title()) + "</b>  <code>" + Esc(c.IP) + "</code>")
-	}
-	return d.String()
-}
-
-// ClientCard — карточка устройства.
-func ClientCard(c Client) string {
-	var d Doc
-	d.Title(ClientIcon(c) + " " + c.Title())
-	d.KV("Состояние", map[bool]string{true: "онлайн", false: "не в сети"}[c.Online])
-	switch {
-	case c.Wifi:
-		d.KV("Подключение", "Wi-Fi")
-	case c.Port != "":
-		d.KV("Подключение", "кабель, порт "+c.Port)
-	default:
-		d.KV("Подключение", "кабель/неизвестно")
-	}
-	d.KV("IP", c.IP)
-	if len(c.IPs) > 1 {
-		d.KV("Другие IP", strings.Join(c.IPs[1:], ", "))
-	}
-	d.KV("MAC", c.MAC)
-	d.KV("Сеть Wi-Fi", c.SSID)
-	d.KV("Сигнал", c.RSSI)
-	d.KV("Скорость", c.Rate)
-	switch c.Access {
-	case "deny":
-		d.KV("Доступ в интернет", "заблокирован")
-	case "permit":
-		d.KV("Доступ в интернет", "разрешён")
-	}
-	if c.Uptime > 0 {
-		d.KV("На связи", Uptime(c.Uptime))
 	}
 	return d.String()
 }

@@ -2,6 +2,7 @@ package tgbot
 
 import (
 	"context"
+	"github.com/nightyshell/router-toolkit/internal/render"
 	"io"
 	"time"
 )
@@ -42,9 +43,27 @@ type PkgInfo struct {
 type Device struct {
 	Name, IP, MAC string
 	Online, Wifi  bool
-	Denied        bool   // интернет заблокирован правилом
-	Icon          string // 📶 / 🔌 / ⚪️ / ⛔️
-	Card          string // готовая HTML-карточка
+	Denied        bool          // интернет заблокирован правилом
+	Icon          string        // 📶 / 🔌 / ⚪️ / ⛔️
+	Card          string        // готовая HTML-карточка
+	C             render.Client // разобранный клиент (списки, кнопки карточки)
+	PolTitle      string        // название политики доступа клиента ("" — по умолчанию)
+}
+
+// PickOpt — вариант выбора (политика, расписание): ID для команды роутера, Title для человека.
+type PickOpt struct{ ID, Title string }
+
+// ClientOpts — текущие настройки клиента, прочитанные с роутера (только чтение). Пустое/false+Known=false — «не удалось прочитать».
+type ClientOpts struct {
+	Policies, Schedules []PickOpt
+	Band                string // both | 2.4 | 5 | "" (не прочитано)
+	VHT, VHTKnown       bool
+	StaticIP            string // постоянный IP ("" — нет)
+	StaticKnown         bool
+	CurrentIP           string
+	UPnP                []string
+	UPnPKnown           bool
+	Notes               []string // что не удалось прочитать
 }
 
 // WifiNet — точка доступа Wi-Fi.
@@ -112,6 +131,10 @@ type Hooks struct {
 
 	Devices  func(ctx context.Context) ([]Device, error)
 	DeviceOp func(ctx context.Context, mac, op, arg string) error // op: rename | deny | permit
+	// Управление клиентом (только владелец). act: register | unregister | wake | policy | schedule | priority |
+	// limit | ip | band | vht. Возвращает пояснение; ошибка — отказ роутера (показывается в боте).
+	ClientSet  func(ctx context.Context, mac, act, arg string) (string, error)
+	ClientOpts func(ctx context.Context, mac string) (ClientOpts, error)
 
 	Wifi       func(ctx context.Context) ([]WifiNet, error)
 	WifiOp     func(ctx context.Context, id, op, arg string) error // op: on | off | password

@@ -31,7 +31,14 @@ type wizState struct {
 	pkgInst   bool // true = ставим, false = удаляем
 	pkgBack   string
 	devs      []Device
-	devPage   int
+	clSec     string // последняя открытая секция списка клиентов: u | r | b
+	clPage    int
+	clShowOff bool // «Клиенты не в сети» включено
+	clInSet   bool // открыт экран настроек клиента (кнопки «назад» ведут туда)
+	copts     ClientOpts
+	coptsMAC  string
+	pick      []PickOpt
+	pickKind  string // pol | sch: чьи варианты сейчас на экране
 	wifis     []WifiNet
 	pendPW    string
 	pendNet   int

@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -199,5 +200,44 @@ func TestReleaseNotifiedOnce(t *testing.T) {
 		if e.Kind == KindRelease {
 			t.Fatal("уведомление о текущей версии")
 		}
+	}
+}
+
+func TestNewDeviceCarriesInfoAndMAC(t *testing.T) {
+	dir := t.TempDir()
+	hosts := []Host{{MAC: "02:00:00:00:00:11"}}
+	m := New(Probes{Hosts: func(context.Context) ([]Host, error) { return hosts, nil }}, Options{KnownFile: filepath.Join(dir, "known")})
+	m.Tick(context.Background())
+	hosts = append(hosts, Host{MAC: "02:00:00:00:00:12", Name: "x", Info: "🆕 <b>Новое устройство</b>\nподробности"})
+	ev := m.Tick(context.Background())
+	if len(ev) != 1 || ev[0].MAC != "02:00:00:00:00:12" || !strings.Contains(ev[0].Text, "подробности") {
+		t.Fatalf("%+v", ev)
+	}
+}
+
+func TestRunEventsPassesMAC(t *testing.T) {
+	dir := t.TempDir()
+	var mu sync.Mutex
+	hosts := []Host{{MAC: "02:00:00:00:00:11"}}
+	m := New(Probes{Hosts: func(context.Context) ([]Host, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		return append([]Host(nil), hosts...), nil
+	}}, Options{KnownFile: filepath.Join(dir, "known"), MinInterval: time.Millisecond, Now: time.Now})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	got := make(chan Event, 4)
+	go m.RunEvents(ctx, time.Millisecond, func(_ context.Context, e Event) error { got <- e; return nil })
+	time.Sleep(20 * time.Millisecond)
+	mu.Lock()
+	hosts = append(hosts, Host{MAC: "02:00:00:00:00:12", Name: "n"})
+	mu.Unlock()
+	select {
+	case e := <-got:
+		if e.MAC != "02:00:00:00:00:12" || e.Kind != KindNew {
+			t.Fatalf("%+v", e)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("событие не пришло")
 	}
 }

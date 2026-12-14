@@ -106,17 +106,23 @@ func fillUIHooks(h *tgbot.Hooks, env *core.Env, route func() string) {
 		if err != nil {
 			return nil, err
 		}
-		if len(cl) > 64 {
-			cl = cl[:64]
+		if len(cl) > 200 {
+			cl = cl[:200]
+		}
+		titles := map[string]string{}
+		for _, p := range readPolicies() {
+			titles[p.ID] = p.Title
 		}
 		var out []tgbot.Device
 		for _, c := range cl {
-			out = append(out, tgbot.Device{Name: c.Name, IP: c.IP, MAC: c.MAC, Online: c.Online, Wifi: c.Wifi,
-				Denied: c.Access == "deny", Icon: render.ClientIcon(c), Card: render.ClientCard(c)})
+			out = append(out, tgbot.Device{Name: c.Title(), IP: c.IP, MAC: c.MAC, Online: c.Online, Wifi: c.Wifi,
+				Denied: c.Access == "deny", Icon: render.ClientIcon(c), Card: render.ClientCardX(c, titles, ""), C: c, PolTitle: titles[c.Policy]})
 		}
 		return out, nil
 	}
 	h.DeviceOp = func(ctx context.Context, mac, op, arg string) error { return deviceOp(ctx, mac, op, arg) }
+	h.ClientSet = clientSet
+	h.ClientOpts = clientOpts
 
 	// --- Wi-Fi ---
 	h.Wifi = func(ctx context.Context) ([]tgbot.WifiNet, error) { return listWifi() }
@@ -187,16 +193,20 @@ func listIfaces(ctx context.Context, env *core.Env, botRoute string) ([]tgbot.If
 }
 
 func hotspotClients() ([]render.Client, error) {
-	raw, err := keenetic.New().Raw("show/ip/hotspot")
+	raw, err := rciRaw("show/ip/hotspot")
 	if err != nil {
 		return nil, fmt.Errorf("список устройств недоступен: %v", err)
 	}
-	return render.ParseClients(raw), nil
+	cl := render.ParseClients(raw)
+	if ifs, e := rciRaw("show/interface"); e == nil {
+		render.AnnotateBands(cl, ifs)
+	}
+	return cl, nil
 }
 
 func saveConfig(ctx context.Context) error {
-	if out, err := keenetic.Ndmc(ctx, "system configuration save"); err != nil {
-		return fmt.Errorf("изменение применено, но не сохранено в память роутера: %v %s", err, out)
+	if out, err := ndmcRun(ctx, "system configuration save"); ndmcFailed(out, err) {
+		return fmt.Errorf("изменение применено, но не сохранено в память роутера: %v %s", err, textTrunc(out, 200))
 	}
 	return nil
 }
@@ -263,10 +273,7 @@ func deviceOp(ctx context.Context, mac, op, arg string) error {
 		if name == "" {
 			return errors.New("пустое имя")
 		}
-		if out, err := keenetic.Ndmc(ctx, "known host "+quoteArg(name)+" "+mac); err != nil {
-			return fmt.Errorf("%v %s", err, out)
-		}
-		return nil
+		return runClientCmds(ctx, []clientCmd{{"known host " + quoteArg(name) + " " + mac, false}})
 	}
 	switch op {
 	case "rename":
@@ -279,8 +286,8 @@ func deviceOp(ctx context.Context, mac, op, arg string) error {
 		newName := cleanHostName(arg)
 		for _, n := range old {
 			if n != newName {
-				if out, err := keenetic.Ndmc(ctx, "no known host "+quoteArg(n)); err != nil {
-					log.Printf("rename %s: не удалось убрать старое имя %q: %v %s", mac, n, err, out)
+				if err := runClientCmds(ctx, []clientCmd{{"no known host " + quoteArg(n), true}}); err != nil {
+					log.Printf("rename %s: не удалось убрать старое имя %q: %v", mac, n, err)
 				}
 			}
 		}
@@ -294,8 +301,8 @@ func deviceOp(ctx context.Context, mac, op, arg string) error {
 				return err
 			}
 		}
-		if out, err := keenetic.Ndmc(ctx, "ip hotspot host "+mac+" "+op); err != nil {
-			return fmt.Errorf("%v %s", err, out)
+		if err := runClientCmds(ctx, []clientCmd{{"ip hotspot host " + mac + " " + op, false}}); err != nil {
+			return err
 		}
 	default:
 		return errors.New("неизвестное действие")

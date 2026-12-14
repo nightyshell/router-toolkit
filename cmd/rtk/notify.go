@@ -32,7 +32,7 @@ func startMonitor(ctx context.Context, env *core.Env, b *tgbot.Bot) {
 			}
 			var out []monitor.Host
 			for _, c := range cl {
-				out = append(out, monitor.Host{MAC: c.MAC, Name: c.Name, IP: c.IP, Wifi: c.Wifi})
+				out = append(out, monitor.Host{MAC: c.MAC, Name: c.Name, IP: c.IP, Wifi: c.Wifi, Info: render.ClientNotice(c)})
 			}
 			return out, nil
 		},
@@ -91,6 +91,11 @@ func startMonitor(ctx context.Context, env *core.Env, b *tgbot.Bot) {
 				") не запустилась, возвращена прежняя: "+version+". Журнал: "+selfupdate.LogFile(updDir()))
 		}
 		log.Printf("notify: монитор запущен, период %v", interval)
-		m.Run(ctx, interval, b.Notify)
+		m.RunEvents(ctx, interval, func(ctx context.Context, e monitor.Event) error {
+			if e.Kind == monitor.KindNew && e.MAC != "" {
+				return b.NotifyClient(ctx, e.Text, e.MAC)
+			}
+			return b.Notify(ctx, e.Text)
+		})
 	}()
 }

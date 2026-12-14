@@ -257,6 +257,42 @@ func (b *Bot) Notify(ctx context.Context, text string) error {
 	return nil
 }
 
+// NotifyClient — уведомление о новом клиенте с кнопками управления (владельцу: зарегистрировать, политика,
+// диапазон Wi-Fi, заблокировать; остальным — только карточка). Нажатие открывает НОВОЕ сообщение, а это остаётся как есть.
+func (b *Bot) NotifyClient(ctx context.Context, text, mac string) error {
+	if b.httpc() == nil {
+		return errors.New("нет связи с Telegram")
+	}
+	var last error
+	okAny := false
+	for id := range b.Allowed {
+		rows := [][]button{{{"👤 Карточка клиента", "cl:c:" + mac}}}
+		if b.isOwner(id) {
+			rows = [][]button{
+				{{"✅ Зарегистрировать", "cl:rg:" + mac}, {"🛡 Политика доступа", "cl:po:" + mac}},
+				{{"📶 Диапазон Wi-Fi", "cl:bd:" + mac}, {"⛔️ Заблокировать", "cl:bk:" + mac}},
+				{{"👤 Карточка клиента", "cl:c:" + mac}},
+			}
+		}
+		rows = append(rows, []button{{"🏠 Меню", "nm:"}})
+		v := url.Values{"chat_id": {strconv.FormatInt(id, 10)}, "text": {prepText(text)}, "parse_mode": {"HTML"},
+			"reply_markup": {markup(rows)}}
+		var m struct {
+			MessageID int64 `json:"message_id"`
+		}
+		if err := b.api(ctx, "sendMessage", v, &m); err != nil {
+			last = err
+			continue
+		}
+		b.markDetached(id, m.MessageID)
+		okAny = true
+	}
+	if !okAny && last != nil {
+		return last
+	}
+	return nil
+}
+
 // NotifyMsgs — как Notify, но возвращает id отправленных сообщений (чат → сообщение), чтобы потом их править.
 func (b *Bot) NotifyMsgs(ctx context.Context, text string) (map[int64]int64, error) {
 	if b.httpc() == nil {

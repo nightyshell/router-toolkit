@@ -71,9 +71,12 @@ func (b *Bot) monitorRows(page, mode string, limit int, more bool) [][]button {
 		if b.Hooks.Wifi != nil {
 			rows = append(rows, []button{{"📶 Wi-Fi: сети, пароль, QR", "wl:"}})
 		}
+		if b.Hooks.Devices != nil {
+			rows = append(rows, []button{{"👥 Списки клиентов", "dv:"}})
+		}
 	case "traf":
 		if b.Hooks.Devices != nil {
-			rows = append(rows, []button{{"👥 Устройства", "dv:"}})
+			rows = append(rows, []button{{"👥 Списки клиентов", "dv:"}})
 		}
 	}
 	sec := menu.MonitorSection(page)

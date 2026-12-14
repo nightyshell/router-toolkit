@@ -2,6 +2,8 @@ package tgbot
 
 import (
 	"context"
+	"errors"
+	"github.com/nightyshell/router-toolkit/internal/render"
 	"io"
 	"os"
 	"path/filepath"
@@ -295,7 +297,23 @@ type fakeHooks struct {
 	set    []string
 	pkgOps []string
 	devOps []string
+	clOps  []string
+	opErr  string // если не пусто — операции над клиентом возвращают эту ошибку
 	wifiOp []string
+}
+
+// devices — синтетические клиенты: приватный незарегистрированный, заблокированный, два зарегистрированных.
+func (f *fakeHooks) devices() []Device {
+	mk := func(c render.Client, pol string) Device {
+		return Device{Name: c.Title(), IP: c.IP, MAC: c.MAC, Online: c.Online, Wifi: c.Wifi, Denied: c.Access == "deny",
+			Icon: render.ClientIcon(c), Card: render.ClientCardX(c, map[string]string{"Policy0": "Гости"}, ""), C: c, PolTitle: pol}
+	}
+	return []Device{
+		mk(render.Client{Name: "phone", IP: "192.168.10.11", MAC: "02:00:00:00:00:11", Online: true, Wifi: true, Band: "5 ГГц", SSID: "TestNet", Private: true, RxBytes: 5e6, TxBytes: 2e6, Uptime: 3600}, ""),
+		mk(render.Client{Name: "tv", IP: "192.168.10.12", MAC: "00:00:00:00:00:12", Access: "deny", Known: true}, ""),
+		mk(render.Client{Name: "laptop", IP: "192.168.10.13", MAC: "00:00:00:00:00:13", Online: true, Known: true, Port: "1", Policy: "Policy0", RxBytes: 9e9, TxBytes: 1e9}, "Гости"),
+		mk(render.Client{Name: "nas", IP: "192.168.10.14", MAC: "00:00:00:00:00:14", Known: true}, ""),
+	}
 }
 
 func (f *fakeHooks) hooks() Hooks {
@@ -332,17 +350,31 @@ func (f *fakeHooks) hooks() Hooks {
 			io.WriteString(out, "Done.\x1b[K\n")
 			return nil
 		},
-		Devices: func(context.Context) ([]Device, error) {
-			return []Device{
-				{Name: "phone", IP: "192.168.1.10", MAC: "aa:00", Online: true, Wifi: true, Icon: "📶", Card: "<b>phone</b>"},
-				{Name: "tv", IP: "192.168.1.11", MAC: "bb:00", Denied: true, Icon: "⛔️", Card: "<b>tv</b>"},
-			}, nil
-		},
+		Devices: func(context.Context) ([]Device, error) { return f.devices(), nil },
 		DeviceOp: func(_ context.Context, mac, op, arg string) error {
 			f.mu.Lock()
 			defer f.mu.Unlock()
+			if f.opErr != "" {
+				return errors.New(f.opErr)
+			}
 			f.devOps = append(f.devOps, mac+" "+op+" "+arg)
 			return nil
+		},
+		ClientSet: func(_ context.Context, mac, act, arg string) (string, error) {
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			if f.opErr != "" {
+				return "", errors.New(f.opErr)
+			}
+			f.clOps = append(f.clOps, mac+" "+act+" "+arg)
+			return "", nil
+		},
+		ClientOpts: func(context.Context, string) (ClientOpts, error) {
+			return ClientOpts{
+				Policies:  []PickOpt{{"Policy0", "Гости"}, {"Policy1", "Дети"}},
+				Schedules: []PickOpt{{"night", "Ночью"}},
+				Band:      "5", VHTKnown: true, StaticKnown: true, CurrentIP: "192.168.10.13", UPnPKnown: true,
+			}, nil
 		},
 		Wifi: func(context.Context) ([]WifiNet, error) {
 			return []WifiNet{{ID: "WifiMaster0/AccessPoint0", Title: "Основная 2,4 ГГц", SSID: "Home", Up: true},
@@ -470,46 +502,6 @@ func TestPkgWizards(t *testing.T) {
 	e, _ = m.last("editMessageText")
 	if !strings.Contains(e.Form["text"], "нет в подключённых репозиториях") {
 		t.Fatalf("каталог без пакета: %s", e.Form["text"])
-	}
-	lintTexts(t, m)
-}
-
-func TestDevicesFlow(t *testing.T) {
-	m := newMock(t)
-	b := newTestBot(t, m)
-	fh := &fakeHooks{}
-	b.Hooks = fh.hooks()
-	ctx := context.Background()
-	b.dispatch(ctx, cb(10, 101, "dv:"))
-	e, _ := m.last("editMessageText")
-	if !strings.Contains(e.Form["text"], "1 в сети из 2") || !strings.Contains(e.Form["reply_markup"], "w:dd:1") {
-		t.Fatalf("%v", e.Form)
-	}
-	b.dispatch(ctx, cb(10, 101, "w:dd:0"))
-	e, _ = m.last("editMessageText")
-	if e.Form["parse_mode"] != "HTML" || !strings.Contains(e.Form["reply_markup"], "Заблокировать интернет") {
-		t.Fatalf("%v", e.Form)
-	}
-	b.dispatch(ctx, cb(10, 101, "w:db:0"))
-	e, _ = m.last("editMessageText")
-	if !strings.Contains(e.Form["text"], "Заблокировать интернет для «phone»?") || len(fh.devOps) != 0 {
-		t.Fatalf("подтверждение до действия: %v", e.Form)
-	}
-	b.dispatch(ctx, cb(10, 101, "w:dg:0:deny"))
-	if len(fh.devOps) != 1 || fh.devOps[0] != "aa:00 deny " {
-		t.Fatalf("%v", fh.devOps)
-	}
-	// у заблокированного — «Разрешить»
-	b.dispatch(ctx, cb(10, 101, "w:dd:1"))
-	e, _ = m.last("editMessageText")
-	if !strings.Contains(e.Form["reply_markup"], "Разрешить интернет") {
-		t.Fatal(e.Form["reply_markup"])
-	}
-	// переименование
-	b.dispatch(ctx, cb(10, 101, "w:dn:0"))
-	b.dispatch(ctx, txtID(10, 90, "Телефон Пети"))
-	if got := fh.devOps[len(fh.devOps)-1]; got != "aa:00 rename Телефон Пети" {
-		t.Fatalf("%q", got)
 	}
 	lintTexts(t, m)
 }

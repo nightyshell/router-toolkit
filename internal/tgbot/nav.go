@@ -32,7 +32,7 @@ type chatState struct {
 	pages    []string // страницы последнего длинного ответа
 	page     int
 	pageBack string // callback «назад» со страницы
-	await    string // ждём текст: rename | arg:<команда> | pkgi | pkgr | devname:<n> | wpw:<n>
+	await    string // ждём текст: rename | arg:<команда> | pkgi | pkgr | clreg|clname|clrate|clip:<mac> | wpw:<n>
 	html     bool   // текущий результат — HTML
 	extra    [][]button
 	kbGone   bool // старая reply-клавиатура уже убрана в этом запуске
@@ -270,7 +270,7 @@ func (b *Bot) preRows(sec string) [][]button {
 		rows = append(rows, []button{{"📟 Сводка о роутере", "status:"}})
 	case menu.Home:
 		if h.Devices != nil {
-			rows = append(rows, []button{{"👥 Устройства", "dv:"}})
+			rows = append(rows, []button{{"👥 Списки клиентов", "dv:"}})
 		}
 		if h.Wifi != nil {
 			rows = append(rows, []button{{"📶 Wi-Fi: сети, пароль, QR", "wl:"}})

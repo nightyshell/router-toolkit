@@ -121,7 +121,9 @@ func (b *Bot) onButton(ctx context.Context, chat, msg int64, data string) {
 	case "rn":
 		b.startRename(ctx, chat, msg)
 	case "dv":
-		b.devicesScreen(ctx, chat, msg, 0)
+		b.clientsHub(ctx, chat, msg)
+	case "cl":
+		b.clientStep(ctx, chat, msg, rest)
 	case "wl":
 		b.wifiScreen(ctx, chat, msg)
 	case "w":
@@ -197,8 +199,8 @@ func (b *Bot) onAwaited(ctx context.Context, chat, msgID int64, await, text stri
 		b.runCommand(ctx, chat, panel, arg, strings.Fields(text))
 	case "pkgi", "pkgr":
 		b.pkgSearch(ctx, chat, panel, kind == "pkgi", text)
-	case "devname":
-		b.deviceRename(ctx, chat, panel, arg, text)
+	case "clreg", "clname", "clrate", "clip":
+		b.clientText(ctx, chat, panel, kind, arg, text)
 	case "dgk":
 		b.debugKeyText(ctx, chat, panel, text)
 	case "cpk":

@@ -49,11 +49,8 @@ func (b *Bot) wizardMore(ctx context.Context, chat, msg int64, step, arg string)
 		b.catalogScreen(ctx, chat, msg)
 	case "kp":
 		b.catalogPick(ctx, chat, msg, arg)
-	case "dp":
-		n, _ := strconv.Atoi(arg)
-		b.devicesScreen(ctx, chat, msg, n)
-	case "dd", "dn", "db", "dg":
-		b.deviceStep(ctx, chat, msg, step, arg)
+	case "dp", "dd", "dn", "db", "dg": // кнопки старого списка «Устройства» (до v0.1.20) — открываем «Списки клиентов»
+		b.clientsHub(ctx, chat, msg)
 	case "wn", "wo", "ws", "wsc", "wq", "wqc", "wi", "wic", "wp", "wy":
 		b.wifiStep(ctx, chat, msg, step, arg)
 	case "mon": // карточка монитора: mon:<sys|traf|wifi>:<режим>:<сколько>

@@ -30,6 +30,7 @@ const (
 type Host struct {
 	MAC, Name, IP string
 	Wifi          bool
+	Info          string // готовый HTML-текст уведомления «Новое устройство» (если пусто — короткий текст по умолчанию)
 }
 
 // Problem — запись о проблеме (например с флешкой); Evidence меняется, когда появляются новые ошибки.
@@ -63,7 +64,8 @@ type Options struct {
 }
 
 // Event — уведомление (HTML).
-type Event struct{ Kind, Text string }
+// MAC заполнен у «нового устройства»: к уведомлению добавляются кнопки управления клиентом.
+type Event struct{ Kind, Text, MAC string }
 
 type Monitor struct {
 	P Probes
@@ -160,7 +162,7 @@ func (m *Monitor) checkVersion() []Event {
 	if prev == "" {
 		return nil
 	}
-	return []Event{{KindUpdated, fmt.Sprintf("✅ <b>rtk обновлён</b>\n%s → %s", esc(prev), esc(m.O.Version))}}
+	return []Event{{KindUpdated, fmt.Sprintf("✅ <b>rtk обновлён</b>\n%s → %s", esc(prev), esc(m.O.Version)), ""}}
 }
 
 // checkRelease сообщает о новой версии rtk один раз на версию (запоминает её в файле, даже если вид выключен).
@@ -193,7 +195,7 @@ func (m *Monitor) checkRelease(ctx context.Context) []Event {
 		t += "\n\n" + esc(n)
 	}
 	t += "\n\nОбновить: 🧩 Entware и rtk → 🔄 Обновить rtk."
-	return []Event{{KindRelease, t}}
+	return []Event{{KindRelease, t, ""}}
 }
 
 func (m *Monitor) loadKnown() {
@@ -266,7 +268,11 @@ func (m *Monitor) checkHosts(ctx context.Context) []Event {
 		if name == "" {
 			name = "без имени"
 		}
-		ev = append(ev, Event{KindNew, fmt.Sprintf("🆕 <b>Новое устройство</b> %s\nИмя: %s\nIP: <code>%s</code>\nMAC: <code>%s</code>", how, esc(name), esc(h.IP), esc(mac))})
+		text := h.Info
+		if text == "" {
+			text = fmt.Sprintf("🆕 <b>Новое устройство</b> %s\nИмя: %s\nIP: <code>%s</code>\nMAC: <code>%s</code>", how, esc(name), esc(h.IP), esc(mac))
+		}
+		ev = append(ev, Event{KindNew, text, mac})
 	}
 	if changed || first {
 		m.saveKnown()
@@ -289,7 +295,7 @@ func (m *Monitor) checkNet(ctx context.Context) []Event {
 		if m.netDown {
 			m.netDown = false
 			d := now.Sub(m.netSince).Round(time.Minute)
-			return []Event{{KindNet, fmt.Sprintf("✅ <b>Интернет вернулся</b>\nНе было около %s.", durText(d))}}
+			return []Event{{KindNet, fmt.Sprintf("✅ <b>Интернет вернулся</b>\nНе было около %s.", durText(d)), ""}}
 		}
 		return nil
 	}
@@ -297,7 +303,7 @@ func (m *Monitor) checkNet(ctx context.Context) []Event {
 	if m.netFails == 2 && !m.netDown { // два проверки подряд — не мигание
 		m.netDown = true
 		m.netSince = now
-		return []Event{{KindNet, "❌ <b>Интернет пропал</b>\nКак только связь вернётся, я напишу."}}
+		return []Event{{KindNet, "❌ <b>Интернет пропал</b>\nКак только связь вернётся, я напишу.", ""}}
 	}
 	return nil
 }
@@ -322,7 +328,7 @@ func (m *Monitor) checkResources() []Event {
 				m.memHigh++
 				if m.memHigh >= 2 && !m.memAlarm {
 					m.memAlarm = true
-					ev = append(ev, Event{KindResources, fmt.Sprintf("🧠 <b>Мало памяти</b>: занято %d%%. Роутер может начать тормозить или перезапускать службы.", pct)})
+					ev = append(ev, Event{KindResources, fmt.Sprintf("🧠 <b>Мало памяти</b>: занято %d%%. Роутер может начать тормозить или перезапускать службы.", pct), ""})
 				}
 			case pct < 80:
 				m.memHigh, m.memAlarm = 0, false
@@ -335,7 +341,7 @@ func (m *Monitor) checkResources() []Event {
 			switch {
 			case (pct < 5 || free < 20) && !m.diskAlarm:
 				m.diskAlarm = true
-				ev = append(ev, Event{KindResources, fmt.Sprintf("💾 <b>Заканчивается место</b> на флешке: свободно %d МБ (%d%%).", free, pct)})
+				ev = append(ev, Event{KindResources, fmt.Sprintf("💾 <b>Заканчивается место</b> на флешке: свободно %d МБ (%d%%).", free, pct), ""})
 			case pct > 10 && free > 50:
 				m.diskAlarm = false
 			}
@@ -359,7 +365,7 @@ func (m *Monitor) checkStorage() []Event {
 		if p.Evidence != "" {
 			t += "\n<code>" + esc(truncate(p.Evidence, 160)) + "</code>"
 		}
-		ev = append(ev, Event{KindStorage, t})
+		ev = append(ev, Event{KindStorage, t, ""})
 	}
 	m.stSeeded = true
 	return ev
@@ -374,14 +380,19 @@ func truncate(s string, n int) string {
 }
 
 type pending struct {
-	text string
-	at   time.Time
+	kind, text, mac string
+	at              time.Time
 }
 
 // Run проверяет раз в interval и отправляет события через send. Если отправка не удалась
 // (например, пропал интернет и Telegram недоступен), сообщение хранится и повторяется до 2 часов.
 // В тихие часы события не отправляются (и не копятся).
 func (m *Monitor) Run(ctx context.Context, interval time.Duration, send func(ctx context.Context, text string) error) {
+	m.RunEvents(ctx, interval, func(ctx context.Context, e Event) error { return send(ctx, e.Text) })
+}
+
+// RunEvents — как Run, но отправляет событие целиком (нужен MAC нового устройства для кнопок).
+func (m *Monitor) RunEvents(ctx context.Context, interval time.Duration, send func(ctx context.Context, e Event) error) {
 	if interval < m.O.MinInterval {
 		interval = m.O.MinInterval
 	}
@@ -392,7 +403,7 @@ func (m *Monitor) Run(ctx context.Context, interval time.Duration, send func(ctx
 			if m.O.Now().Sub(p.at) > 2*time.Hour {
 				continue
 			}
-			if err := send(ctx, p.text); err != nil {
+			if err := send(ctx, Event{Kind: p.kind, Text: p.text, MAC: p.mac}); err != nil {
 				rest = append(rest, p)
 			}
 		}
@@ -407,7 +418,7 @@ func (m *Monitor) Run(ctx context.Context, interval time.Duration, send func(ctx
 			if m.O.Quiet != nil && InQuiet(m.O.Quiet(), m.O.Now()) {
 				continue
 			}
-			queue = append(queue, pending{e.Text, m.O.Now()})
+			queue = append(queue, pending{e.Kind, e.Text, e.MAC, m.O.Now()})
 		}
 		if len(queue) > 20 {
 			queue = queue[len(queue)-20:]
