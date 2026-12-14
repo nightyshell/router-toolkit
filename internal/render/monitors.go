@@ -11,8 +11,16 @@ import (
 	"strings"
 )
 
-// Bar — полоска заполнения pct% из w клеток.
+// Bar — полоска заполнения pct% из w квадратиков-эмодзи (v0.1.19: вместо ▓░, которые на телефоне
+// переносились и выглядели неровно). Цвет заполненных клеток по загрузке: 🟩 до 70%, 🟨 70–89%, 🟥 от 90%.
+// Эмодзи не требуют моноширинного шрифта, поэтому строка идёт без <code>/<pre>.
 func Bar(pct float64, w int) string {
+	if w <= 0 {
+		return ""
+	}
+	if math.IsNaN(pct) || math.IsInf(pct, 0) && pct < 0 {
+		pct = 0
+	}
 	if pct < 0 {
 		pct = 0
 	}
@@ -20,39 +28,112 @@ func Bar(pct float64, w int) string {
 		pct = 100
 	}
 	n := int(math.Round(pct / 100 * float64(w)))
-	return strings.Repeat("▓", n) + strings.Repeat("░", w-n)
+	n = max(0, min(n, w))
+	if n == 0 && pct > 0 {
+		n = 1 // ненулевая загрузка видна хотя бы одной клеткой
+	}
+	if n == w && pct < 100 {
+		n = w - 1
+	}
+	fill := "🟩"
+	switch {
+	case pct >= 90:
+		fill = "🟥"
+	case pct >= 70:
+		fill = "🟨"
+	}
+	return strings.Repeat(fill, n) + strings.Repeat("⬜", w-n)
+}
+
+// BarCells — число клеток в полосках карточек.
+const BarCells = 8
+
+func nonEmpty(v ...string) []string {
+	var out []string
+	for _, x := range v {
+		if x = strings.TrimSpace(x); x != "" {
+			out = append(out, x)
+		}
+	}
+	return out
 }
 
 func ruNum(f float64, prec int) string {
 	return strings.Replace(strconv.FormatFloat(f, 'f', prec, 64), ".", ",", 1)
 }
 
-// Bits — скорость в бит/с, как в веб-интерфейсе: «43,9 кбит/с».
+// oneDec — число всегда с одним знаком после запятой: «9,8», «66,0».
+func oneDec(f float64) string { return ruNum(f, 1) }
+
+// compact — число с одним знаком после запятой, без лишнего «,0»: «2,2», «38», «9,8».
+func compact(f float64) string {
+	if f >= 10 {
+		return fmt.Sprintf("%.0f", f)
+	}
+	s := ruNum(f, 1)
+	return strings.TrimSuffix(s, ",0")
+}
+
+// Bits — скорость в бит/с, компактно: «38 кбит/с», «3,2 Мбит/с».
 func Bits(bps float64) string {
 	switch {
 	case bps >= 1e9:
-		return ruNum(bps/1e9, 2) + " Гбит/с"
+		return compact(bps/1e9) + " Гбит/с"
 	case bps >= 1e6:
-		return ruNum(bps/1e6, 1) + " Мбит/с"
+		return compact(bps/1e6) + " Мбит/с"
 	case bps >= 1e3:
-		return ruNum(bps/1e3, 1) + " кбит/с"
+		return compact(bps/1e3) + " кбит/с"
 	}
 	return fmt.Sprintf("%.0f бит/с", bps)
 }
 
-// Bytes — объём: «2,23 ГБ».
+// Bytes — объём, компактно: «2,2 ГБ», «434 МБ».
 func Bytes(b float64) string {
 	switch {
 	case b >= 1<<40:
-		return ruNum(b/(1<<40), 2) + " ТБ"
+		return compact(b/(1<<40)) + " ТБ"
 	case b >= 1<<30:
-		return ruNum(b/(1<<30), 2) + " ГБ"
+		return compact(b/(1<<30)) + " ГБ"
 	case b >= 1<<20:
-		return ruNum(b/(1<<20), 1) + " МБ"
+		return compact(b/(1<<20)) + " МБ"
 	case b >= 1<<10:
-		return ruNum(b/(1<<10), 1) + " КБ"
+		return compact(b/(1<<10)) + " КБ"
 	}
 	return fmt.Sprintf("%.0f Б", b)
+}
+
+var flashUnits = []string{"Б", "КиБ", "МиБ", "ГиБ", "ТиБ"}
+
+// flashUnit — значение и номер единицы для накопителя (двоичные единицы).
+func flashUnit(b uint64) (float64, int) {
+	f, i := float64(b), 0
+	for f >= 1024 && i < len(flashUnits)-1 {
+		f /= 1024
+		i++
+	}
+	return f, i
+}
+
+// FlashLine — строка о накопителе Entware для «Системного монитора» (полоска заполнения по занятому месту).
+func FlashLine(free, total uint64, readOnly bool, fs string) string {
+	if readOnly {
+		return "💾 <b>Entware</b> ⚠️ <b>только чтение</b> (" + Esc(fs) + ")"
+	}
+	pct := 0.0
+	if total > 0 {
+		pct = float64(total-free) * 100 / float64(total)
+	}
+	fv, fi := flashUnit(free)
+	tv, ti := flashUnit(total)
+	val := oneDec(fv) + "/" + oneDec(tv) + " " + flashUnits[ti]
+	if fi != ti {
+		val = oneDec(fv) + " " + flashUnits[fi] + "/" + oneDec(tv) + " " + flashUnits[ti]
+	}
+	if ti == 0 {
+		val = fmt.Sprintf("%d/%d Б", free, total)
+	}
+	// Значения — на своей строке: с 8 квадратиками и «своб. …» в одной строке на телефоне «МиБ» уезжало вниз.
+	return "💾 <b>Entware</b> " + Bar(pct, BarCells) + "\n   " + Esc("своб. "+val)
 }
 
 // Band — диапазон Wi-Fi по номеру канала.
@@ -192,10 +273,8 @@ func ParsePorts(raw []byte) []Port {
 	return out
 }
 
-func (p Port) short() string {
-	if !p.Up {
-		return p.Label + " —"
-	}
+// speedText — скорость и дуплекс порта: «1G FDX».
+func (p Port) speedText() string {
 	sp := p.Speed
 	switch sp {
 	case "1000":
@@ -215,7 +294,7 @@ func (p Port) short() string {
 	} else if p.Duplex != "" {
 		d = " HDX"
 	}
-	return p.Label + " " + sp + d
+	return strings.TrimSpace(sp + d)
 }
 
 // Radio — радиомодуль Wi-Fi (WifiMaster) и его точки доступа.
@@ -417,30 +496,36 @@ func SysMonitor(d SysMonData) string {
 		if c.Default {
 			role = "основное"
 		}
-		line := fmt.Sprintf("%s <b>%s</b> · %s · %s, %s", icon, Esc(c.Title), Esc(c.Kind), role, state)
+		// Короткие строки для телефона: имя · роль; тип · состояние · время; IP · сигнал;
+		// стандарт · полоса · скорость; ↓/↑ скорости; принято/отправлено.
+		doc.Raw(fmt.Sprintf("%s <b>%s</b> · %s", icon, Esc(c.Title), role))
+		l2 := c.Kind + " · " + state
 		if c.Up && c.Uptime > 0 {
-			line += " " + Esc(Uptime(c.Uptime))
+			l2 += " " + Uptime(c.Uptime)
 		}
-		doc.Raw(line)
+		doc.Raw("   " + Esc(l2))
 		var det []string
 		if c.Addr != "" {
 			det = append(det, "IP "+code(c.Addr))
 		}
 		if c.RSSI != "" {
-			det = append(det, "сигнал "+Esc(c.RSSI))
-		}
-		if c.Mode != "" || c.BW != "" || c.Rate != "" {
-			det = append(det, Esc(strings.TrimSpace(strings.Join([]string{c.Mode, c.BW, c.Rate}, " "))))
+			if v, err := strconv.ParseFloat(strings.TrimSuffix(c.RSSI, " дБм"), 64); err == nil {
+				det = append(det, SignalSquares(v)+" "+Esc(c.RSSI))
+			} else {
+				det = append(det, "сигнал "+Esc(c.RSSI))
+			}
 		}
 		if len(det) > 0 {
 			doc.Raw("   " + strings.Join(det, " · "))
 		}
+		if c.Mode != "" || c.BW != "" || c.Rate != "" {
+			doc.Raw("   " + Esc(strings.Join(nonEmpty(c.Mode, c.BW, c.Rate), " · ")))
+		}
 		if st, ok := d.IfStats[c.ID]; ok {
-			s := ""
 			if st.HasRate {
-				s = "↓ " + Bits(st.RxBps) + "  ↑ " + Bits(st.TxBps) + " · "
+				doc.Raw("   " + Esc("↓ "+Bits(st.RxBps)+"   ↑ "+Bits(st.TxBps)))
 			}
-			doc.Raw("   " + Esc(s+"принято "+Bytes(st.RxBytes)+", отправлено "+Bytes(st.TxBytes)))
+			doc.Raw("   " + Esc("принято "+Bytes(st.RxBytes)+" · отправлено "+Bytes(st.TxBytes)))
 		}
 	}
 
@@ -448,15 +533,11 @@ func SysMonitor(d SysMonData) string {
 	doc.Blank()
 	doc.Raw("⚙️ <b>Система</b>")
 	s := ParseSystem(d.System)
-	var tab []string
 	if s.HasCPU {
-		tab = append(tab, fmt.Sprintf("ЦП  %s %3.0f%%", Bar(s.CPU, 10), s.CPU))
+		doc.Raw(fmt.Sprintf("<b>CPU</b> %s %.0f%%", Bar(s.CPU, BarCells), s.CPU))
 	}
 	if s.HasMem {
-		tab = append(tab, fmt.Sprintf("ОЗУ %s %3d%% (%d / %d МБ)", Bar(float64(s.MemPct), 10), s.MemPct, s.MemUsedMB, s.MemTotalMB))
-	}
-	if len(tab) > 0 {
-		doc.Raw("<code>" + Esc(strings.Join(tab, "\n")) + "</code>")
+		doc.Raw(fmt.Sprintf("<b>RAM</b> %s %d%% · %d/%d МБ", Bar(float64(s.MemPct), BarCells), s.MemPct, s.MemUsedMB, s.MemTotalMB))
 	}
 	if s.HasUp {
 		doc.KV("Время работы", Uptime(s.UptimeSec))
@@ -483,11 +564,11 @@ func SysMonitor(d SysMonData) string {
 		doc.Blank()
 		doc.Raw("🏠 <b>Мои сети и Wi-Fi</b>")
 		for _, sg := range segs {
-			line := fmt.Sprintf("• %s: Wi-Fi %d, проводные %d", Esc(sg.Title), sg.Wifi, sg.Wired)
+			doc.Raw(fmt.Sprintf("• <b>%s</b>", Esc(sg.Title)))
+			doc.Raw(fmt.Sprintf("   Wi-Fi %d, проводные %d", sg.Wifi, sg.Wired))
 			if len(sg.SSIDs) > 0 {
-				line += " · " + Esc(strings.Join(sg.SSIDs, ", "))
+				doc.Raw("   сети: " + Esc(strings.Join(sg.SSIDs, ", ")))
 			}
-			doc.Raw(line)
 		}
 		var rl []string
 		for _, r := range radios {
@@ -504,11 +585,21 @@ func SysMonitor(d SysMonData) string {
 
 	// Порты
 	if ps := ParsePorts(d.Ifaces); len(ps) > 0 {
-		var l []string
+		var l, sp []string
 		for _, p := range ps {
-			l = append(l, p.short())
+			sq := "⬜"
+			if p.Up {
+				sq = "🟩"
+				if sd := p.speedText(); sd != "" {
+					sp = append(sp, p.Label+" "+sd)
+				}
+			}
+			l = append(l, Esc(p.Label)+" "+sq)
 		}
-		doc.Raw("🔌 Порты: <code>" + Esc(strings.Join(l, " · ")) + "</code>")
+		doc.Raw("🔌 <b>Порты</b>: " + strings.Join(l, "  "))
+		if len(sp) > 0 {
+			doc.Raw("   " + Esc(strings.Join(sp, " · ")))
+		}
 	}
 	if d.Flash != "" {
 		doc.Raw(d.Flash)
@@ -538,12 +629,11 @@ func TrafficMonitor(d TrafficData) (string, bool) {
 	// интернет-подключения
 	for _, c := range d.Conns {
 		if st, ok := d.IfStats[c.ID]; ok && c.Up {
-			line := "🌍 " + Esc(c.Title) + ": "
+			doc.Raw("🌍 <b>" + Esc(c.Title) + "</b>")
 			if st.HasRate {
-				line += Esc("↓ "+Bits(st.RxBps)+"  ↑ "+Bits(st.TxBps)) + " · "
+				doc.Raw("   " + Esc("↓ "+Bits(st.RxBps)+"   ↑ "+Bits(st.TxBps)))
 			}
-			line += Esc("всего ↓ " + Bytes(st.RxBytes) + " ↑ " + Bytes(st.TxBytes))
-			doc.Raw(line)
+			doc.Raw("   " + Esc("всего ↓ "+Bytes(st.RxBytes)+" · ↑ "+Bytes(st.TxBytes)))
 		}
 	}
 	prev := map[string]HostT{}
@@ -585,9 +675,11 @@ func TrafficMonitor(d TrafficData) (string, bool) {
 			doc.Raw("⚡ <b>Скорость</b>: нужен второй замер — нажмите 🔄 Обновить.")
 			return doc.String(), false
 		}
-		doc.Raw(fmt.Sprintf("⚡ <b>Скорость</b> за последние %.0f с · всего ↓ %s ↑ %s", d.DT, Esc(Bits(sumRx)), Esc(Bits(sumTx))))
+		doc.Raw(fmt.Sprintf("⚡ <b>Скорость</b> за последние %.0f с", d.DT))
+		doc.Raw("   всего ↓ " + Bits(sumRx) + " · ↑ " + Bits(sumTx))
 	} else {
-		doc.Raw("📦 <b>Объём</b> с момента подключения · всего ↓ " + Esc(Bytes(sumRx)) + " ↑ " + Esc(Bytes(sumTx)))
+		doc.Raw("📦 <b>Объём</b> с момента подключения")
+		doc.Raw("   всего ↓ " + Bytes(sumRx) + " · ↑ " + Bytes(sumTx))
 	}
 	if len(list) == 0 {
 		doc.Raw("Нет данных: устройства не передают трафик (или роутер не отдаёт счётчики).")
@@ -601,33 +693,33 @@ func TrafficMonitor(d TrafficData) (string, bool) {
 	if more {
 		list = list[:limit]
 	}
-	tab := [][]string{{"Устройство", "↓", "↑"}}
-	for _, r := range list {
+	for i, r := range list {
 		f := Bits
 		if !speed {
 			f = Bytes
 		}
-		name := r.h.Title()
+		name := Esc(r.h.Title())
 		if !r.h.Online {
 			name += " (офлайн)"
 		}
-		tab = append(tab, []string{name, f(r.rx), f(r.tx)})
+		doc.Raw(fmt.Sprintf("%d. <b>%s</b>", i+1, name))
+		doc.Raw("    " + Esc("↓ "+f(r.rx)+"   ↑ "+f(r.tx)))
 	}
-	doc.Pre([]int{18, 12, 12}, tab)
 	return doc.String(), more
 }
 
-// SignalBars — уровень сигнала полосками (без эмодзи: они ломают выравнивание моноширинной таблицы).
-func SignalBars(rssi float64) string {
+// SignalSquares — уровень сигнала Wi-Fi четырьмя квадратиками-эмодзи: 🟩🟩🟩🟩 отличный, 🟩🟩🟩⬜ хороший,
+// 🟨🟨⬜⬜ средний, 🟥⬜⬜⬜ слабый.
+func SignalSquares(rssi float64) string {
 	switch {
 	case rssi >= -55:
-		return "▂▄▆█"
+		return "🟩🟩🟩🟩"
 	case rssi >= -65:
-		return "▂▄▆_"
+		return "🟩🟩🟩⬜"
 	case rssi >= -75:
-		return "▂▄__"
+		return "🟨🟨⬜⬜"
 	}
-	return "▂___"
+	return "🟥⬜⬜⬜"
 }
 
 // WifiData — источники «Монитора Wi-Fi».
@@ -694,21 +786,19 @@ func WifiMonitor(d WifiData) (string, bool) {
 			doc.Raw("⚪️ <b>" + Esc(r.Band) + "</b>: выключен")
 			continue
 		}
-		doc.Raw(fmt.Sprintf("📡 <b>%s</b>: канал <b>%.0f</b>, полоса %s, клиентов <b>%d</b>", Esc(r.Band), r.Channel, Esc(firstNonEmpty(r.BW, "?")), r.Clients))
-		var det []string
+		doc.Raw(fmt.Sprintf("📡 <b>%s</b>: канал <b>%.0f</b>, полоса %s", Esc(r.Band), r.Channel, Esc(firstNonEmpty(r.BW, "?"))))
+		l2 := fmt.Sprintf("клиентов <b>%d</b>", r.Clients)
 		if r.Load != "" {
-			det = append(det, "загруженность канала "+r.Load)
+			l2 += Esc(" · загруженность " + r.Load)
 		} else {
 			noLoad = true
 		}
 		if r.Temp != "" {
-			det = append(det, "🌡 "+r.Temp)
+			l2 += " · 🌡 " + Esc(r.Temp)
 		}
+		doc.Raw("   " + l2)
 		if len(r.SSIDs) > 0 {
-			det = append(det, "сети: "+strings.Join(r.SSIDs, ", "))
-		}
-		if len(det) > 0 {
-			doc.Raw("   " + Esc(strings.Join(det, " · ")))
+			doc.Raw("   сети: " + Esc(strings.Join(r.SSIDs, ", ")))
 		}
 	}
 	if len(radios) == 0 {
@@ -744,19 +834,33 @@ func WifiMonitor(d WifiData) (string, bool) {
 	for _, r := range radios {
 		band[r.ID] = strings.TrimSuffix(r.Band, " ГГц")
 	}
-	tab := [][]string{{"Устройство", "ГГц", "Сигнал", "Мбит/с"}}
-	for _, c := range cl {
+	// Без моноширинной таблицы: две короткие строки на клиента.
+	//   1. <b>имя</b> · 5 ГГц
+	//      🟩🟩🟩🟩 -48 дБм · 866 Мбит/с
+	for i, c := range cl {
 		bd := ""
 		if id, _, ok := strings.Cut(c.AP, "/"); ok {
 			bd = band[id]
 		}
-		sig := "—"
-		if c.HasRSSI {
-			sig = fmt.Sprintf("%.0f ", c.RSSI) + SignalBars(c.RSSI)
+		head := fmt.Sprintf("%d. <b>%s</b>", i+1, Esc(c.Title()))
+		if bd != "" {
+			head += " · " + Esc(bd) + " ГГц"
 		}
-		tab = append(tab, []string{c.Title(), bd, sig, strings.TrimSuffix(c.Rate, " Мбит/с")})
+		doc.Raw(head)
+		var det []string
+		if c.HasRSSI {
+			det = append(det, SignalSquares(c.RSSI)+fmt.Sprintf(" %.0f дБм", c.RSSI))
+		}
+		if c.Rate != "" {
+			det = append(det, Esc(c.Rate))
+		}
+		if len(det) > 0 {
+			doc.Raw("    " + strings.Join(det, " · "))
+		}
 	}
-	doc.Pre([]int{16, 3, 9, 6}, tab)
-	doc.Raw("<i>Сигнал в дБм (▂▄▆█ — отличный, ▂___ — слабый); скорость — канальная.</i>")
+	doc.Raw("<i>Квадратики — уровень сигнала:</i>")
+	doc.Raw("<i>🟩🟩🟩🟩 отличный · 🟩🟩🟩⬜ хороший</i>")
+	doc.Raw("<i>🟨🟨⬜⬜ средний · 🟥⬜⬜⬜ слабый</i>")
+	doc.Raw("<i>Скорость — канальная.</i>")
 	return doc.String(), more
 }

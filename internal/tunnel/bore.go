@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/nightyshell/router-toolkit/internal/safe"
 	"net"
 	"strings"
 	"sync"
@@ -58,8 +59,9 @@ func startBore(ctx context.Context, port int) (*NativeConn, error) {
 	wctx, wcancel := context.WithCancel(ctx)
 	var once sync.Once
 	stop := func() { once.Do(func() { wcancel(); ctl.Close(); close(done) }) }
-	go func() { <-wctx.Done(); stop() }()
+	go func() { defer safe.Recover("tunnel/bore"); <-wctx.Done(); stop() }()
 	go func() {
+		defer safe.Recover("tunnel/bore")
 		defer stop()
 		for {
 			ctl.SetReadDeadline(time.Now().Add(10 * time.Second)) // сервер шлёт heartbeat каждые 500 мс
@@ -71,7 +73,7 @@ func startBore(ctx context.Context, port int) (*NativeConn, error) {
 				Connection string `json:"Connection"`
 			}
 			if strings.HasPrefix(m, "{") && json.Unmarshal([]byte(m), &c) == nil && c.Connection != "" {
-				go boreAccept(wctx, c.Connection, port)
+				safe.Go("bore", func() { boreAccept(wctx, c.Connection, port) })
 			}
 		}
 	}()
@@ -83,7 +85,7 @@ func boreAccept(ctx context.Context, id string, lport int) {
 	if err != nil {
 		return
 	}
-	go func() { <-ctx.Done(); sc.Close() }()
+	go func() { defer safe.Recover("tunnel/bore"); <-ctx.Done(); sc.Close() }()
 	if _, err := sc.Write([]byte(fmt.Sprintf(`{"Accept":%q}`, id) + "\x00")); err != nil {
 		sc.Close()
 		return

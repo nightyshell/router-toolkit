@@ -4,6 +4,7 @@ package main
 
 import (
 	"github.com/nightyshell/router-toolkit/internal/menu"
+	"github.com/nightyshell/router-toolkit/internal/safe"
 
 	"context"
 	"errors"
@@ -192,7 +193,7 @@ func cmdOpen(ctx context.Context, env *core.Env, a []string) error {
 	}
 	saveAccesses()
 	tunMu.Unlock()
-	go acc.followUpdates()
+	safe.Go("mod_remote", func() { acc.followUpdates() })
 	text := waitOpen(ctx, env, acc, key != "")
 	if env.Screen != nil {
 		if env.Flags != nil {

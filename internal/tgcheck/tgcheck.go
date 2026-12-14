@@ -45,21 +45,50 @@ func (p Probe) String() string {
 
 // ProbeRoute: TLS-рукопожатие с api.telegram.org:443 и HTTP-запрос к Bot API
 // (без токена — ожидаем любой HTTP-ответ, это доказывает сквозной доступ).
+//
+// Проба жёстко ограничена по времени (ProbeMax): любая зависшая стадия (прокси принял TCP и молчит, DNS,
+// рукопожатие) даёт «❌ таймаут», а не вечное ожидание. Так цикл бота не может «замолчать» на выборе маршрута.
 func ProbeRoute(ctx context.Context, r netx.Route) Probe {
+	ctx, cancel := context.WithTimeout(ctx, ProbeMax)
+	defer cancel()
+	ch := make(chan Probe, 1)
+	go func() {
+		defer func() {
+			if e := recover(); e != nil {
+				ch <- Probe{Route: r, Err: fmt.Sprintf("внутренняя ошибка пробы: %v", e)}
+			}
+		}()
+		ch <- probeRoute(ctx, r)
+	}()
+	select {
+	case p := <-ch:
+		return p
+	case <-ctx.Done():
+		return Probe{Route: r, Err: "таймаут пробы (" + ProbeMax.String() + "): соединение не отвечает"}
+	}
+}
+
+// ProbeMax — предел времени одной пробы маршрута.
+var ProbeMax = 15 * time.Second
+
+// Trace — необязательный вывод хода выбора маршрута (в бота — в журнал).
+var Trace func(format string, a ...any)
+
+func probeRoute(ctx context.Context, r netx.Route) Probe {
 	p := Probe{Route: r}
 	dial, err := r.Dialer()
 	if err != nil {
 		p.Err = err.Error()
 		return p
 	}
-	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
-	defer cancel()
 	start := time.Now()
 	conn, err := dial(ctx, "tcp", "api.telegram.org:443")
 	if err != nil {
 		p.Err = short(err)
 		return p
 	}
+	stop := context.AfterFunc(ctx, func() { conn.Close() }) // ctx завершён — разблокировать чтение/рукопожатие
+	defer stop()
 	tc := tls.Client(conn, &tls.Config{ServerName: "api.telegram.org"})
 	tc.SetDeadline(time.Now().Add(10 * time.Second))
 	if err := tc.HandshakeContext(ctx); err != nil {
@@ -178,9 +207,18 @@ func Candidates(configured []string, preferred []string, proxies []string) []net
 // Select возвращает первый рабочий маршрут и все результаты проб.
 func Select(ctx context.Context, routes []netx.Route) (netx.Route, []Probe) {
 	var probes []Probe
+	if Trace != nil {
+		Trace("tg: проверяю маршруты до api.telegram.org (%d шт.)", len(routes))
+	}
 	for _, r := range routes {
+		if ctx.Err() != nil {
+			break
+		}
 		p := ProbeRoute(ctx, r)
 		probes = append(probes, p)
+		if Trace != nil {
+			Trace("tg probe %s", p)
+		}
 		if p.OK {
 			return r, probes
 		}

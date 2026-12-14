@@ -18,21 +18,15 @@ import (
 // fn возвращает текст экрана, кнопки, признак HTML и ошибку (ошибка дописывается в текст).
 func (b *Bot) async(ctx context.Context, chat, msg int64, wait string,
 	fn func(ctx context.Context, buf *bytes.Buffer) (string, [][]button, bool, error)) {
-	b.mu.Lock()
-	if b.busy == nil {
-		b.busy = map[int64]bool{}
-	}
-	if b.busy[chat] {
-		b.mu.Unlock()
+	if !b.busyTake(chat) {
 		return
 	}
-	b.busy[chat] = true
-	b.mu.Unlock()
 	if msg != 0 && wait != "" {
 		b.show(ctx, chat, msg, wait, nil)
 	}
 	go func() {
-		defer func() { b.mu.Lock(); delete(b.busy, chat); b.mu.Unlock() }()
+		defer b.guardPanic(ctx, chat, "tgbot/buttons")
+		defer b.busyDone(chat)
 		cctx, cancel := context.WithTimeout(ctx, 30*time.Minute)
 		defer cancel()
 		var buf bytes.Buffer
@@ -230,25 +224,19 @@ func (b *Bot) runCommand(ctx context.Context, chat, msg int64, name string, args
 		b.show(ctx, chat, msg, "Неизвестная команда. Откройте меню: /menu", [][]button{{{"⬅️ Меню", "home:"}}})
 		return
 	}
-	b.mu.Lock()
-	if b.busy == nil {
-		b.busy = map[int64]bool{}
-	}
-	if b.busy[chat] {
-		b.mu.Unlock()
+	if !b.busyTake(chat) {
 		if msg == 0 {
 			b.sendNew(ctx, chat, "Подождите: выполняется предыдущая команда", [][]button{{{"🏠 Меню", "nm:"}}})
 		}
 		return
 	}
-	b.busy[chat] = true
-	b.mu.Unlock()
 	back := backTo(sectionOf(name))
 	if msg > 0 {
 		b.show(ctx, chat, msg, "⏳ Выполняю: "+ButtonLabel(c), nil)
 	}
 	go func() {
-		defer func() { b.mu.Lock(); delete(b.busy, chat); b.mu.Unlock() }()
+		defer b.guardPanic(ctx, chat, "tgbot/buttons")
+		defer b.busyDone(chat)
 		var buf bytes.Buffer
 		env := *b.Env
 		env.Out = &buf

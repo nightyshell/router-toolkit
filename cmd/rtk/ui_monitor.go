@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"github.com/nightyshell/router-toolkit/internal/safe"
 	"net/url"
 	"sync"
 	"time"
@@ -10,7 +11,6 @@ import (
 	"github.com/nightyshell/router-toolkit/internal/core"
 	"github.com/nightyshell/router-toolkit/internal/keenetic"
 	"github.com/nightyshell/router-toolkit/internal/render"
-	"github.com/nightyshell/router-toolkit/internal/storage"
 )
 
 // Карточки «📊 Статус»: Системный монитор, Монитор трафика, Монитор Wi-Fi. Только GET /rci/show/...
@@ -42,6 +42,7 @@ func rciMany(paths ...string) map[string][]byte {
 		p := p
 		wg.Add(1)
 		go func() {
+			defer safe.Recover("rtk/ui_monitor")
 			defer wg.Done()
 			if b, err := rciRaw(p); err == nil {
 				mu.Lock()
@@ -136,14 +137,7 @@ func flashLine() string {
 	if f == nil {
 		return ""
 	}
-	if f.ReadOnly {
-		return "💾 Накопитель Entware: ⚠️ <b>только чтение</b> (" + render.Esc(f.FS) + ")"
-	}
-	pct := 0.0
-	if f.Total > 0 {
-		pct = float64(f.Total-f.Free) * 100 / float64(f.Total)
-	}
-	return "💾 Накопитель Entware: <code>" + render.Bar(pct, 10) + "</code> свободно <b>" + storage.Human(f.Free) + "</b> из " + storage.Human(f.Total)
+	return render.FlashLine(f.Free, f.Total, f.ReadOnly, f.FS)
 }
 
 // monitorCard — карточка page (sys|traf|wifi).

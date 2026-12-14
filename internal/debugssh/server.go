@@ -13,6 +13,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"github.com/nightyshell/router-toolkit/internal/safe"
 	"io"
 	"log"
 	"net"
@@ -189,12 +190,15 @@ func (s *Server) Listen() (int, error) {
 	}
 	s.ln = ln
 	go func() {
+		defer safe.Recover("debugssh/server")
 		for {
 			c, err := ln.Accept()
 			if err != nil {
 				return
 			}
-			go s.ServeConn(c, "через локальный порт (cloudflared ssh://, bore.pub или ssh -L), "+c.RemoteAddr().String())
+			safe.Go("server", func() {
+				s.ServeConn(c, "через локальный порт (cloudflared ssh://, bore.pub или ssh -L), "+c.RemoteAddr().String())
+			})
 		}
 	}()
 	return ln.Addr().(*net.TCPAddr).Port, nil
@@ -286,9 +290,9 @@ func (s *Server) ServeConn(c net.Conn, source string) {
 			if err != nil {
 				continue
 			}
-			go s.session(ch, rq)
+			safe.Go("server", func() { s.session(ch, rq) })
 		case "direct-tcpip":
-			go directTCPIP(nc)
+			safe.Go("server", func() { directTCPIP(nc) })
 		default:
 			nc.Reject(ssh.UnknownChannelType, "не поддерживается")
 		}
@@ -396,8 +400,9 @@ func (s *Server) session(ch ssh.Channel, reqs <-chan *ssh.Request) {
 					pty.Setsize(ptmx, &pty.Winsize{Cols: uint16(win.Cols), Rows: uint16(win.Rows)})
 				}
 				go io.Copy(ptmx, ch)
-				go func() { io.Copy(ch, ptmx) }()
+				go func() { defer safe.Recover("debugssh/server"); io.Copy(ch, ptmx) }()
 				go func() {
+					defer safe.Recover("debugssh/server")
 					code := wait(cmd)
 					time.Sleep(100 * time.Millisecond) // дочитать вывод
 					ptmx.Close()
@@ -415,8 +420,9 @@ func (s *Server) session(ch ssh.Channel, reqs <-chan *ssh.Request) {
 					exitStatus(ch, 127)
 					return
 				}
-				go func() { io.Copy(stdin, ch); stdin.Close() }()
+				go func() { defer safe.Recover("debugssh/server"); io.Copy(stdin, ch); stdin.Close() }()
 				go func() {
+					defer safe.Recover("debugssh/server")
 					code := wait(cmd)
 					exitStatus(ch, code)
 					ch.Close()
@@ -436,6 +442,7 @@ func (s *Server) session(ch ssh.Channel, reqs <-chan *ssh.Request) {
 				return
 			}
 			go func() {
+				defer safe.Recover("debugssh/server")
 				srv.Serve()
 				srv.Close()
 				exitStatus(ch, 0)
@@ -503,7 +510,7 @@ func directTCPIP(nc ssh.NewChannel) {
 		return
 	}
 	go ssh.DiscardRequests(reqs)
-	go func() { io.Copy(ch, c); ch.CloseWrite() }()
+	go func() { defer safe.Recover("debugssh/server"); io.Copy(ch, c); ch.CloseWrite() }()
 	io.Copy(c, ch)
 	c.Close()
 	ch.Close()

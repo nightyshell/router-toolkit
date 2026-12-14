@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"github.com/nightyshell/router-toolkit/internal/core"
+	"github.com/nightyshell/router-toolkit/internal/safe"
 	"log"
 	"os"
 	"regexp"
@@ -162,7 +163,7 @@ func (a *access) scheduleRetry(l *link) {
 	d := retryDelays[l.Retries]
 	l.retryAt = time.Now().Add(d)
 	log.Printf("туннель %s/%s: повтор через %s (попытка %d из %d)", a.App, l.P.ID, d, l.Retries+1, len(retryDelays))
-	l.retryT = time.AfterFunc(d, func() { a.retryNow(l, false) })
+	l.retryT = time.AfterFunc(d, func() { defer safe.Recover("access/retry"); a.retryNow(l, false) })
 }
 
 // retryNow повторяет запуск туннеля, если он всё ещё неудачный. manual — по кнопке «Обновить».
@@ -180,7 +181,7 @@ func (a *access) retryNow(l *link, manual bool) {
 		if l.retryT != nil {
 			l.retryT.Stop()
 		}
-		l.retryT = time.AfterFunc(time.Minute, func() { a.retryNow(l, false) })
+		l.retryT = time.AfterFunc(time.Minute, func() { defer safe.Recover("access/retry"); a.retryNow(l, false) })
 		tunMu.Unlock()
 		return
 	}
@@ -194,6 +195,7 @@ func (a *access) retryNow(l *link, manual bool) {
 	log.Printf("туннель %s/%s: повторная попытка%s", a.App, l.P.ID, map[bool]string{true: " (кнопка «Обновить»)", false: ""}[manual])
 	tunMu.Unlock()
 	go func() {
+		defer safe.Recover("rtk/access_persist")
 		if !a.bring(l) {
 			a.release(l)
 		}
@@ -219,7 +221,7 @@ func refreshAccess(app string) bool {
 	for _, l := range failed {
 		a.retryNow(l, true)
 	}
-	go watchTunnels(context.Background())
+	safe.Go("access_persist", func() { watchTunnels(context.Background()) })
 	a.publish()
 	return true
 }
@@ -250,7 +252,7 @@ func RestoreAccesses(env *core.Env) {
 		a.chat, a.msg, a.target, a.restored = sa.Chat, sa.Msg, sa.Target, true
 		saveAccesses()
 		tunMu.Unlock()
-		go a.followUpdates()
+		safe.Go("access_persist", func() { a.followUpdates() })
 		log.Printf("доступ %s: восстанавливаю после перезапуска демона (до %s)", sa.App, sa.Expiry.Format("15:04"))
 	}
 }

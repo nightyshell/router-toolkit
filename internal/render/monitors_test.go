@@ -6,16 +6,23 @@ import (
 )
 
 func TestFormatters(t *testing.T) {
-	for in, want := range map[float64]string{43900: "43,9 кбит/с", 0: "0 бит/с", 1201e6: "1,20 Гбит/с", 3e6: "3,0 Мбит/с"} {
+	for in, want := range map[float64]string{43900: "44 кбит/с", 37900: "38 кбит/с", 0: "0 бит/с", 1201e6: "1,2 Гбит/с", 3e6: "3 Мбит/с"} {
 		if got := Bits(in); got != want {
 			t.Errorf("Bits(%v)=%q", in, got)
 		}
 	}
-	if got := Bytes(2.23 * (1 << 30)); got != "2,23 ГБ" {
+	if got := Bytes(2.23 * (1 << 30)); got != "2,2 ГБ" {
 		t.Error(got)
 	}
-	if Bar(57, 10) != "▓▓▓▓▓▓░░░░" || Bar(150, 4) != "▓▓▓▓" || Bar(-1, 3) != "░░░" {
-		t.Error(Bar(57, 10))
+	if Bar(57, 8) != "🟩🟩🟩🟩🟩⬜⬜⬜" || Bar(150, 4) != "🟥🟥🟥🟥" || Bar(-1, 3) != "⬜⬜⬜" {
+		t.Error(Bar(57, 8))
+	}
+	if Bar(75, 8) != "🟨🟨🟨🟨🟨🟨⬜⬜" || Bar(95, 8) != "🟥🟥🟥🟥🟥🟥🟥⬜" || Bar(2, 8) != "🟩⬜⬜⬜⬜⬜⬜⬜" ||
+		Bar(99, 8) != "🟥🟥🟥🟥🟥🟥🟥⬜" {
+		t.Error(Bar(75, 8), Bar(95, 8), Bar(2, 8), Bar(99, 8))
+	}
+	if got := FlashLine(98*(1<<20)/10, 665*(1<<20)/10, false, "ubifs"); got != "💾 <b>Entware</b> 🟨🟨🟨🟨🟨🟨🟨⬜\n   своб. 9,8/66,5 МиБ" {
+		t.Error(got)
 	}
 	if Band(3) != "2,4 ГГц" || Band(52) != "5 ГГц" || Band(0) != "" {
 		t.Error("band")
@@ -33,8 +40,9 @@ func TestSysMonitorFixture(t *testing.T) {
 	}
 	s := SysMonitor(d)
 	for _, w := range []string{"Системный монитор", "Интернет</b>: ✅", "Upstream", "Wi-Fi 5 ГГц", "основное", "192.168.1.38", "-21 дБм",
-		"802.11ax 80 МГц 1201 Мбит/с", "↓ 43,9 кбит/с", "ЦП ", "ОЗУ", "(229 / 512 МБ)", "Активные соединения: <b>129 / 32768", "KeeneticOS 5.1.10 · Test Router",
-		"Home network: Wi-Fi 0, проводные 1", "HomeNet", "2,4 ГГц: канал 3", "5 ГГц: канал 52", "1 1G FDX", "Время работы"} {
+		"802.11ax · 80 МГц · 1201 Мбит/с", "↓ 44 кбит/с", "229/512 МБ", "Активные соединения: <b>129 / 32768", "KeeneticOS 5.1.10 · Test Router",
+		"• <b>Home network</b>", "Wi-Fi 0, проводные 1", "HomeNet", "2,4 ГГц: канал 3", "5 ГГц: канал 52", "1 🟩", "1 1G FDX", "Время работы",
+		"<b>CPU</b> ", "🟩", "<b>RAM</b> "} {
 		if !strings.Contains(s, w) {
 			t.Errorf("нет %q в\n%s", w, s)
 		}
@@ -66,7 +74,7 @@ func TestTrafficMonitor(t *testing.T) {
 	if !more || !strings.Contains(s, "phone") || strings.Contains(s, "tv") || !strings.Contains(s, "за последние 10 с") {
 		t.Fatalf("скорость, топ-1: %v\n%s", more, s)
 	}
-	if !strings.Contains(s, "800,1 Мбит/с") { // (1000126000-1000)*8/10
+	if !strings.Contains(s, "800 Мбит/с") { // (1000126000-1000)*8/10
 		t.Fatalf("скорость phone:\n%s", s)
 	}
 	s, more = TrafficMonitor(TrafficData{Cur: b, Prev: a, DT: 10, Mode: "s", Limit: 5})
@@ -74,7 +82,7 @@ func TestTrafficMonitor(t *testing.T) {
 		t.Fatalf("скорость, все:\n%s", s)
 	}
 	s, _ = TrafficMonitor(TrafficData{Cur: b, Mode: "v", Limit: 5})
-	if !strings.Contains(s, "Объём") || !strings.Contains(s, "953,8 МБ") || !strings.Contains(s, "old") {
+	if !strings.Contains(s, "Объём") || !strings.Contains(s, "954 МБ") || !strings.Contains(s, "old") {
 		t.Fatalf("объём:\n%s", s)
 	}
 	s, _ = TrafficMonitor(TrafficData{Cur: b, Mode: "s"})
@@ -88,8 +96,8 @@ func TestWifiMonitor(t *testing.T) {
 	assoc := []byte(`{"station":[{"mac":"02:00:00:00:00:11","ap":"WifiMaster1/AccessPoint0","rssi":-48,"txrate":866,"uptime":3600,"mode":"11ax"},
 	  {"mac":"02:00:00:00:00:99","ap":"WifiMaster0/AccessPoint0","rssi":-80,"txrate":72}]}`)
 	s, more := WifiMonitor(WifiData{Ifaces: ifs, Assoc: assoc, Hotspot: []byte(hostsA), Limit: 1})
-	for _, w := range []string{"2,4 ГГц</b>: канал <b>3</b>, полоса 40 МГц, клиентов <b>1", "5 ГГц</b>: канал <b>52</b>, полоса 80 МГц, клиентов <b>1",
-		"🌡 62°C", "HomeNet", "Клиенты</b>: 2", "phone", "-48 ▂▄▆█", "866", "не отдаёт"} {
+	for _, w := range []string{"2,4 ГГц</b>: канал <b>3</b>, полоса 40 МГц", "клиентов <b>1", "5 ГГц</b>: канал <b>52</b>, полоса 80 МГц",
+		"🌡 62°C", "HomeNet", "Клиенты</b>: 2", "phone", "🟩🟩🟩🟩 -48 дБм", "866 Мбит/с", "не отдаёт"} {
 		if !strings.Contains(s, w) {
 			t.Errorf("нет %q в\n%s", w, s)
 		}

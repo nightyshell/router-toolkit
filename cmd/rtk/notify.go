@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"github.com/nightyshell/router-toolkit/internal/safe"
 	"log"
 	"strings"
 	"time"
@@ -77,6 +78,7 @@ func startMonitor(ctx context.Context, env *core.Env, b *tgbot.Bot) {
 	})
 	interval := env.Cfg.Dur("notify.interval", 60*time.Second)
 	go func() {
+		defer safe.Recover("rtk/notify")
 		// первые минуты даём боту подключиться к Telegram
 		select {
 		case <-ctx.Done():

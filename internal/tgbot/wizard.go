@@ -160,16 +160,13 @@ func (b *Bot) runWizardOpen(ctx context.Context, chat, msg int64, w wizState) {
 		b.show(ctx, chat, msg, "Модуль remote недоступен", nil)
 		return
 	}
-	b.mu.Lock()
-	if b.busy[chat] {
-		b.mu.Unlock()
+	if !b.busyTake(chat) {
 		return
 	}
-	b.busy[chat] = true
-	b.mu.Unlock()
 	b.show(ctx, chat, msg, "⏳ Открываю доступ…", nil)
 	go func() {
-		defer func() { b.mu.Lock(); delete(b.busy, chat); b.mu.Unlock() }()
+		defer b.guardPanic(ctx, chat, "tgbot/wizard")
+		defer b.busyDone(chat)
 		var buf bytes.Buffer
 		env := *b.Env
 		env.Out = &buf

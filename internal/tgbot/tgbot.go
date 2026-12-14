@@ -7,6 +7,8 @@ package tgbot
 
 import (
 	"github.com/nightyshell/router-toolkit/internal/menu"
+	"github.com/nightyshell/router-toolkit/internal/safe"
+	"sync/atomic"
 
 	"bytes"
 	"context"
@@ -20,6 +22,7 @@ import (
 	"net/http"
 	"net/textproto"
 	"net/url"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -35,8 +38,10 @@ type Bot struct {
 	Token   string
 	Allowed map[int64]bool // Telegram user ID (для лички = chat ID)
 	Routes  []netx.Route
-	Env     *core.Env
-	APIBase string // по умолчанию https://api.telegram.org (для тестов — фейковый сервер)
+	// RoutesFn — если задана, список маршрутов собирается заново при каждом выборе (интерфейсы меняются).
+	RoutesFn func(ctx context.Context) []netx.Route
+	Env      *core.Env
+	APIBase  string // по умолчанию https://api.telegram.org (для тестов — фейковый сервер)
 
 	// Status — текст ответа на /status (если nil, команда отвечает кратко).
 	Status func(ctx context.Context) string
@@ -57,6 +62,7 @@ type Bot struct {
 	mu       sync.Mutex
 	detached map[[2]int64]bool      // отдельные сообщения (сессия отладки, доступ): не меню, меню их не трогает
 	busy     map[int64]bool         // одна выполняемая команда на чат (RAM и порядок)
+	busyAt   map[int64]time.Time    // когда чат занят (зависшая команда не блокирует чат дольше busyMax)
 	pending  map[string]chan string // token -> ответ на кнопку
 	pendMsg  map[string]int64       // token -> сообщение с вопросом (редактируем его)
 	chats    map[int64]*chatState
@@ -199,10 +205,15 @@ func (b *Bot) base() string {
 }
 
 func (b *Bot) pickRoute(ctx context.Context) error {
-	r, probes := tgcheck.Select(ctx, b.Routes)
-	for _, p := range probes {
-		log.Printf("tg probe %s", p)
+	routes := b.Routes
+	if b.RoutesFn != nil { // заново: на старте системы WAN-интерфейсов ещё может не быть
+		if rs := b.RoutesFn(ctx); len(rs) > 0 {
+			routes = rs
+		}
 	}
+	sctx, cancel := context.WithTimeout(ctx, pickMax.get())
+	defer cancel()
+	r, _ := tgcheck.Select(sctx, routes)
 	if r == "" {
 		return fmt.Errorf("нет маршрута до api.telegram.org")
 	}
@@ -233,58 +244,151 @@ func (b *Bot) Send(ctx context.Context, chat int64, text string, rows [][]button
 	return b.api(ctx, "sendMessage", v, nil)
 }
 
-// Run — основной цикл. При сетевых ошибках маршрут переизбирается с backoff.
+// Run — основной цикл. Не завершается, пока жив ctx: любые ошибки сети, маршрута и Telegram — повтор с
+// нарастающей паузой (3 с … 5 мин), паника в итерации — в журнал и дальше.
 func (b *Bot) Run(ctx context.Context) error {
 	b.busy = map[int64]bool{}
+	b.busyAt = map[int64]time.Time{}
 	b.pending = map[string]chan string{}
-	var offset int64
-	readySent := false
-	backoff := 5 * time.Second
+	tgcheck.Trace = log.Printf
+	st := &pollState{backoff: pollMin.get()}
 	for ctx.Err() == nil {
-		if b.httpc() == nil && b.APIBase != "" {
-			b.setHC(&http.Client{Timeout: 70 * time.Second})
+		safe.Progress()
+		wait, hung := b.pollGuarded(ctx, st)
+		if hung { // состояние брошенной итерации не трогаем: новая работает с копией
+			st = &pollState{offset: st.offset, readySent: st.readySent, backoff: pollMin.get()}
+			wait = pollMin.get()
 		}
-		if b.httpc() == nil {
-			if err := b.pickRoute(ctx); err != nil {
-				log.Printf("tg: %v; повтор через %v", err, backoff)
-				sleep(ctx, backoff)
-				backoff = min(backoff*2, 10*time.Minute)
-				continue
-			}
-			backoff = 5 * time.Second
-		}
-		if !b.inited {
-			b.inited = true
-			b.loadState()
-			b.initTelegram(ctx)
-		}
-		var ups []update
-		err := b.api(ctx, "getUpdates", url.Values{
-			"offset": {strconv.FormatInt(offset, 10)}, "timeout": {"50"},
-			"allowed_updates": {`["message","callback_query"]`},
-		}, &ups)
-		if err != nil {
-			log.Printf("tg getUpdates: %v", err)
-			b.setHC(nil)
-			sleep(ctx, 3*time.Second)
-			continue
-		}
-		if !readySent {
-			readySent = true
-			if b.OnReady != nil {
-				r := b.Route()
-				if r == "" {
-					r = "direct"
-				}
-				b.OnReady(r)
-			}
-		}
-		for _, u := range ups {
-			offset = u.UpdateID + 1
-			b.dispatch(ctx, u)
+		if wait > 0 {
+			sleep(ctx, wait)
 		}
 	}
 	return ctx.Err()
+}
+
+// pollGuarded выполняет одну итерацию с перехватом паники и предельным временем iterMax: зависшая итерация
+// отменяется (её ctx), в журнал уходят стеки горутин, цикл продолжается. Время — монотонное (скачок часов
+// после NTP на таймеры не влияет).
+func (b *Bot) pollGuarded(ctx context.Context, st *pollState) (wait time.Duration, hung bool) {
+	ictx, cancel := context.WithCancel(ctx)
+	type res struct{ wait time.Duration }
+	ch := make(chan res, 1)
+	go func() {
+		var w time.Duration
+		if err := safe.Run("цикл опроса Telegram", func() { w = b.pollOnce(ctx, ictx, st) }); err != nil {
+			w = max(w, 5*time.Second)
+			st.failed()
+		}
+		ch <- res{w}
+	}()
+	timer := time.NewTimer(iterMax.get())
+	defer timer.Stop()
+	select {
+	case r := <-ch:
+		cancel()
+		return r.wait, false
+	case <-ctx.Done():
+		cancel()
+		return 0, false
+	case <-timer.C:
+		cancel()
+		buf := make([]byte, 16<<10)
+		buf = buf[:runtime.Stack(buf, true)]
+		log.Printf("tg: итерация опроса не завершилась за %v — отменяю и начинаю заново. Стеки горутин:\n%s", iterMax.get(), buf)
+		return 0, true
+	}
+}
+
+// Пределы цикла опроса (переменные — для тестов).
+type limit struct{ v atomic.Int64 }
+
+func (l *limit) get() time.Duration  { return time.Duration(l.v.Load()) }
+func (l *limit) set(d time.Duration) { l.v.Store(int64(d)) }
+func newLimit(d time.Duration) *limit {
+	l := &limit{}
+	l.set(d)
+	return l
+}
+
+var (
+	pollMin = newLimit(3 * time.Second)
+	pollMax = newLimit(5 * time.Minute)
+	pickMax = newLimit(3 * time.Minute)  // выбор маршрута целиком
+	iterMax = newLimit(20 * time.Minute) // одна итерация цикла опроса; дольше — считаем зависшей и идём дальше
+)
+
+type pollState struct {
+	offset    int64
+	readySent bool
+	backoff   time.Duration
+	fails     int
+}
+
+func (s *pollState) failed() {
+	s.fails++
+	s.backoff = min(s.backoff*2, pollMax.get())
+}
+
+func (s *pollState) ok() { s.fails, s.backoff = 0, pollMin.get() }
+
+// pollOnce — одна итерация: выбрать маршрут (если нет), getUpdates, обработать обновления.
+// Возвращает паузу перед следующей итерацией.
+//
+// ctx — долгоживущий контекст демона (его получают обработчики и их горутины); ictx — контекст итерации
+// (сетевые стадии), он отменяется, если итерация зависла или закончилась.
+func (b *Bot) pollOnce(ctx, ictx context.Context, st *pollState) time.Duration {
+	if b.httpc() == nil && b.APIBase != "" {
+		b.setHC(&http.Client{Timeout: 70 * time.Second})
+	}
+	if b.httpc() == nil {
+		if err := b.pickRoute(ictx); err != nil {
+			log.Printf("tg: %v; повтор через %v", err, st.backoff)
+			d := st.backoff
+			st.failed()
+			return d
+		}
+		st.ok()
+	}
+	if !b.inited {
+		b.inited = true
+		b.loadState()
+		b.initTelegram(ictx)
+	}
+	var ups []update
+	gctx, gcancel := context.WithTimeout(ictx, 90*time.Second) // long-poll 50 с + запас; зависший сокет не держит цикл
+	defer gcancel()
+	err := b.api(gctx, "getUpdates", url.Values{
+		"offset": {strconv.FormatInt(st.offset, 10)}, "timeout": {"50"},
+		"allowed_updates": {`["message","callback_query"]`},
+	}, &ups)
+	if err != nil {
+		d := st.backoff
+		log.Printf("tg getUpdates: %v (повтор через %v, подряд ошибок: %d)", err, d, st.fails+1)
+		if st.fails >= 2 { // первые ошибки — обрыв long-poll, потом переизбираем маршрут
+			b.setHC(nil)
+		}
+		st.failed()
+		return d
+	}
+	if st.fails > 0 {
+		log.Printf("tg: связь с Telegram восстановлена после %d ошибок подряд", st.fails)
+	}
+	st.ok()
+	if !st.readySent {
+		st.readySent = true
+		if b.OnReady != nil {
+			r := b.Route()
+			if r == "" {
+				r = "direct"
+			}
+			safe.Run("OnReady", func() { b.OnReady(r) })
+		}
+	}
+	for _, u := range ups {
+		st.offset = u.UpdateID + 1 // подтверждаем до обработки: «ядовитое» обновление не зациклит бота
+		b.dispatchGuarded(ctx, u)
+	}
+	return 0
 }
 
 func (b *Bot) dispatch(ctx context.Context, u update) {

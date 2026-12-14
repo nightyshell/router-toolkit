@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/nightyshell/router-toolkit/internal/safe"
 	"log"
 	"net/url"
 	"os"
@@ -198,7 +199,7 @@ func (b *Bot) removeKeyboard(ctx context.Context, chat int64) {
 		b.deleteMsg(ctx, chat, m.MessageID)
 		return
 	}
-	time.AfterFunc(d, func() { b.deleteMsg(context.Background(), chat, m.MessageID) })
+	time.AfterFunc(d, func() { defer safe.Recover("tgbot/live"); b.deleteMsg(context.Background(), chat, m.MessageID) })
 }
 
 func (b *Bot) kbRemoved(chat int64) bool {

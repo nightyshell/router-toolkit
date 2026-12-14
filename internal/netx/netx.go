@@ -46,6 +46,22 @@ func (r Route) Dialer() (DialFunc, error) {
 	return nil, fmt.Errorf("неизвестный маршрут %q", s)
 }
 
+// bindCtx: соединение закрывается, как только ctx завершён, а пока идёт рукопожатие — действует жёсткий срок
+// (из ctx или def). Без этого прокси, принявший TCP и молчащий, подвешивал вызывающего навсегда.
+// Возвращает функцию «рукопожатие закончено»: снимает срок и отвязывает ctx.
+func bindCtx(ctx context.Context, c net.Conn, def time.Duration) (done func()) {
+	dl, ok := ctx.Deadline()
+	if !ok {
+		dl = time.Now().Add(def)
+	}
+	c.SetDeadline(dl)
+	stop := context.AfterFunc(ctx, func() { c.Close() })
+	return func() {
+		stop()
+		c.SetDeadline(time.Time{})
+	}
+}
+
 // IfaceDialer привязывает сокет к Linux-интерфейсу (нужен root, Entware запускается от root).
 func IfaceDialer(ifname string) DialFunc {
 	d := &net.Dialer{
@@ -72,12 +88,8 @@ func Socks5Dialer(proxy string, user *url.Userinfo) DialFunc {
 		if err != nil {
 			return nil, err
 		}
-		if dl, ok := ctx.Deadline(); ok {
-			c.SetDeadline(dl)
-		} else {
-			c.SetDeadline(time.Now().Add(15 * time.Second))
-		}
-		fail := func(e error) (net.Conn, error) { c.Close(); return nil, e }
+		done := bindCtx(ctx, c, 15*time.Second)
+		fail := func(e error) (net.Conn, error) { done(); c.Close(); return nil, e }
 		methods := []byte{5, 1, 0}
 		if user != nil {
 			methods = []byte{5, 2, 0, 2}
@@ -137,7 +149,11 @@ func Socks5Dialer(proxy string, user *url.Userinfo) DialFunc {
 		if _, err := io.CopyN(io.Discard, c, int64(skip+2)); err != nil {
 			return fail(err)
 		}
-		c.SetDeadline(time.Time{})
+		done()
+		if ctx.Err() != nil { // закрыто по ctx в момент завершения рукопожатия
+			c.Close()
+			return nil, ctx.Err()
+		}
 		return c, nil
 	}
 }
@@ -149,12 +165,21 @@ func HTTPConnectDialer(proxy string) DialFunc {
 		if err != nil {
 			return nil, err
 		}
+		done := bindCtx(ctx, c, 15*time.Second)
 		fmt.Fprintf(c, "CONNECT %s HTTP/1.1\r\nHost: %s\r\n\r\n", addr, addr)
 		br := bufio.NewReader(c)
 		resp, err := http.ReadResponse(br, nil)
+		done()
 		if err != nil || resp.StatusCode != 200 {
 			c.Close()
-			return nil, fmt.Errorf("http connect: %v %v", err, resp)
+			if err == nil {
+				err = fmt.Errorf("ответ прокси %s", resp.Status)
+			}
+			return nil, fmt.Errorf("http connect: %v", err)
+		}
+		if ctx.Err() != nil {
+			c.Close()
+			return nil, ctx.Err()
 		}
 		return c, nil
 	}

@@ -3,6 +3,7 @@ package tunnel
 import (
 	"context"
 	"fmt"
+	"github.com/nightyshell/router-toolkit/internal/safe"
 	"io"
 	"net"
 	"strconv"
@@ -34,6 +35,7 @@ func startNative(ctx context.Context, p Provider, port int, wait time.Duration) 
 	rc := make(chan res, 1)
 	t0 := time.Now()
 	go func() {
+		defer safe.Recover("tunnel/native")
 		c, err := p.Native(tctx, port)
 		rc <- res{c, err}
 	}()
@@ -88,8 +90,8 @@ func pipe(a, b net.Conn) {
 			tc.CloseWrite()
 		}
 	}
-	go cp(a, b)
-	go cp(b, a)
+	safe.Go("native", func() { cp(a, b) })
+	safe.Go("native", func() { cp(b, a) })
 	wg.Wait()
 	a.Close()
 	b.Close()

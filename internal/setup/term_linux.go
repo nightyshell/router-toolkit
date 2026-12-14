@@ -4,6 +4,7 @@ package setup
 
 import (
 	"bufio"
+	"github.com/nightyshell/router-toolkit/internal/safe"
 	"os"
 	"os/signal"
 	"syscall"
@@ -36,6 +37,7 @@ func ReadSecret(f *os.File, r *bufio.Reader) (s string, tty bool, err error) {
 	signal.Notify(sigc, syscall.SIGINT, syscall.SIGTERM)
 	done := make(chan struct{})
 	go func() {
+		defer safe.Recover("setup/term_linux")
 		select {
 		case <-sigc:
 			ioctl(f.Fd(), syscall.TCSETS, &old)

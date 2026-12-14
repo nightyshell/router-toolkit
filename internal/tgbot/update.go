@@ -2,6 +2,7 @@ package tgbot
 
 import (
 	"context"
+	"github.com/nightyshell/router-toolkit/internal/safe"
 	"strings"
 	"time"
 
@@ -44,6 +45,7 @@ func (b *Bot) updateStep(ctx context.Context, chat, msg int64, step, arg string)
 	case "su":
 		b.show(ctx, chat, msg, "🔄 Обновление rtk\n\n⏳ Проверяю новую версию на GitHub…", nil)
 		go func() {
+			defer safe.Recover("tgbot/update")
 			cctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 			defer cancel()
 			info, err := h.UpdateCheck(cctx)
@@ -81,6 +83,7 @@ func (b *Bot) updateStep(ctx context.Context, chat, msg int64, step, arg string)
 		}
 		show("⏳ Работаю…")
 		go func() {
+			defer safe.Recover("tgbot/update")
 			cctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 			defer cancel()
 			err := h.UpdateRun(cctx, tag, lineWriter(func(l string) { lines = append(lines, "• "+l); show("⏳ Работаю…") }))

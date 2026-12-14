@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"fmt"
+	"github.com/nightyshell/router-toolkit/internal/safe"
 	"net/http"
 	"os"
 	"strings"
@@ -139,6 +140,7 @@ func runSetup(ctx context.Context, env *core.Env, args []string) error {
 	done := make(chan struct{})
 	defer close(done)
 	go func() {
+		defer safe.Recover("rtk/mod_setup")
 		select {
 		case <-ctx.Done():
 			s.Cleanup(context.Background())

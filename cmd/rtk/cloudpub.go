@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/nightyshell/router-toolkit/internal/safe"
 	"log"
 	"os"
 	"strings"
@@ -80,7 +81,7 @@ func stopProvider(id string) {
 	for _, a := range accesses {
 		for _, l := range a.Links {
 			if l.P.ID == id && l.S != nil {
-				go l.S.Stop()
+				safe.Go("cloudpub", func() { l.S.Stop() })
 			}
 		}
 	}

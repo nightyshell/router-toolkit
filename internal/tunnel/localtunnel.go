@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/nightyshell/router-toolkit/internal/safe"
 	"io"
 	"net"
 	"net/http"
@@ -73,6 +74,7 @@ func startLocaltunnel(ctx context.Context, port int) (*NativeConn, error) {
 	for i := 0; i < info.MaxConn; i++ {
 		wg.Add(1)
 		go func() {
+			defer safe.Recover("tunnel/localtunnel")
 			defer wg.Done()
 			for wctx.Err() == nil {
 				if ltWorker(wctx, host, info.Port, port, &h) {
@@ -88,6 +90,7 @@ func startLocaltunnel(ctx context.Context, port int) (*NativeConn, error) {
 	var once sync.Once
 	stop := func() { once.Do(func() { wcancel(); close(done) }) }
 	go func() {
+		defer safe.Recover("tunnel/localtunnel")
 		t := time.NewTicker(5 * time.Second)
 		defer t.Stop()
 		for {
@@ -102,7 +105,7 @@ func startLocaltunnel(ctx context.Context, port int) (*NativeConn, error) {
 			}
 		}
 	}()
-	go func() { <-wctx.Done(); stop() }()
+	go func() { defer safe.Recover("tunnel/localtunnel"); <-wctx.Done(); stop() }()
 	return &NativeConn{URL: info.URL, Extra: extra, Done: done, Stop: func() { stop(); wg.Wait() }}, nil
 }
 
@@ -114,7 +117,7 @@ func ltWorker(ctx context.Context, host string, rport, lport int, h *health) boo
 		return false
 	}
 	h.ok()
-	go func() { <-ctx.Done(); rc.Close() }()
+	go func() { defer safe.Recover("tunnel/localtunnel"); <-ctx.Done(); rc.Close() }()
 	buf := make([]byte, 32*1024)
 	n, err := rc.Read(buf)
 	if n == 0 || (err != nil && n == 0) {

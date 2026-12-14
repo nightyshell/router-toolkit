@@ -6,6 +6,7 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"github.com/nightyshell/router-toolkit/internal/safe"
 	"log"
 	"os"
 	"os/signal"
@@ -45,6 +46,10 @@ func main() {
 	if len(args) >= 2 && args[0] == "debug" && args[1] == "connect" {
 		os.Exit(debugConnect(args[2:]))
 	}
+	if args[0] == "watchdog" {
+		runWatchdog()
+		return
+	}
 	cfg, err := config.Load(*cfgPath)
 	if err != nil {
 		log.Fatalf("конфиг: %v", err)
@@ -73,6 +78,7 @@ func main() {
 	case "self-update":
 		os.Exit(runSelfUpdate(ctx, env, args[1:]))
 	case "daemon":
+		signal.Ignore(syscall.SIGHUP) // закрытие SSH-сессии, из которой запущен init-скрипт, не должно убивать демона
 		runDaemon(ctx, env)
 		return
 	case "setup":
@@ -102,7 +108,8 @@ func runDaemon(ctx context.Context, env *core.Env) {
 		log.Printf("журнал %s недоступен: %v", rlog.DefaultPath, err)
 	}
 	log.SetFlags(log.LstdFlags)
-	log.Printf("rtk %s: старт демона", version)
+	log.Printf("rtk %s: старт демона (pid %d)", version, os.Getpid())
+	startSupervision(ctx, env)
 	errc := make(chan error, 8)
 	var wg sync.WaitGroup
 	for _, m := range core.Modules() {
@@ -110,8 +117,25 @@ func runDaemon(ctx context.Context, env *core.Env) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if err := m.Start(ctx, env); err != nil && ctx.Err() == nil {
-				log.Printf("модуль %s: %v", m.Name(), err)
+			// Паника модуля не должна ронять демон: пишем в журнал и запускаем модуль заново (пауза растёт до 5 мин).
+			backoff := 5 * time.Second
+			for ctx.Err() == nil {
+				began := time.Now()
+				var err error
+				if perr := safe.Run("модуль "+m.Name(), func() { err = m.Start(ctx, env) }); perr != nil {
+					log.Printf("модуль %s: перезапуск через %v", m.Name(), backoff)
+					sleepCtx(ctx, backoff)
+					if time.Since(began) > time.Hour {
+						backoff = 5 * time.Second
+					} else {
+						backoff = min(backoff*2, 5*time.Minute)
+					}
+					continue
+				}
+				if err != nil && ctx.Err() == nil {
+					log.Printf("модуль %s: %v", m.Name(), err)
+				}
+				return
 			}
 		}()
 	}
@@ -123,7 +147,7 @@ func runDaemon(ctx context.Context, env *core.Env) {
 	log.Print("остановка")
 	// Дать модулям прибраться (туннели — дочерние процессы, без этого они остаются сиротами), но не зависнуть.
 	done := make(chan struct{})
-	go func() { wg.Wait(); close(done) }()
+	go func() { defer safe.Recover("rtk/main"); wg.Wait(); close(done) }()
 	select {
 	case <-done:
 	case <-time.After(10 * time.Second):

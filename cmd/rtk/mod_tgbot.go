@@ -5,11 +5,13 @@ package main
 import (
 	"context"
 	"errors"
+	"github.com/nightyshell/router-toolkit/internal/safe"
 	"log"
 	"strconv"
 	"sync"
 
 	"github.com/nightyshell/router-toolkit/internal/core"
+	"github.com/nightyshell/router-toolkit/internal/netx"
 	"github.com/nightyshell/router-toolkit/internal/tgbot"
 )
 
@@ -33,7 +35,7 @@ func (tgMod) Commands() []core.Command {
 
 func (tgMod) Start(ctx context.Context, env *core.Env) error {
 	if !env.Cfg.Bool("bot.enabled", false) {
-		go restoreAccessesHook(env) // бота нет — просто поднимаем сохранённые туннели
+		safe.Go("mod_tgbot", func() { restoreAccessesHook(env) }) // бота нет — просто поднимаем сохранённые туннели
 		return nil
 	}
 	b, err := newBot(ctx, env)
@@ -59,6 +61,7 @@ func newBot(ctx context.Context, env *core.Env) (*tgbot.Bot, error) {
 		return nil, errors.New("bot.allowed_users пуст — бот не будет принимать команды ни от кого")
 	}
 	b := &tgbot.Bot{Token: tok, Allowed: allowed, Routes: tgRoutes(ctx, env), Env: env}
+	b.RoutesFn = func(c context.Context) []netx.Route { return tgRoutes(c, env) }
 	b.Status = func(c context.Context) string { return statusText(c, env, b.Route()) }
 	SetBotEditor(func(chat, msg int64, text string, btns [][][2]string) { b.EditDetached(chat, msg, text, btns, false) })
 	setDebugBot(func(chat, msg int64, text string, btns [][][2]string) int64 {

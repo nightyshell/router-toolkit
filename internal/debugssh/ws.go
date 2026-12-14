@@ -17,6 +17,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"github.com/nightyshell/router-toolkit/internal/safe"
 	"io"
 	"net"
 	"net/http"
@@ -396,10 +397,11 @@ func DialWS(ctx context.Context, raw string) (net.Conn, error) {
 // Pipe — ProxyCommand: stdin → соединение, соединение → stdout; ping раз в 25 с держит прокси/туннели.
 func Pipe(conn net.Conn, in io.Reader, out io.Writer) error {
 	done := make(chan error, 2)
-	go func() { _, err := io.Copy(conn, in); done <- err }()
-	go func() { _, err := io.Copy(out, conn); done <- err }()
+	go func() { defer safe.Recover("debugssh/ws"); _, err := io.Copy(conn, in); done <- err }()
+	go func() { defer safe.Recover("debugssh/ws"); _, err := io.Copy(out, conn); done <- err }()
 	if wc, ok := conn.(*wsConn); ok {
 		go func() {
+			defer safe.Recover("debugssh/ws")
 			t := time.NewTicker(25 * time.Second)
 			defer t.Stop()
 			for range t.C {

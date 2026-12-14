@@ -2,6 +2,7 @@ package tgbot
 
 import (
 	"github.com/nightyshell/router-toolkit/internal/menu"
+	"github.com/nightyshell/router-toolkit/internal/safe"
 
 	"context"
 	"fmt"
@@ -355,6 +356,7 @@ func (b *Bot) wifiStep(ctx context.Context, chat, msg int64, step, arg string) {
 		}
 		if ttl > 0 {
 			time.AfterFunc(ttl, func() {
+				defer safe.Recover("tgbot/secret")
 				b.mu.Lock()
 				still := w.secretMsg == msg
 				if still {

@@ -15,6 +15,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/nightyshell/router-toolkit/internal/safe"
 	"io"
 	"net"
 	"net/http"
@@ -367,6 +368,7 @@ func startOnce(ctx context.Context, p Provider, port int, wait time.Duration) (*
 	var tailMu sync.Mutex
 	var tail []string
 	go func() {
+		defer safe.Recover("tunnel/tunnel")
 		sc := bufio.NewScanner(pr)
 		sc.Buffer(make([]byte, 64*1024), 1024*1024)
 		gotURL, ready := false, false
@@ -395,6 +397,7 @@ func startOnce(ctx context.Context, p Provider, port int, wait time.Duration) (*
 	}()
 	s.keep = keep
 	go func() {
+		defer safe.Recover("tunnel/tunnel")
 		cmd.Wait()
 		if keep != nil {
 			keep.Close()

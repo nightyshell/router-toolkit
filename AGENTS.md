@@ -72,21 +72,21 @@
 ```sh
 go test ./...                                          # юнит-тесты (роутер не нужен)
 go vet ./...
-VERSION=v0.1.18-dev ./scripts/build.sh aarch64-k3.10 mipselsf-k3.4   # artifacts/<arch>/rtk
+VERSION=v0.1.19-dev ./scripts/build.sh aarch64-k3.10 mipselsf-k3.4   # artifacts/<arch>/rtk
 TAGS="no_tgbot" ./scripts/build.sh aarch64-k3.10       # проверка сборки без модуля
 ```
 Go ≥ 1.24, `CGO_ENABLED=0`, `-trimpath -ldflags "-s -w"`. Новая внешняя Go-зависимость = рост бинарника на роутере: обсуждать.
 
 ## Релиз (предрелизы `vX.Y.Z-dev`)
 ```sh
-VERSION=v0.1.18-dev ./scripts/release.sh aarch64-k3.10 mipselsf-k3.4    # release/: rtk-*.gz, S99rtk, хук, пример конфига, install.sh
-./scripts/build-ipk.sh 0.1.18-dev aarch64-k3.10 mipselsf-k3.4         # .ipk
+VERSION=v0.1.19-dev ./scripts/release.sh aarch64-k3.10 mipselsf-k3.4    # release/: rtk-*.gz, S99rtk, хук, пример конфига, install.sh
+./scripts/build-ipk.sh 0.1.19-dev aarch64-k3.10 mipselsf-k3.4         # .ipk
 RTK_REPO=nightyshell/router-toolkit installer-fork/make-installer.sh  # установщики (или скопировать прежние — они не зависят от версии)
 cp installer-fork/out-installer/*-installer-rtk.tar.gz release/
-VERSION=v0.1.18-dev ./scripts/build.sh x64-k3.2                      # клиент для помощников (amd64)
+VERSION=v0.1.19-dev ./scripts/build.sh x64-k3.2                      # клиент для помощников (amd64)
 cp artifacts/x64-k3.2/rtk release/rtk-linux-amd64 && cp artifacts/aarch64-k3.10/rtk release/rtk-linux-arm64
 ./scripts/sums.sh                                                     # SHA256SUMS на все файлы — последним
-gh release create v0.1.18-dev --prerelease --title "…" --notes "…" release/*
+gh release create v0.1.19-dev --prerelease --title "…" --notes "…" release/*
 ```
 В релизе 11 стандартных файлов + клиенты для помощников `rtk-linux-amd64`, `rtk-linux-arm64` (не сжаты, их скачивает строка подключения;
 собираются `scripts/build.sh x64-k3.2` и `aarch64-k3.10` — это тот же статический бинарник). Стандартные: `50-rtk-netfilter.sh`, `S99rtk`, `SHA256SUMS`, `install.sh`, `rtk-aarch64-k3.10.gz`, `rtk-mipselsf-k3.4.gz`,
@@ -130,6 +130,7 @@ gh release create v0.1.18-dev --prerelease --title "…" --notes "…" release/*
 * Время в сообщениях — время роутера (часовой пояс из прошивки).
 
 ## Жёсткие правила (обязательно)
+- **Каждая горутина — через `safe.Go`/`defer safe.Recover("имя")`, каждый `time.AfterFunc` — с `defer safe.Recover`.** Паника без recover роняет весь демон, а init-скрипт Entware его не поднимает. Любое сетевое ожидание — со сроком (ctx/deadline); цикл опроса Telegram не должен завершаться и не должен ждать без срока (см. docs/BOT.md, v0.1.19).
 1. **Никогда** не вызывать `/rci/parse` (выполняет команды) и не писать конфигурацию через RCI. Чтение — `GET /rci/show/...`.
 2. Никаких операций с накопителями (fsck, tune2fs, разметка, форматирование, mount/umount) без явного согласия владельца в этом разговоре.
 3. Не перезагружать роутер и не перезапускать прошивочные службы без согласия.

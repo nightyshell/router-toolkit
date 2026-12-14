@@ -7,6 +7,7 @@ import (
 	"bufio"
 	"context"
 	"fmt"
+	"github.com/nightyshell/router-toolkit/internal/safe"
 	"html"
 	"os"
 	"path/filepath"
@@ -400,7 +401,9 @@ func (m *Monitor) Run(ctx context.Context, interval time.Duration, send func(ctx
 	t := time.NewTicker(interval)
 	defer t.Stop()
 	for {
-		for _, e := range m.Tick(ctx) {
+		var evs []Event
+		safe.Run("монитор уведомлений", func() { evs = m.Tick(ctx) })
+		for _, e := range evs {
 			if m.O.Quiet != nil && InQuiet(m.O.Quiet(), m.O.Now()) {
 				continue
 			}
@@ -409,7 +412,7 @@ func (m *Monitor) Run(ctx context.Context, interval time.Duration, send func(ctx
 		if len(queue) > 20 {
 			queue = queue[len(queue)-20:]
 		}
-		flush()
+		safe.Run("монитор: отправка", flush)
 		select {
 		case <-ctx.Done():
 			return

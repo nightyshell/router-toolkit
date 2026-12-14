@@ -77,3 +77,4 @@ storage.test_mb = 64
 # state.release_file = /opt/etc/rtk/last-release      # о какой версии уже сообщали
 # update.repo = nightyshell/router-toolkit            # откуда брать релизы для самообновления
 # update.bin = /opt/bin/rtk                            # какой бинарник заменять
+# watchdog.enabled = true                              # сторож: перезапускает rtk, если он упал или завис

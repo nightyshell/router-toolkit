@@ -16,6 +16,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/nightyshell/router-toolkit/internal/safe"
 	"log"
 	"net/url"
 	"os"
@@ -194,9 +195,9 @@ func debugStart() error {
 	saveDebug(st)
 	log.Printf("отладка: сессия открыта (SSH на 127.0.0.1:%d, до %s, ключ хоста %s)", srv.Port(), debugUntil(st), st.HostFP)
 	for _, name := range debugProviders() {
-		go r.bring(name)
+		safe.Go("debug", func() { r.bring(name) })
 	}
-	go r.watch()
+	safe.Go("debug", func() { r.watch() })
 	debugPublish()
 	return nil
 }
@@ -385,7 +386,7 @@ func (r *debugRun) watch() {
 				e.stop()
 			}
 			debugUpdateAddrs(r)
-			go r.bring(name)
+			safe.Go("debug", func() { r.bring(name) })
 		}
 	}
 }
@@ -640,6 +641,7 @@ func debugPublish() {
 		wait = 0
 	}
 	dbgPubTimer = time.AfterFunc(wait, func() {
+		defer safe.Recover("debug/publish")
 		dbgMu.Lock()
 		dbgPubTimer = nil
 		dbgPubLast = time.Now()

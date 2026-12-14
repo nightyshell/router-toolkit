@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/nightyshell/router-toolkit/internal/safe"
 	"net"
 	"regexp"
 	"strconv"
@@ -96,8 +97,9 @@ func StartPinggy(ctx context.Context, srv *Server) (*Exposure, error) {
 	done := make(chan struct{})
 	var once sync.Once
 	stop := func() { once.Do(func() { client.Close() }) }
-	go func() { client.Wait(); close(done) }()
+	go func() { defer safe.Recover("debugssh/pinggy"); client.Wait(); close(done) }()
 	go func() {
+		defer safe.Recover("debugssh/pinggy")
 		for nc := range fwd {
 			var p struct {
 				Addr     string
@@ -112,10 +114,13 @@ func StartPinggy(ctx context.Context, srv *Server) (*Exposure, error) {
 			}
 			go ssh.DiscardRequests(rq)
 			src := net.JoinHostPort(p.OrigAddr, strconv.Itoa(int(p.OrigPort)))
-			go srv.ServeConn(&chanConn{Channel: ch, remote: src}, "через pinggy (TCP), адрес выхода "+src)
+			safe.Go("pinggy", func() {
+				srv.ServeConn(&chanConn{Channel: ch, remote: src}, "через pinggy (TCP), адрес выхода "+src)
+			})
 		}
 	}()
-	go func() { // keepalive: обрыв, который TCP сам не замечает
+	go func() {
+		defer safe.Recover("debugssh/pinggy") // keepalive: обрыв, который TCP сам не замечает
 		t := time.NewTicker(30 * time.Second)
 		defer t.Stop()
 		for {
@@ -124,7 +129,11 @@ func StartPinggy(ctx context.Context, srv *Server) (*Exposure, error) {
 				return
 			case <-t.C:
 				r := make(chan error, 1)
-				go func() { _, _, err := client.SendRequest("keepalive@openssh.com", true, nil); r <- err }()
+				go func() {
+					defer safe.Recover("debugssh/pinggy")
+					_, _, err := client.SendRequest("keepalive@openssh.com", true, nil)
+					r <- err
+				}()
 				select {
 				case err := <-r:
 					if err != nil {
@@ -138,6 +147,7 @@ func StartPinggy(ctx context.Context, srv *Server) (*Exposure, error) {
 	}()
 	urlc := make(chan [2]string, 1)
 	go func() {
+		defer safe.Recover("debugssh/pinggy")
 		sc := bufio.NewScanner(out)
 		sent := false
 		for sc.Scan() {

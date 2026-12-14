@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/nightyshell/router-toolkit/internal/safe"
 	"io"
 	"log"
 	"os"
@@ -124,7 +125,7 @@ func openTunnels(env *core.Env, app, title string, port int, px *webproxy.Proxy,
 	dropApp(app)
 	accesses[app] = a
 	tunMu.Unlock()
-	go a.launch()
+	safe.Go("access", func() { a.launch() })
 	return a
 }
 
@@ -144,6 +145,7 @@ func (a *access) launch() {
 		l.held = true
 		tunMu.Unlock()
 		go func(l *link) {
+			defer safe.Recover("rtk/access")
 			if !a.bring(l) {
 				a.release(l)
 			}
@@ -304,6 +306,7 @@ func watchTunnels(ctx context.Context) {
 	for _, j := range probes {
 		wg.Add(1)
 		go func(j job) {
+			defer safe.Recover("rtk/access")
 			defer wg.Done()
 			dead := !j.s.Alive()
 			if !dead {

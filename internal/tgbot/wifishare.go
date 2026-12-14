@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/xml"
 	"fmt"
+	"github.com/nightyshell/router-toolkit/internal/safe"
 	"net/url"
 	"strconv"
 	"strings"
@@ -181,7 +182,7 @@ func (b *Bot) sendSecretFile(ctx context.Context, chat int64, method, field, fil
 	}
 	if ttl := b.secretTTL(); ttl > 0 && m.MessageID > 0 {
 		id := m.MessageID
-		time.AfterFunc(ttl, func() { b.deleteMsg(context.Background(), chat, id) })
+		time.AfterFunc(ttl, func() { defer safe.Recover("tgbot/wifishare"); b.deleteMsg(context.Background(), chat, id) })
 	}
 	return m.MessageID, nil
 }
