@@ -15,13 +15,13 @@ import (
 
 // ServiceSpec — описание одного сервиса хранения.
 type ServiceSpec struct {
-	ID          string   // smb, ftp, torrent, dlna, webdav, timemachine
-	Name        string   // понятное название
-	Desc        string   // назначение
-	Components  []string // имена компонентов KeeneticOS (любой из них = встроенный компонент установлен)
-	NdmcHint    string   // команда/ориентир CLI KeeneticOS для привязки каталога (помечается [?] если не проверена)
-	EntwarePkg  string   // запасной пакет opkg, если встроенного компонента нет
-	Unverified  bool     // команды привязки не проверены на реальном железе
+	ID         string   // smb, ftp, torrent, dlna, webdav, timemachine
+	Name       string   // понятное название
+	Desc       string   // назначение
+	Components []string // имена компонентов KeeneticOS (любой из них = встроенный компонент установлен)
+	NdmcHint   string   // команда/ориентир CLI KeeneticOS для привязки каталога (помечается [?] если не проверена)
+	EntwarePkg string   // запасной пакет opkg, если встроенного компонента нет
+	Unverified bool     // команды привязки не проверены на реальном железе
 }
 
 // ServiceRegistry — расширяемый список сервисов на разделе.

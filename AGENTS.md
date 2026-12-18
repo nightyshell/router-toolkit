@@ -72,21 +72,21 @@
 ```sh
 go test ./...                                          # юнит-тесты (роутер не нужен)
 go vet ./...
-VERSION=v0.1.21-dev ./scripts/build.sh aarch64-k3.10 mipselsf-k3.4   # artifacts/<arch>/rtk
+VERSION=v0.1.22-dev ./scripts/build.sh aarch64-k3.10 mipselsf-k3.4   # artifacts/<arch>/rtk
 TAGS="no_tgbot" ./scripts/build.sh aarch64-k3.10       # проверка сборки без модуля
 ```
 Go ≥ 1.24, `CGO_ENABLED=0`, `-trimpath -ldflags "-s -w"`. Новая внешняя Go-зависимость = рост бинарника на роутере: обсуждать.
 
 ## Релиз (предрелизы `vX.Y.Z-dev`)
 ```sh
-VERSION=v0.1.21-dev ./scripts/release.sh aarch64-k3.10 mipselsf-k3.4    # release/: rtk-*.gz, S99rtk, хук, пример конфига, install.sh
-./scripts/build-ipk.sh 0.1.21-dev aarch64-k3.10 mipselsf-k3.4         # .ipk
+VERSION=v0.1.22-dev ./scripts/release.sh aarch64-k3.10 mipselsf-k3.4    # release/: rtk-*.gz, S99rtk, хук, пример конфига, install.sh
+./scripts/build-ipk.sh 0.1.22-dev aarch64-k3.10 mipselsf-k3.4         # .ipk
 RTK_REPO=nightyshell/router-toolkit installer-fork/make-installer.sh  # установщики (или скопировать прежние — они не зависят от версии)
 cp installer-fork/out-installer/*-installer-rtk.tar.gz release/
-VERSION=v0.1.21-dev ./scripts/build.sh x64-k3.2                      # клиент для помощников (amd64)
+VERSION=v0.1.22-dev ./scripts/build.sh x64-k3.2                      # клиент для помощников (amd64)
 cp artifacts/x64-k3.2/rtk release/rtk-linux-amd64 && cp artifacts/aarch64-k3.10/rtk release/rtk-linux-arm64
 ./scripts/sums.sh                                                     # SHA256SUMS на все файлы — последним
-gh release create v0.1.21-dev --prerelease --title "…" --notes "…" release/*
+gh release create v0.1.22-dev --prerelease --title "…" --notes "…" release/*
 ```
 В релизе 11 стандартных файлов + клиенты для помощников `rtk-linux-amd64`, `rtk-linux-arm64` (не сжаты, их скачивает строка подключения;
 собираются `scripts/build.sh x64-k3.2` и `aarch64-k3.10` — это тот же статический бинарник). Стандартные: `50-rtk-netfilter.sh`, `S99rtk`, `SHA256SUMS`, `install.sh`, `rtk-aarch64-k3.10.gz`, `rtk-mipselsf-k3.4.gz`,
@@ -147,3 +147,18 @@ gh release create v0.1.21-dev --prerelease --title "…" --notes "…" release/*
 * KeenDNS на клонах нет.
 
 Дальше: [CONTRIBUTING.md](CONTRIBUTING.md) (как участвовать и что в планах), `docs/ARCHITECTURE.md`, `docs/BOT.md`.
+
+## Правила ресурсосбережения (NAND-флеш и RAM)
+
+1. **Минимизация записей на NAND (`/opt`)**:
+   - Все частые/эфимерные файлы (`heartbeat`, `pid`, `ready`, `rtk-updating`, `bot-state`) хранятся в tmpfs (`/tmp/rtk-run`), **никогда** на `/opt/var/run`.
+   - Основной рабочий лог (`rlog`) пишется в tmpfs (`/tmp/rtk.log`) или на USB (`<usb>/rtk-logs/rtk.log`, если примонтирован USB-раздел) с кольцевой ротацией по размеру.
+   - На `/opt` пишутся только: изменения конфига пользователем, обновления бинарника/пакетов и редкие важные события в `/opt/var/log/rtk-events.log` (потолок 64 КиБ, через `rlog.PersistEvent`: старт/останов, срабатывание сторожа, обновление, разметка, бэкап/восстановление, установка/удаление приложений, смена расписания перезагрузки).
+   - USB-разделы монтировать с `noatime` (указано в подсказках мастера разметки).
+2. **Адаптивный бюджет RAM (`internal/memlimit`)**:
+   - В `S99rtk` не зашивать жёсткий `GOMEMLIMIT` — при старте `cmd/rtk/main.go` сам читает `/proc/meminfo` (`MemTotal`) и выбирает профиль (переопределяется явным `GOMEMLIMIT` в окружении):
+     - `≤ 160 МБ` (роутеры 128 МБ): `GOMEMLIMIT=14MiB`, `GOGC=30`, лог `64 КиБ`.
+     - `161–320 МБ` (роутеры 256 МБ): `GOMEMLIMIT=24MiB`, `GOGC=50`, лог `128 КиБ`.
+     - `> 320 МБ` (роутеры 512+ МБ): `GOMEMLIMIT=40MiB`, `GOGC=75`, лог `256 КиБ`.
+   - Крупные операции (архивация/распаковка бэкапа, резка > 50 МБ, отправка `sendDocument` через `io.Pipe` + `multipart.Writer`) выполняются строго потоково, без загрузки файлов целиком в RAM.
+   - Сборка бинарника: `-ldflags "-s -w" -trimpath`, без UPX (распакованный UPX-бинарник сидит в анонимной RAM целиком вместо file-backed mmap).

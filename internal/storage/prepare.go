@@ -103,9 +103,9 @@ func PlanLayout(diskBytes uint64) []PartPlan {
 //   - < 1 ГБ (или SinglePart): 1 раздел ext4 RTK (с журналом) с каталогами apps/, backup/, logs/.
 //   - 1–4 ГБ: APPS (~70 %, ext4 с журналом) + DATA (остаток, ext4 без журнала).
 //   - > 4 ГБ: APPS (1–2 ГБ, ext4 с журналом) + BACKUP (max(512 МиБ, 3 × /opt used), ext4 с журналом)
-//     + [опционально SWAP 256–512 МиБ, только при RAM ≤ 256 МБ]
-//     + [опционально SHARE ext4/exFAT]
-//     + DATA (остаток, ext4 без журнала).
+//   - [опционально SWAP 256–512 МиБ, только при RAM ≤ 256 МБ]
+//   - [опционально SHARE ext4/exFAT]
+//   - DATA (остаток, ext4 без журнала).
 func Plan(o PlanOptions) []PartPlan {
 	const (
 		gb1  = 1000 * 1000 * 1000
