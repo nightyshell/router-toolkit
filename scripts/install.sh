@@ -119,7 +119,28 @@ if [ -x /opt/etc/init.d/S99rtk ]; then
   pidof rtk >/dev/null 2>&1 && WAS_RUNNING=1
   /opt/etc/init.d/S99rtk stop >/dev/null 2>&1 </dev/null || true
 fi
-cp "$TMP/rtk" "$BIN.new" && mv "$BIN.new" "$BIN"
+BIN_SZ=$(wc -c < "$TMP/rtk")
+NEED_KB=$(( (BIN_SZ / 1024) + 4096 ))
+AVAIL_KB=$(df -k "$(dirname "$BIN")" 2>/dev/null | awk 'NR==2{print $4}')
+if [ -n "$AVAIL_KB" ] && [ "$AVAIL_KB" -lt "$NEED_KB" ]; then
+  USB_DST=""
+  for d in /tmp/mnt/APPS /tmp/mnt/RTK/apps /tmp/mnt/RTKUTIL; do
+    if [ -d "$d" ]; then
+      UKB=$(df -k "$d" 2>/dev/null | awk 'NR==2{print $4}')
+      if [ -n "$UKB" ] && [ "$UKB" -ge "$NEED_KB" ]; then
+        USB_DST="$d/rtk"
+        break
+      fi
+    fi
+  done
+  [ -n "$USB_DST" ] || die "мало места в $(dirname "$BIN") (${AVAIL_KB} КБ < ${NEED_KB} КБ) и USB-раздел APPS не найден"
+  mkdir -p "$USB_DST"
+  say "на внутренней памяти мало места — ставлю бинарник на USB: $USB_DST/rtk (симлинк $BIN)"
+  cp "$TMP/rtk" "$USB_DST/rtk.new" && mv "$USB_DST/rtk.new" "$USB_DST/rtk" && chmod 755 "$USB_DST/rtk"
+  rm -f "$BIN" && ln -s "$USB_DST/rtk" "$BIN"
+else
+  cp "$TMP/rtk" "$BIN.new" && mv "$BIN.new" "$BIN"
+fi
 mkdir -p "$ETC" /opt/etc/ndm/netfilter.d /opt/etc/init.d
 cp "$TMP/S99rtk" /opt/etc/init.d/S99rtk && chmod 755 /opt/etc/init.d/S99rtk
 cp "$TMP/50-rtk-netfilter.sh" /opt/etc/ndm/netfilter.d/50-rtk.sh && chmod 755 /opt/etc/ndm/netfilter.d/50-rtk.sh

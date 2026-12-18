@@ -11,20 +11,40 @@ import (
 	"strings"
 )
 
-// Мастер подготовки USB-накопителя: новая таблица разделов GPT, разделы по правилу размера, ext4
-// (те же параметры, что у мастера «исправить флешку» — mkfsArgs). Строится поверх существующего модуля:
-// освобождение разделов — Release, форматирование — mkfsArgs, проверки журнала ядра — ScanKernelLog.
+// Мастер подготовки USB-накопителя (v0.1.22): таблица разделов GPT, выравнивание по 4 МиБ,
+// разбиение ПО НАЗНАЧЕНИЮ (а не по числу разделов), метки, рекомендация noatime.
+// Строится поверх существующего модуля: Release, mkfsArgs, ScanKernelLog.
 
 // Роли разделов. Метки латиницей: KeeneticOS монтирует том в /tmp/mnt/<метка>.
 const (
-	RoleUtil   = "util"   // дополнительные утилиты (z2k, nfqws2, awg-manager, …)
-	RoleData   = "data"   // данные
-	RoleMedia  = "media"  // медиа/архивы (большие диски)
-	RoleBackup = "backup" // резервные копии Entware
+	RoleSingle = "single" // < 1 ГБ (или выбор «один раздел»): ext4 RTK с каталогами apps/, backup/, logs/
+	RoleApps   = "apps"   // утилиты и бинарник rtk (ext4 с журналом)
+	RoleBackup = "backup" // резервные копии Entware (ext4 с журналом; НИКОГДА не шарится — там токены!)
+	RoleData   = "data"   // данные и логи (ext4 без журнала)
+	RoleShare  = "share"  // общий/пользовательский раздел для сервисов (SMB/FTP/торрент/DLNA/WebDAV/…): ext4 или exFAT
+	RoleSwap   = "swap"   // подкачка 256–512 МиБ: ТОЛЬКО если MemTotal ≤ 256 МБ, с предупреждением об износе флешки
+
+	// Псевдонимы для совместимости.
+	RoleUtil = RoleApps
 )
 
-var roleLabel = map[string]string{RoleUtil: "RTKUTIL", RoleData: "RTKDATA", RoleMedia: "RTKMEDIA", RoleBackup: "RTKBACK"}
-var roleName = map[string]string{RoleUtil: "утилиты", RoleData: "данные", RoleMedia: "медиа", RoleBackup: "резервные копии"}
+var roleLabel = map[string]string{
+	RoleSingle: "RTK",
+	RoleApps:   "APPS",
+	RoleBackup: "BACKUP",
+	RoleData:   "DATA",
+	RoleShare:  "SHARE",
+	RoleSwap:   "SWAP",
+}
+
+var roleName = map[string]string{
+	RoleSingle: "всё в одном (apps/backup/logs)",
+	RoleApps:   "приложения и утилиты",
+	RoleBackup: "резервные копии Entware",
+	RoleData:   "данные и журналы",
+	RoleShare:  "общий раздел (USER/SHARE)",
+	RoleSwap:   "файл подкачки (SWAP)",
+}
 
 // RoleLabel — метка раздела для роли.
 func RoleLabel(role string) string { return roleLabel[role] }
@@ -37,89 +57,194 @@ type PartPlan struct {
 	Num       int
 	Role      string
 	Label     string
-	StartMiB  uint64
-	EndMiB    uint64 // 0 — до конца диска
+	FS        string // "ext4" | "exfat" | "linux-swap"
+	Journal   bool   // для ext4: с журналом (APPS, BACKUP, RTK) или без (DATA, SHARE)
+	StartMiB  uint64 // выровнено по 4 МиБ
+	EndMiB    uint64 // 0 — до конца диска, иначе выровнено по 4 МиБ
 	SizeBytes uint64
+	Dirs      []string // каталоги, которые создаются внутри (для RTK: apps, backup, logs)
+	Note      string
 }
 
-const mib = uint64(1 << 20)
+// PlanOptions — параметры мастера разметки.
+type PlanOptions struct {
+	DiskBytes    uint64
+	OptUsedBytes uint64 // занято в /opt — для расчёта BACKUP = max(512 МиБ, 3 × optUsed)
+	RAMMiB       int    // MemTotal роутера (0 — неизвестно); SWAP разрешён только при RAMMiB > 0 && RAMMiB <= 256
+	SinglePart   bool   // пользователь выбрал один раздел RTK
+	AppsMiB      uint64 // ручной размер APPS (0 — авто)
+	BackupMiB    uint64 // ручной размер BACKUP (0 — авто)
+	WantShare    bool   // добавить раздел USER/SHARE на больших дисках (> 4 ГБ)
+	ShareFS      string // "ext4" (по умолчанию) или "exfat" (если нужна читаемость на Windows)
+	ShareMiB     uint64 // ручной размер SHARE (0 — половина остатка)
+	WantSwap     bool   // добавить раздел SWAP (только при RAM ≤ 256 МБ)
+	SwapMiB      uint64 // 256..512 МиБ (0 → 256)
+}
 
-// PlanLayout — правило деления (десятичные МБ/ГБ, как на упаковке накопителя):
-//
-//	до 512 МБ включительно — 1 раздел: утилиты;
-//	больше 512 МБ до 2 ГБ включительно — 2: утилиты + резервные копии;
-//	больше 2 ГБ до 32 ГБ включительно — 3: утилиты + данные + резервные копии;
-//	больше 32 ГБ — 4: утилиты + данные + медиа + резервные копии.
-//
-// Раздел утилит: весь диск (1 раздел); иначе 512 МиБ на дисках до 4 ГБ и 1 ГиБ на больших.
-// Раздел резервных копий (последний): 25 % диска, но не меньше 256 МиБ и не больше 4 ГиБ.
-// Раздел медиа (4 раздела): половина того, что осталось после утилит и копий.
+const (
+	mib      = uint64(1 << 20)
+	alignMiB = uint64(4)
+)
+
+func align4(v uint64) uint64 {
+	if v < alignMiB {
+		return alignMiB
+	}
+	return (v / alignMiB) * alignMiB
+}
+
+// PlanLayout — разметка по умолчанию для диска заданного размера (обёртка над Plan).
 func PlanLayout(diskBytes uint64) []PartPlan {
+	return Plan(PlanOptions{DiskBytes: diskBytes})
+}
+
+// Plan — правило разметки по назначению (4 МиБ выравнивание, метки, noatime):
+//
+//   - < 1 ГБ (или SinglePart): 1 раздел ext4 RTK (с журналом) с каталогами apps/, backup/, logs/.
+//   - 1–4 ГБ: APPS (~70 %, ext4 с журналом) + DATA (остаток, ext4 без журнала).
+//   - > 4 ГБ: APPS (1–2 ГБ, ext4 с журналом) + BACKUP (max(512 МиБ, 3 × /opt used), ext4 с журналом)
+//     + [опционально SWAP 256–512 МиБ, только при RAM ≤ 256 МБ]
+//     + [опционально SHARE ext4/exFAT]
+//     + DATA (остаток, ext4 без журнала).
+func Plan(o PlanOptions) []PartPlan {
 	const (
-		mb512 = 512 * 1000 * 1000
-		gb2   = 2 * 1000 * 1000 * 1000
-		gb4   = 4 * 1000 * 1000 * 1000
-		gb32  = 32 * 1000 * 1000 * 1000
+		gb1  = 1000 * 1000 * 1000
+		gb4  = 4 * 1000 * 1000 * 1000
+		gb16 = 16 * 1000 * 1000 * 1000
 	)
-	totalMiB := diskBytes / mib
-	if totalMiB < 20 {
+	totalMiB := o.DiskBytes / mib
+	if totalMiB < 32 {
 		return nil
 	}
-	end := totalMiB - 1 // запас под резервную копию GPT в конце
-	var roles []string
-	switch {
-	case diskBytes <= mb512:
-		roles = []string{RoleUtil}
-	case diskBytes <= gb2:
-		roles = []string{RoleUtil, RoleBackup}
-	case diskBytes <= gb32:
-		roles = []string{RoleUtil, RoleData, RoleBackup}
-	default:
-		roles = []string{RoleUtil, RoleData, RoleMedia, RoleBackup}
+	end := align4(totalMiB - 4) // запас под резервную копию GPT и выравнивание по 4 МиБ
+	if end <= alignMiB {
+		return nil
 	}
-	var sizes = map[string]uint64{}
-	if len(roles) > 1 {
-		util := uint64(512)
-		if diskBytes > gb4 {
-			util = 1024
-		}
-		back := diskBytes / 4 / mib
-		if back < 256 {
-			back = 256
-		}
-		if back > 4096 {
-			back = 4096
-		}
-		sizes[RoleUtil], sizes[RoleBackup] = util, back
-		rest := end - 1 - util - back
-		if len(roles) == 4 {
-			sizes[RoleMedia] = rest / 2
-			sizes[RoleData] = rest - rest/2
-		} else if len(roles) == 3 {
-			sizes[RoleData] = rest
-		} else {
-			sizes[RoleBackup] = end - 1 - util
-		}
+
+	// < 1 ГБ или пользователь выбрал один раздел
+	if o.SinglePart || o.DiskBytes < gb1 {
+		return []PartPlan{{
+			Num:       1,
+			Role:      RoleSingle,
+			Label:     roleLabel[RoleSingle],
+			FS:        "ext4",
+			Journal:   true,
+			StartMiB:  alignMiB,
+			EndMiB:    0,
+			SizeBytes: (end - alignMiB) * mib,
+			Dirs:      []string{"apps", "backup", "logs"},
+			Note:      "noatime; каталоги apps/, backup/, logs/",
+		}}
 	}
+
+	avail := end - alignMiB
 	var out []PartPlan
-	start := uint64(1)
-	for i, r := range roles {
-		p := PartPlan{Num: i + 1, Role: r, Label: roleLabel[r], StartMiB: start}
-		if i == len(roles)-1 {
-			if len(roles) == 1 {
-				p.EndMiB = 0
-				p.SizeBytes = (end - start) * mib
-			} else {
-				p.EndMiB = end
-				p.SizeBytes = (end - start) * mib
-			}
+	start := alignMiB
+	add := func(role, fs string, journal bool, szMiB uint64, last bool, note string) {
+		p := PartPlan{
+			Num:      len(out) + 1,
+			Role:     role,
+			Label:    roleLabel[role],
+			FS:       fs,
+			Journal:  journal,
+			StartMiB: start,
+			Note:     note,
+		}
+		if last {
+			p.EndMiB = end
+			p.SizeBytes = (end - start) * mib
 		} else {
-			p.EndMiB = start + sizes[r]
-			p.SizeBytes = sizes[r] * mib
+			sz := align4(szMiB)
+			if start+sz >= end {
+				sz = align4(end - start)
+			}
+			p.EndMiB = start + sz
+			p.SizeBytes = sz * mib
 			start = p.EndMiB
 		}
 		out = append(out, p)
 	}
+
+	// 1–4 ГБ: APPS (~70 %, с журналом) + DATA (остаток, без журнала)
+	if o.DiskBytes <= gb4 {
+		appsSz := o.AppsMiB
+		if appsSz == 0 {
+			appsSz = align4(avail * 70 / 100)
+		}
+		if appsSz >= avail-64 {
+			appsSz = align4(avail - 64)
+		}
+		add(RoleApps, "ext4", true, appsSz, false, "ext4 с журналом, noatime")
+		add(RoleData, "ext4", false, 0, true, "ext4 без журнала, noatime")
+		return out
+	}
+
+	// > 4 ГБ: APPS (1–2 ГБ) + BACKUP (max(512 МиБ, 3× /opt)) + [SWAP] + [SHARE] + DATA
+	appsSz := o.AppsMiB
+	if appsSz == 0 {
+		appsSz = 1024
+		if o.DiskBytes > gb16 {
+			appsSz = 2048
+		}
+	}
+	appsSz = align4(appsSz)
+
+	backSz := o.BackupMiB
+	if backSz == 0 {
+		backSz = 512
+		if threeX := (o.OptUsedBytes * 3) / mib; threeX > backSz {
+			backSz = threeX
+		}
+		if maxBack := avail / 4; backSz > maxBack && maxBack >= 512 {
+			backSz = maxBack
+		}
+	}
+	backSz = align4(backSz)
+
+	var swapSz uint64
+	if o.WantSwap && o.RAMMiB > 0 && o.RAMMiB <= 256 {
+		swapSz = o.SwapMiB
+		if swapSz < 256 {
+			swapSz = 256
+		}
+		if swapSz > 512 {
+			swapSz = 512
+		}
+		swapSz = align4(swapSz)
+	}
+
+	// Убедимся, что на DATA останется минимум 256 МиБ.
+	used := appsSz + backSz + swapSz
+	if used+256 > avail {
+		backSz = align4(min(backSz, 512))
+		appsSz = align4(min(appsSz, 1024))
+		used = appsSz + backSz + swapSz
+	}
+
+	add(RoleApps, "ext4", true, appsSz, false, "ext4 с журналом, noatime")
+	add(RoleBackup, "ext4", true, backSz, false, "ext4 с журналом, noatime; НЕ шарить (токены/конфиги)")
+	if swapSz > 0 {
+		add(RoleSwap, "linux-swap", false, swapSz, false, "⚠️ ускоряет износ флешки; только при RAM ≤ 256 МБ")
+	}
+
+	rem := end - start
+	if o.WantShare && rem >= 512 {
+		shareFS := strings.ToLower(o.ShareFS)
+		if shareFS != "exfat" {
+			shareFS = "ext4"
+		}
+		shareSz := o.ShareMiB
+		if shareSz == 0 || shareSz >= rem-256 {
+			shareSz = align4(rem / 2)
+		}
+		note := "общий раздел для сервисов (SMB/FTP/торрент/DLNA/…); данные rtk сюда не кладутся"
+		if shareFS == "exfat" {
+			note = "exFAT (читается на Windows); " + note
+		}
+		add(RoleShare, shareFS, false, shareSz, false, note)
+	}
+
+	add(RoleData, "ext4", false, 0, true, "ext4 без журнала, noatime")
 	return out
 }
 
@@ -127,8 +252,21 @@ func PlanLayout(diskBytes uint64) []PartPlan {
 func LayoutText(plan []PartPlan) string {
 	var b strings.Builder
 	for _, p := range plan {
-		fmt.Fprintf(&b, "%d) %s — раздел «%s», около %s\n", p.Num, RoleName(p.Role), p.Label, Human(p.SizeBytes))
+		fs := p.FS
+		if fs == "ext4" {
+			if p.Journal {
+				fs = "ext4 (с журналом)"
+			} else {
+				fs = "ext4 (без журнала)"
+			}
+		}
+		fmt.Fprintf(&b, "%d) %s — «%s», %s, ~%s", p.Num, RoleName(p.Role), p.Label, fs, Human(p.SizeBytes))
+		if p.Note != "" {
+			fmt.Fprintf(&b, "\n   %s", p.Note)
+		}
+		b.WriteByte('\n')
 	}
+	b.WriteString("Выравнивание: 4 МиБ (GPT). Рекомендуется монтирование с noatime.\n")
 	return b.String()
 }
 
@@ -166,7 +304,6 @@ func DiskGuard(name string) (Disk, error) {
 			}
 		}
 	}
-	// /opt может быть bind-монтированием или симлинком: сравниваем устройство.
 	if real, err := filepath.EvalSymlinks("/opt"); err == nil {
 		for _, m := range ms {
 			if m.Dir == real && strings.HasPrefix(m.Dev, dev) {
@@ -200,10 +337,22 @@ func optDevice() string {
 // PrepareTools — программы, нужные мастеру.
 var PrepareTools = []string{"parted", "mkfs.ext4", "blockdev"}
 
-// MissingTools — каких программ из PrepareTools нет, и какие пакеты их дают.
-func MissingTools() []string {
+// MissingTools — каких программ из PrepareTools (плюс mkfs.exfat / mkswap при необходимости) нет.
+func MissingTools(plan ...PartPlan) []string {
+	need := append([]string(nil), PrepareTools...)
+	seen := map[string]bool{"parted": true, "mkfs.ext4": true, "blockdev": true}
+	for _, p := range plan {
+		if p.FS == "exfat" && !seen["mkfs.exfat"] {
+			need = append(need, "mkfs.exfat")
+			seen["mkfs.exfat"] = true
+		}
+		if p.FS == "linux-swap" && !seen["mkswap"] {
+			need = append(need, "mkswap")
+			seen["mkswap"] = true
+		}
+	}
 	var bins []string
-	for _, b := range PrepareTools {
+	for _, b := range need {
 		if _, err := exec.LookPath(b); err != nil {
 			bins = append(bins, b)
 		}
@@ -211,8 +360,8 @@ func MissingTools() []string {
 	return bins
 }
 
-// PrepareSteps — команды плана (для показа и выполнения). journal=true — ext4 с журналом.
-func PrepareSteps(disk string, plan []PartPlan, journal bool) [][]string {
+// PrepareSteps — команды плана (для показа и выполнения).
+func PrepareSteps(disk string, plan []PartPlan, _ bool) [][]string {
 	dev := "/dev/" + disk
 	steps := [][]string{
 		{"parted", "-s", dev, "mklabel", "gpt"},
@@ -222,37 +371,57 @@ func PrepareSteps(disk string, plan []PartPlan, journal bool) [][]string {
 		if p.EndMiB != 0 {
 			endArg = fmt.Sprintf("%dMiB", p.EndMiB)
 		}
-		steps = append(steps, []string{"parted", "-s", "-a", "optimal", dev, "mkpart", p.Label, "ext4", fmt.Sprintf("%dMiB", p.StartMiB), endArg})
+		partFS := "ext4"
+		switch p.FS {
+		case "exfat":
+			partFS = "ntfs" // GPT Microsoft Basic Data
+		case "linux-swap":
+			partFS = "linux-swap"
+		}
+		steps = append(steps, []string{"parted", "-s", "-a", "optimal", dev, "mkpart", p.Label, partFS, fmt.Sprintf("%dMiB", p.StartMiB), endArg})
 	}
 	steps = append(steps, []string{"blockdev", "--rereadpt", dev})
 	for _, p := range plan {
-		steps = append(steps, mkfsArgs(fmt.Sprintf("%s%d", dev, p.Num), p.Label, journal))
+		partDev := fmt.Sprintf("%s%d", dev, p.Num)
+		switch p.FS {
+		case "exfat":
+			steps = append(steps, []string{"mkfs.exfat", "-L", p.Label, partDev})
+		case "linux-swap":
+			steps = append(steps, []string{"mkswap", "-L", p.Label, partDev})
+		default:
+			steps = append(steps, mkfsArgs(partDev, p.Label, p.Journal))
+		}
 	}
 	return steps
 }
 
-// Prepare выполняет план. dry=true — только печатает команды. Все проверки DiskGuard повторяются перед началом.
+// Prepare выполняет план с параметрами PlanOptions. dry=true — только печатает команды.
 func Prepare(ctx context.Context, disk string, journal, dry bool, out io.Writer) error {
+	return PrepareWithOptions(ctx, disk, PlanOptions{}, dry, out)
+}
+
+// PrepareWithOptions выполняет план по PlanOptions. Все проверки DiskGuard повторяются перед началом.
+func PrepareWithOptions(ctx context.Context, disk string, opts PlanOptions, dry bool, out io.Writer) error {
 	d, err := DiskGuard(disk)
 	if err != nil {
 		return err
 	}
-	plan := PlanLayout(d.SizeBytes)
+	opts.DiskBytes = d.SizeBytes
+	plan := Plan(opts)
 	if len(plan) == 0 {
 		return fmt.Errorf("диск %s слишком мал", d.Name)
 	}
-	steps := PrepareSteps(d.Name, plan, journal)
+	steps := PrepareSteps(d.Name, plan, true)
 	if dry {
-		fmt.Fprintf(out, "Пробный запуск: диск %s (%s, %s) НЕ изменяется. Было бы выполнено:\n", d.Name, d.Model, Human(d.SizeBytes))
+		fmt.Fprintf(out, "Пробный запуск: диск %s (%s, %s) НЕ изменяется.\nПлан:\n%sКоманды:\n", d.Name, d.Model, Human(d.SizeBytes), LayoutText(plan))
 		for _, s := range steps {
 			fmt.Fprintln(out, "  "+strings.Join(s, " "))
 		}
 		return nil
 	}
-	if miss := MissingTools(); len(miss) > 0 {
-		return fmt.Errorf("нет программ: %s — сначала установите их (rtk storage prepare-tools). Диск не тронут", strings.Join(miss, ", "))
+	if miss := MissingTools(plan...); len(miss) > 0 {
+		return fmt.Errorf("нет программ: %s — сначала установите их (rtk pkg ensure %s). Диск не тронут", strings.Join(miss, ", "), strings.Join(miss, " "))
 	}
-	// Освобождаем все разделы диска (swapoff, NDMS, umount с повторами).
 	parts := append([]string{"/dev/" + d.Name}, prefixParts(d)...)
 	for _, pd := range parts {
 		if !IsMounted(pd) && pd == "/dev/"+d.Name {

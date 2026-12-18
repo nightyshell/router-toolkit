@@ -6,6 +6,20 @@ ARGS="daemon"
 PREARGS=""
 DESC="router toolkit"
 PATH=/opt/sbin:/opt/bin:/opt/usr/sbin:/opt/usr/bin:/usr/sbin:/usr/bin:/sbin:/bin
-export GOMEMLIMIT=${GOMEMLIMIT:-24MiB}
+
+# Если бинарник rtk перенесён на USB-раздел (симлинк /opt/bin/rtk → /tmp/mnt/APPS/rtk/rtk),
+# ждём монтирования USB при загрузке роутера (до 45 с) с понятной записью в /tmp/rtk-boot.log.
+if [ "$1" = "start" ] && [ -L /opt/bin/rtk ]; then
+  i=0
+  while [ "$i" -lt 45 ] && [ ! -x /opt/bin/rtk ]; do
+    [ "$i" = 0 ] && echo "$(date '+%F %T') rtk: жду монтирования USB для $(readlink /opt/bin/rtk)" >> /tmp/rtk-boot.log
+    sleep 1
+    i=$((i + 1))
+  done
+  if [ ! -x /opt/bin/rtk ]; then
+    echo "$(date '+%F %T') rtk: USB не смонтировался за 45 с, запуск отложен" >> /tmp/rtk-boot.log
+    exit 1
+  fi
+fi
 
 . /opt/etc/init.d/rc.func

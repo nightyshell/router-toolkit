@@ -245,8 +245,15 @@ func Replace(ctx context.Context, hc *http.Client, o Options) error {
 	}
 	defer resp.Body.Close()
 
-	dir := filepath.Dir(o.Bin)
-	newPath, bak := o.Bin+".new", BackupPath(o.Bin)
+	// Если o.Bin — симлинк (например, бинарник перенесён на USB APPS), подменяем реальный файл,
+	// чтобы временный файл и резервная копия .bak оставались на ТОМ ЖЕ устройстве (без EXDEV).
+	linkPath := o.Bin
+	realBin := o.Bin
+	if r, err := filepath.EvalSymlinks(o.Bin); err == nil && r != "" {
+		realBin = r
+	}
+	dir := filepath.Dir(realBin)
+	newPath, bak := realBin+".new", BackupPath(realBin)
 	os.Remove(newPath)
 	// место: распакованный бинарник в 2,4–2,9 раза больше архива; копия прежнего — жёсткая ссылка (места не берёт).
 	// Запас небольшой: если не хватит, запись остановится с «нет места» и недописанный файл будет удалён.
@@ -264,8 +271,28 @@ func Replace(ctx context.Context, hc *http.Client, o Options) error {
 			free, _ = FreeBytes(dir)
 		}
 	}
+	relocated := false
 	if free < need {
-		return fmt.Errorf("мало места в %s: свободно %d МБ, нужно около %d МБ", dir, free>>20, need>>20)
+		// Внутренняя память переполнена: ищем USB-раздел APPS/RTK и переносим бинарник туда с симлинком /opt/bin/rtk.
+		for _, cand := range []string{"/tmp/mnt/APPS/rtk", "/tmp/mnt/RTK/apps/rtk", "/tmp/mnt/RTKUTIL/rtk"} {
+			parent := filepath.Dir(cand)
+			if st, e := os.Stat(parent); e == nil && st.IsDir() {
+				if uf, e := FreeBytes(parent); e == nil && uf >= need {
+					if os.MkdirAll(cand, 0o755) == nil {
+						realBin = filepath.Join(cand, filepath.Base(linkPath))
+						dir = cand
+						newPath, bak = realBin+".new", BackupPath(realBin)
+						free = uf
+						relocated = true
+						o.logf("на %s мало места — переношу бинарник на USB: %s", filepath.Dir(linkPath), realBin)
+						break
+					}
+				}
+			}
+		}
+	}
+	if free < need {
+		return fmt.Errorf("мало места в %s: свободно %d МБ, нужно около %d МБ (подключите USB-раздел APPS)", dir, free>>20, need>>20)
 	}
 	o.logf("скачиваю %s (%d КБ), свободно %d МБ", name, resp.ContentLength>>10, free>>20)
 
@@ -310,16 +337,33 @@ func Replace(ctx context.Context, hc *http.Client, o Options) error {
 	o.logf("новый бинарник запускается: %s", got)
 
 	os.Remove(bak)
-	if err := os.Link(o.Bin, bak); err != nil { // нет жёстких ссылок — переименуем (короткое окно без файла)
-		if err := os.Rename(o.Bin, bak); err != nil {
+	if relocated {
+		// Переезд на USB: переносим новый бинарник на USB и ставим симлинк на месте linkPath.
+		if err := os.Rename(newPath, realBin); err != nil {
 			os.Remove(newPath)
-			return fmt.Errorf("не удалось сохранить копию прежней версии: %w", err)
+			return fmt.Errorf("не удалось разместить бинарник на USB: %w", err)
 		}
-	}
-	if err := os.Rename(newPath, o.Bin); err != nil {
-		os.Rename(bak, o.Bin)
-		os.Remove(newPath)
-		return fmt.Errorf("не удалось подменить бинарник: %w", err)
+		tmpLink := linkPath + ".link"
+		os.Remove(tmpLink)
+		if err := os.Symlink(realBin, tmpLink); err != nil {
+			return fmt.Errorf("симлинк %s → %s: %w", linkPath, realBin, err)
+		}
+		if err := os.Rename(tmpLink, linkPath); err != nil {
+			os.Remove(tmpLink)
+			return fmt.Errorf("подмена симлинка %s: %w", linkPath, err)
+		}
+	} else {
+		if err := os.Link(realBin, bak); err != nil { // нет жёстких ссылок — переименуем (короткое окно без файла)
+			if err := os.Rename(realBin, bak); err != nil {
+				os.Remove(newPath)
+				return fmt.Errorf("не удалось сохранить копию прежней версии: %w", err)
+			}
+		}
+		if err := os.Rename(newPath, realBin); err != nil {
+			os.Rename(bak, realBin)
+			os.Remove(newPath)
+			return fmt.Errorf("не удалось подменить бинарник: %w", err)
+		}
 	}
 	o.logf("бинарник заменён, прежний сохранён: %s", bak)
 	return nil
