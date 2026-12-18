@@ -23,14 +23,14 @@ import (
 )
 
 var (
-	runDir        = envOr("RTK_RUN_DIR", "/opt/var/run")
+	runDir        = envOr("RTK_RUN_DIR", "/tmp/rtk-run")      // tmpfs: без записи на внутренний NAND
 	daemonPidFile = filepath.Join(runDir, "rtk-daemon.pid")   // строки: pid, путь к бинарнику, аргументы
 	watchdogPid   = filepath.Join(runDir, "rtk-watchdog.pid") // pid сторожа
 	heartbeatFile = filepath.Join(runDir, "rtk-alive")        // mtime = последний пульс демона
 	wdTick        = envDur("RTK_WD_TICK", 20*time.Second)
 	hbEvery       = envDur("RTK_HB_EVERY", 30*time.Second)
-	hbStale       = envDur("RTK_HB_STALE", 10*time.Minute) // пульса нет дольше — демон завис
-	botStall      = 15 * time.Minute                       // цикл опроса Telegram не отмечался дольше — пульс не пишем
+	hbStale       = envDur("RTK_HB_STALE", 3*time.Minute) // пульса нет дольше — демон завис (вместе с botStall ≈ 13 мин)
+	botStall      = 10 * time.Minute                      // getUpdates не проходил дольше — пульс не пишем
 )
 
 func envDur(k string, def time.Duration) time.Duration {
@@ -152,7 +152,7 @@ func watchdogStep(missed int, starts *[]time.Time) int {
 	if alive {
 		if st, err := os.Stat(heartbeatFile); err == nil && time.Since(st.ModTime()) > hbStale {
 			if pst, err := os.Stat(daemonPidFile); err == nil && time.Since(pst.ModTime()) > hbStale {
-				log.Printf("сторож: демон (pid %d) не подаёт пульс %v — завис, убиваю", pid, time.Since(st.ModTime()).Round(time.Second))
+				rlog.PersistEvent("сторож: демон (pid %d) не подаёт пульс %v — завис, убиваю", pid, time.Since(st.ModTime()).Round(time.Second))
 				_ = syscall.Kill(pid, syscall.SIGKILL)
 				time.Sleep(3 * time.Second)
 				alive = false

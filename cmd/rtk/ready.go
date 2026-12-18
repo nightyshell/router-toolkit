@@ -3,6 +3,7 @@ package main
 import (
 	"log"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -12,11 +13,12 @@ import (
 // Отметка «демон опрашивает Telegram». Не зависит от тега no_tgbot: её читает rtk setup.
 // readyFile — отметка «демон опрашивает Telegram»; по ней rtk setup проверяет запуск.
 func readyFile(env *core.Env) string {
-	return env.Cfg.Str("state.ready_file", "/opt/var/run/rtk-bot.ready")
+	return env.Cfg.Str("state.ready_file", filepath.Join(runDir, "rtk-bot.ready"))
 }
 
 func writeReady(env *core.Env, route string) {
 	p := readyFile(env)
+	_ = os.MkdirAll(filepath.Dir(p), 0o755)
 	if err := os.WriteFile(p, []byte(route+"\n"), 0o644); err != nil {
 		log.Printf("ready-файл %s: %v", p, err)
 	}

@@ -68,7 +68,9 @@ func FWApply(s State, wanIf string, out io.Writer) error {
 		return fmt.Errorf("неизвестно Linux-имя WAN: rtk router wan, либо задайте remote.wan_iface")
 	}
 	ipt := func(args ...string) error {
-		cmd := exec.Command("iptables", append([]string{"-w"}, args...)...)
+		c, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(c, "iptables", append([]string{"-w"}, args...)...)
 		cmd.Stdout, cmd.Stderr = out, out
 		return cmd.Run()
 	}

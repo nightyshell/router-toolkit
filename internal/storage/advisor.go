@@ -185,27 +185,35 @@ func Run(ctx context.Context, p *PartInfo, opt Option, out io.Writer) error {
 
 // Release освобождает раздел: swapoff, просьба к NDMS отпустить том,
 // обычный umount с повторами (без lazy — иначе e2fsck видит «in use», как отмечено во Flashkeen).
+func runTO(ctx context.Context, d time.Duration, name string, args ...string) {
+	c, cancel := context.WithTimeout(ctx, d)
+	defer cancel()
+	_ = exec.CommandContext(c, name, args...).Run()
+}
+
 func Release(ctx context.Context, p *PartInfo, out io.Writer) error {
-	exec.Command("swapoff", p.Dev).Run()
+	runTO(ctx, 15*time.Second, "swapoff", p.Dev)
 	if uuid := blkidUUID(p.Dev); uuid != "" {
 		// Формат "no system mount <UUID>:/" взят из Flashkeen (для swap-раздела); TODO проверить на USB-томе.
-		exec.Command("ndmc", "-c", "no system mount "+uuid+":/").Run()
+		runTO(ctx, 15*time.Second, "ndmc", "-c", "no system mount "+uuid+":/")
 	}
 	for i := 0; i < 10; i++ {
 		if !IsMounted(p.Dev) {
 			return nil
 		}
 		if p.Mount != nil {
-			exec.Command("umount", p.Mount.Dir).Run()
+			runTO(ctx, 15*time.Second, "umount", p.Mount.Dir)
 		}
-		exec.Command("sync").Run()
+		runTO(ctx, 15*time.Second, "sync")
 		time.Sleep(time.Second)
 	}
 	return fmt.Errorf("%s занят: отключите в веб-интерфейсе общий доступ (SMB/FTP/DLNA/торрент) для этого тома и повторите", p.Dev)
 }
 
 func blkidUUID(dev string) string {
-	b, err := exec.Command("blkid", "-s", "UUID", "-o", "value", dev).Output()
+	c, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	b, err := exec.CommandContext(c, "blkid", "-s", "UUID", "-o", "value", dev).Output()
 	if err != nil {
 		return ""
 	}

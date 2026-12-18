@@ -7,6 +7,7 @@ import (
 	"errors"
 	"github.com/nightyshell/router-toolkit/internal/safe"
 	"log"
+	"path/filepath"
 	"strconv"
 	"sync"
 
@@ -83,7 +84,7 @@ func newBot(ctx context.Context, env *core.Env) (*tgbot.Bot, error) {
 		restoreOnce.Do(func() { go restoreAccessesHook(env) })
 	}
 	b.Hooks = botHooks(env, b.Route)
-	b.StatePath = env.Cfg.Str("state.bot_file", "/opt/var/run/rtk-bot-state.json")
+	b.StatePath = env.Cfg.Str("state.bot_file", filepath.Join(runDir, "rtk-bot-state.json"))
 	return b, nil
 }
 

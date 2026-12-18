@@ -77,16 +77,19 @@ func updateChat(u update) int64 {
 // dispatchGuarded обрабатывает обновление в отдельной горутине с перехватом паники; если обработчик завис,
 // цикл опроса идёт дальше (в журнал пишется сводка стеков горутин).
 func (b *Bot) dispatchGuarded(ctx context.Context, u update) {
+	hctx, hcancel := context.WithTimeout(ctx, dispatchMax)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
+		defer hcancel()
 		defer b.guardPanic(ctx, updateChat(u), "обработчик обновления")
-		b.dispatch(ctx, u)
+		b.dispatch(hctx, u)
 	}()
 	select {
 	case <-done:
 	case <-ctx.Done():
 	case <-time.After(dispatchMax):
+		hcancel()
 		buf := make([]byte, 12<<10)
 		buf = buf[:runtime.Stack(buf, true)]
 		log.Printf("tg: обработчик обновления %d не завершился за %v, продолжаю опрос Telegram. Стеки горутин:\n%s", u.UpdateID, dispatchMax, buf)

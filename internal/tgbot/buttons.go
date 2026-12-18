@@ -27,7 +27,7 @@ func (b *Bot) async(ctx context.Context, chat, msg int64, wait string,
 	go func() {
 		defer b.guardPanic(ctx, chat, "tgbot/buttons")
 		defer b.busyDone(chat)
-		cctx, cancel := context.WithTimeout(ctx, 30*time.Minute)
+		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Minute)
 		defer cancel()
 		var buf bytes.Buffer
 		text, rows, asHTML, err := fn(cctx, &buf)
@@ -248,7 +248,7 @@ func (b *Bot) runCommand(ctx context.Context, chat, msg int64, name string, args
 		env.UI = ui
 		env.Progress = b.progressFn(ctx, chat, ui)
 		env.Screen = &tgScreen{b: b, chat: chat, ui: ui}
-		cctx, cancel := context.WithTimeout(ctx, 30*time.Minute)
+		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Minute)
 		defer cancel()
 		if err := core.Exec(cctx, &env, c, args); err != nil {
 			if env.Flags.HTML {

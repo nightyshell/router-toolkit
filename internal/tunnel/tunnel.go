@@ -234,7 +234,9 @@ func HaveOpenSSH() bool {
 
 // isDropbear: на Entware ssh бывает ссылкой на dropbear (multi-call), с ним сервисы не работают.
 func isDropbear(bin string) bool {
-	out, _ := exec.Command(bin, "-V").CombinedOutput()
+	c, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	out, _ := exec.CommandContext(c, bin, "-V").CombinedOutput()
 	return strings.Contains(strings.ToLower(string(out)), "dropbear")
 }
 

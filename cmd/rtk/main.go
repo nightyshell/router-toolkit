@@ -10,7 +10,6 @@ import (
 	"log"
 	"os"
 	"os/signal"
-	"runtime/debug"
 	"sync"
 	"syscall"
 	"time"
@@ -18,21 +17,19 @@ import (
 	"github.com/nightyshell/router-toolkit/internal/config"
 	"github.com/nightyshell/router-toolkit/internal/core"
 	"github.com/nightyshell/router-toolkit/internal/keenetic"
+	"github.com/nightyshell/router-toolkit/internal/memlimit"
 	"github.com/nightyshell/router-toolkit/internal/rlog"
 	"github.com/nightyshell/router-toolkit/internal/tz"
 )
 
-var version = "dev" // -ldflags "-X main.version=..."
+var (
+	version = "dev" // -ldflags "-X main.version=..."
+	ramTier memlimit.Tier
+)
 
 func main() {
-	// Экономия RAM на роутере: мягкий лимит кучи и более частый GC.
-	// Переопределяется переменными GOMEMLIMIT/GOGC.
-	if os.Getenv("GOMEMLIMIT") == "" {
-		debug.SetMemoryLimit(24 << 20)
-	}
-	if os.Getenv("GOGC") == "" {
-		debug.SetGCPercent(50)
-	}
+	// Адаптивный бюджет RAM для роутеров 128 / 256 / 512+ МБ (переопределяется GOMEMLIMIT/GOGC).
+	ramTier = memlimit.Apply()
 
 	cfgPath := flag.String("c", config.DefaultPath, "файл конфигурации")
 	flag.Usage = usage
@@ -104,11 +101,12 @@ func main() {
 }
 
 func runDaemon(ctx context.Context, env *core.Env) {
-	if err := rlog.Setup(rlog.DefaultPath); err != nil {
-		log.Printf("журнал %s недоступен: %v", rlog.DefaultPath, err)
+	logPath := rlog.PickLogPath("/tmp/mnt/DATA", "/tmp/mnt/BACKUP", "/tmp/mnt/RTK", "/tmp/mnt/RTKDATA", "/tmp/mnt/RTKBACK")
+	if err := rlog.SetupWithLimit(logPath, ramTier.LogMaxBytes); err != nil {
+		log.Printf("журнал %s недоступен: %v", logPath, err)
 	}
 	log.SetFlags(log.LstdFlags)
-	log.Printf("rtk %s: старт демона (pid %d)", version, os.Getpid())
+	rlog.PersistEvent("rtk %s: старт демона (pid %d, RAM %s, журнал %s)", version, os.Getpid(), ramTier.Name, logPath)
 	startSupervision(ctx, env)
 	errc := make(chan error, 8)
 	var wg sync.WaitGroup

@@ -254,7 +254,6 @@ func (b *Bot) Run(ctx context.Context) error {
 	tgcheck.Trace = log.Printf
 	st := &pollState{backoff: pollMin.get()}
 	for ctx.Err() == nil {
-		safe.Progress()
 		wait, hung := b.pollGuarded(ctx, st)
 		if hung { // состояние брошенной итерации не трогаем: новая работает с копией
 			st = &pollState{offset: st.offset, readySent: st.readySent, backoff: pollMin.get()}
@@ -375,6 +374,7 @@ func (b *Bot) pollOnce(ctx, ictx context.Context, st *pollState) time.Duration {
 		log.Printf("tg: связь с Telegram восстановлена после %d ошибок подряд", st.fails)
 	}
 	st.ok()
+	safe.Progress() // отмечаем прогресс только после успешного getUpdates
 	if !st.readySent {
 		st.readySent = true
 		if b.OnReady != nil {
