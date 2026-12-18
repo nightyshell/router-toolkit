@@ -6,7 +6,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"strconv"
 	"strings"
 
 	"github.com/nightyshell/router-toolkit/internal/core"
@@ -65,6 +64,17 @@ func cmdStorageSpace(ctx context.Context, env *core.Env, _ []string) error {
 	}
 	if !anyApp {
 		fmt.Fprintln(env.Out, "• Не установлены (z2k, nfqws2, AWG Manager, firc, MagiTrickle, sing-box)")
+	}
+
+	if pid := daemonPID(); pid > 0 {
+		if own := procRSSKB(pid); own > 0 {
+			ckb, cn := childrenRSS("/proc", pid)
+			fmt.Fprintf(env.Out, "\n🧠 Память демона rtk: %s", storage.Human(uint64(own)<<10))
+			if cn > 0 {
+				fmt.Fprintf(env.Out, " + клиенты туннелей (%d шт.) %s = %s", cn, storage.Human(uint64(ckb)<<10), storage.Human(uint64(own+ckb)<<10))
+			}
+			fmt.Fprintln(env.Out)
+		}
 	}
 
 	usb := storage.USB()
@@ -219,23 +229,4 @@ func installedKeeneticComponents() []string {
 		return out
 	}
 	return nil
-}
-
-// findUSBDir ищет смонтированный USB-раздел по приоритету меток; возвращает путь (пусто, если нет).
-func findUSBDir(labels ...string) string {
-	for _, l := range labels {
-		p := "/tmp/mnt/" + l
-		if st, err := os.Stat(p); err == nil && st.IsDir() {
-			return p
-		}
-	}
-	return ""
-}
-
-func parseIntOr(s string, def int) int {
-	n, err := strconv.Atoi(strings.TrimSpace(s))
-	if err != nil {
-		return def
-	}
-	return n
 }

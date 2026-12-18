@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/nightyshell/router-toolkit/internal/rlog"
 	"github.com/nightyshell/router-toolkit/internal/safe"
 	"io"
 	"log"
@@ -181,7 +182,7 @@ func (a *access) bring(l *link) bool {
 	if err != nil {
 		l.State, l.Why, l.S = linkFailed, tunnel.Short(err), nil
 		l.lastError = err.Error()
-		log.Printf("туннель %s/%s не поднялся: %v", a.App, l.P.ID, redactErr(err))
+		rlog.Repeat("tun-up:"+a.App+"/"+l.P.ID, fmt.Sprintf("туннель %s/%s не поднялся: %s", a.App, l.P.ID, rlog.ShortErr(redactErr(err))))
 		a.scheduleRetry(l)
 		return false
 	}
@@ -191,6 +192,7 @@ func (a *access) bring(l *link) bool {
 		l.retryT.Stop()
 		l.retryT = nil
 	}
+	rlog.RepeatReset("tun-up:" + a.App + "/" + l.P.ID)
 	log.Printf("туннель %s/%s поднят за %s: %s", a.App, l.P.ID, s.Took.Round(time.Second), hostOf(s.URL))
 	return true
 }
@@ -322,7 +324,7 @@ func watchTunnels(ctx context.Context) {
 					if errors.Is(err, tunnel.ErrDead) {
 						j.l.Fails = 2 // явный ответ сервиса «туннеля нет» (502/503/504/530) — достаточно одной проверки
 					}
-					log.Printf("туннель %s/%s (%s) не отвечает: %v", j.a.App, j.l.P.ID, j.s.URL, err)
+					rlog.Repeat("tun-probe:"+j.a.App+"/"+j.l.P.ID, fmt.Sprintf("туннель %s/%s (%s) не отвечает: %s", j.a.App, j.l.P.ID, hostOf(j.s.URL), rlog.ShortErr(redactErr(err))))
 				} else {
 					j.l.Fails = 0
 				}

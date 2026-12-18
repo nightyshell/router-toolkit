@@ -6,7 +6,7 @@ package main
 // публикуют HTTP-туннели: CloudPub, loca.lt, pinggy, localhost.run, cloudflared; клиент — `rtk debug connect` в
 // ProxyCommand) и TCP: pinggy (встроенный клиент), cloudflared ssh:// (если установлен), bore.pub.
 //
-// Состояние — /opt/var/run/rtk-debug.json (tmpfs): переживает перезапуск демона, но не перезагрузку. Его же
+// Состояние — <runDir>/rtk-debug.json (по умолчанию /tmp/rtk-run, tmpfs; /opt/var/run на части моделей — UBIFS-флеш): переживает перезапуск демона, но не перезагрузку. Его же
 // пишет CLI (`rtk debug open/close`), а демон раз в несколько секунд сверяется с ним — так бот и CLI
 // управляют одной и той же сессией в процессе демона.
 
@@ -16,10 +16,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/nightyshell/router-toolkit/internal/rlog"
 	"github.com/nightyshell/router-toolkit/internal/safe"
 	"log"
 	"net/url"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -35,7 +37,7 @@ import (
 )
 
 var (
-	debugStatePath = "/opt/var/run/rtk-debug.json"
+	debugStatePath = filepath.Join(runDir, "rtk-debug.json")
 	debugHostKey   = debugssh.HostKeyPath
 	debugKeysPath  = debugssh.KeysPath
 )
@@ -155,7 +157,7 @@ func debugReconcile() {
 		}
 	case !st.Open && running:
 		debugStopRun()
-		log.Printf("отладка: закрыто (командой rtk debug close)")
+		rlog.PersistEvent("отладка: сессия закрыта (командой rtk debug close)")
 		debugPublishState(st, "⛔ Доступ для отладки закрыт (командой на роутере). Встроенный SSH-сервер остановлен, внешние адреса больше не работают.")
 	}
 }
@@ -196,6 +198,7 @@ func debugStart() error {
 		st.Pending = append(st.Pending, "⏳ "+debugLabel(n)+": поднимается…")
 	}
 	saveDebug(st)
+	rlog.PersistEvent("отладка: сессия открыта (до %s)", debugUntil(st))
 	log.Printf("отладка: сессия открыта (SSH на 127.0.0.1:%d, до %s, ключ хоста %s)", srv.Port(), debugUntil(st), st.HostFP)
 	for _, name := range debugProviders() {
 		safe.Go("debug", func() { r.bring(name) })
@@ -454,7 +457,7 @@ func debugShutdown(why string) {
 	saveDebug(st)
 	debugStopRun()
 	if wasOpen {
-		log.Printf("отладка: закрыто (%s)", why)
+		rlog.PersistEvent("отладка: сессия закрыта (%s)", why)
 		debugPublishState(st, "⛔ Доступ для отладки закрыт ("+why+"). Встроенный SSH-сервер остановлен, внешние адреса больше не работают.")
 	}
 }

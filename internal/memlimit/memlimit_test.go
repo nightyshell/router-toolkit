@@ -28,3 +28,9 @@ func TestTotalRAMMiB(t *testing.T) {
 		t.Fatalf("got %d, want 256", got)
 	}
 }
+
+func TestWatchdogProcs(t *testing.T) {
+	if WatchdogProcs("mipsle", 249) != 2 || WatchdogProcs("mipsle", 512) != 0 || WatchdogProcs("arm64", 128) != 0 || WatchdogProcs("mips", 0) != 0 {
+		t.Fatal("WatchdogProcs")
+	}
+}

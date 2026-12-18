@@ -13,7 +13,7 @@ router.id =
 router.name =
 router.secret =
 # Файл-отметка «демон опрашивает Telegram» (по нему rtk setup проверяет запуск)
-# state.ready_file = /opt/var/run/rtk-bot.ready
+# state.ready_file = /tmp/rtk-run/rtk-bot.ready
 
 # --- Доступ к Telegram: цепочка маршрутов ---
 # порядок: tg.routes, затем direct, затем поднятые интерфейсы, затем tg.proxies, затем WARP
@@ -72,7 +72,7 @@ storage.test_mb = 64
 # notify.updated = true           # rtk обновился
 # notify.release = true           # вышла новая версия rtk (бот пришлёт один раз)
 # notify.quiet = 23:00-07:00      # тихие часы (пусто = выкл)
-# state.bot_file = /opt/var/run/rtk-bot-state.json   # id сообщения-меню
+# state.bot_file = /tmp/rtk-run/rtk-bot-state.json   # id сообщения-меню
 # state.known_file = /opt/etc/rtk/known-macs.txt     # известные MAC
 # state.release_file = /opt/etc/rtk/last-release      # о какой версии уже сообщали
 # update.repo = nightyshell/router-toolkit            # откуда брать релизы для самообновления

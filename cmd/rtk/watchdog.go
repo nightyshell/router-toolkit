@@ -117,7 +117,7 @@ func startSupervision(ctx context.Context, env *core.Env) {
 	}
 	cmd := exec.Command(exe, "watchdog")
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	cmd.Env = os.Environ()
+	cmd.Env = watchdogEnv() // свой бюджет: GOMEMLIMIT=8MiB, GOGC=20
 	if err := cmd.Start(); err != nil {
 		log.Printf("сторож: не запустился: %v", err)
 		return
@@ -194,7 +194,7 @@ func watchdogStep(missed int, starts *[]time.Time) int {
 	log.Printf("сторож: демон не запущен (pid %d) — запускаю: %s %s", pid, filepath.Base(exe), strings.Join(args, " "))
 	cmd := exec.Command(exe, args...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	cmd.Env = append(os.Environ(), "GOMEMLIMIT="+envOr("GOMEMLIMIT", "24MiB"))
+	cmd.Env = daemonEnv() // без унаследованных лимитов сторожа: демон сам выберет бюджет по RAM
 	if err := cmd.Start(); err != nil {
 		log.Printf("сторож: запуск не удался: %v", err)
 		return missed

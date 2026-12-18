@@ -121,12 +121,18 @@ if [ -x /opt/etc/init.d/S99rtk ]; then
 fi
 BIN_SZ=$(wc -c < "$TMP/rtk")
 NEED_KB=$(( (BIN_SZ / 1024) + 4096 ))
-AVAIL_KB=$(df -k "$(dirname "$BIN")" 2>/dev/null | awk 'NR==2{print $4}')
+# BusyBox на Keenetic: нет stat -c, ls -e, getconf; df может перенести длинное имя устройства (ubi0:…)
+# на отдельную строку — поэтому -P и берём 4-е поле с конца последней строки.
+free_kb() { df -kP "$1" 2>/dev/null | awk 'END{print $(NF-2)}'; }
+# Точка монтирования USB: путь (или его родитель для RTK/apps) должен быть в /proc/mounts.
+is_mnt() { awk -v p="$1" '$2==p{f=1} END{exit !f}' /proc/mounts 2>/dev/null; }
+AVAIL_KB=$(free_kb "$(dirname "$BIN")")
 if [ -n "$AVAIL_KB" ] && [ "$AVAIL_KB" -lt "$NEED_KB" ]; then
   USB_DST=""
   for d in /tmp/mnt/APPS /tmp/mnt/RTK/apps /tmp/mnt/RTKUTIL; do
-    if [ -d "$d" ]; then
-      UKB=$(df -k "$d" 2>/dev/null | awk 'NR==2{print $4}')
+    m=$d; [ "$d" = /tmp/mnt/RTK/apps ] && m=/tmp/mnt/RTK
+    if [ -d "$d" ] && is_mnt "$m"; then
+      UKB=$(free_kb "$d")
       if [ -n "$UKB" ] && [ "$UKB" -ge "$NEED_KB" ]; then
         USB_DST="$d/rtk"
         break

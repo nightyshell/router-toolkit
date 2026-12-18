@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/nightyshell/router-toolkit/internal/rlog"
 	"io"
 	"net/http"
 	"os"
@@ -276,7 +277,8 @@ func Replace(ctx context.Context, hc *http.Client, o Options) error {
 		// Внутренняя память переполнена: ищем USB-раздел APPS/RTK и переносим бинарник туда с симлинком /opt/bin/rtk.
 		for _, cand := range []string{"/tmp/mnt/APPS/rtk", "/tmp/mnt/RTK/apps/rtk", "/tmp/mnt/RTKUTIL/rtk"} {
 			parent := filepath.Dir(cand)
-			if st, e := os.Stat(parent); e == nil && st.IsDir() {
+			root := "/tmp/mnt/" + strings.SplitN(strings.TrimPrefix(cand, "/tmp/mnt/"), "/", 2)[0]
+			if st, e := os.Stat(parent); e == nil && st.IsDir() && rlog.IsMountPoint(root) {
 				if uf, e := FreeBytes(parent); e == nil && uf >= need {
 					if os.MkdirAll(cand, 0o755) == nil {
 						realBin = filepath.Join(cand, filepath.Base(linkPath))

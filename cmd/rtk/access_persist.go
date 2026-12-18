@@ -9,6 +9,7 @@ import (
 	"github.com/nightyshell/router-toolkit/internal/safe"
 	"log"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
@@ -17,10 +18,10 @@ import (
 	"github.com/nightyshell/router-toolkit/internal/webproxy"
 )
 
-// Сохранение открытых доступов между перезапусками демона (/opt/var/run — tmpfs, после перезагрузки роутера пусто).
+// Сохранение открытых доступов между перезапусками демона (<runDir>, по умолчанию /tmp/rtk-run — tmpfs, после перезагрузки роутера пусто).
 // Хранится то, что нужно, чтобы поднять те же туннели с тем же ключом и обновить то же сообщение бота.
 
-const accessStatePath = "/opt/var/run/rtk-access.json"
+var accessStatePath = filepath.Join(runDir, "rtk-access.json")
 
 type savedAccess struct {
 	App     string    `json:"app"`

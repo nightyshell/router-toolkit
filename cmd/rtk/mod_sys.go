@@ -65,6 +65,9 @@ func sysInfoText() string {
 			if strings.HasPrefix(l, "VmRSS:") {
 				if n, ok := kbOf(l); ok {
 					fmt.Fprintf(&sb, "Память, занятая rtk: %.1f МБ\n", float64(n)/1024)
+					if ckb, cn := childrenRSS("/proc", os.Getpid()); cn > 0 {
+						fmt.Fprintf(&sb, "  + клиенты туннелей (%d шт.): %.1f МБ, всего %.1f МБ\n", cn, float64(ckb)/1024, float64(n+ckb)/1024)
+					}
 				}
 			}
 		}

@@ -3,7 +3,7 @@
 > **EN summary.** `rtk` is a single static Go binary for routers running Entware (Keenetic and its clones):
 > Telegram bot UI, storage diagnostics, opkg profiles, remote access through tunnels, debug SSH access.
 > Build: `./scripts/build.sh aarch64-k3.10 mipselsf-k3.4`; tests: `go test ./...`. Router: BusyBox + Entware under `/opt`,
-> log `/opt/var/log/rtk.log`, config `/opt/etc/rtk/rtk.conf` (secret — never print it). **Hard rules** are in the
+> live log `/tmp/rtk.log` (or `<USB mount>/rtk-logs/rtk.log`), important events `/opt/var/log/rtk-events.log`, config `/opt/etc/rtk/rtk.conf` (secret — never print it). **Hard rules** are in the
 > «Жёсткие правила» section below: never call `/rci/parse` or write config through RCI, no storage/format operations,
 > reboots or deleting user files without the owner's explicit consent, never print tokens, never kill the tunnel you are
 > connected through. Most users are in Russia: foreign tunnel services may be blocked on the client side.
@@ -72,21 +72,21 @@
 ```sh
 go test ./...                                          # юнит-тесты (роутер не нужен)
 go vet ./...
-VERSION=v0.1.22-dev ./scripts/build.sh aarch64-k3.10 mipselsf-k3.4   # artifacts/<arch>/rtk
+VERSION=v0.1.23-dev ./scripts/build.sh aarch64-k3.10 mipselsf-k3.4   # artifacts/<arch>/rtk
 TAGS="no_tgbot" ./scripts/build.sh aarch64-k3.10       # проверка сборки без модуля
 ```
 Go ≥ 1.24, `CGO_ENABLED=0`, `-trimpath -ldflags "-s -w"`. Новая внешняя Go-зависимость = рост бинарника на роутере: обсуждать.
 
 ## Релиз (предрелизы `vX.Y.Z-dev`)
 ```sh
-VERSION=v0.1.22-dev ./scripts/release.sh aarch64-k3.10 mipselsf-k3.4    # release/: rtk-*.gz, S99rtk, хук, пример конфига, install.sh
-./scripts/build-ipk.sh 0.1.22-dev aarch64-k3.10 mipselsf-k3.4         # .ipk
+VERSION=v0.1.23-dev ./scripts/release.sh aarch64-k3.10 mipselsf-k3.4    # release/: rtk-*.gz, S99rtk, хук, пример конфига, install.sh
+./scripts/build-ipk.sh 0.1.23-dev aarch64-k3.10 mipselsf-k3.4         # .ipk
 RTK_REPO=nightyshell/router-toolkit installer-fork/make-installer.sh  # установщики (или скопировать прежние — они не зависят от версии)
 cp installer-fork/out-installer/*-installer-rtk.tar.gz release/
-VERSION=v0.1.22-dev ./scripts/build.sh x64-k3.2                      # клиент для помощников (amd64)
+VERSION=v0.1.23-dev ./scripts/build.sh x64-k3.2                      # клиент для помощников (amd64)
 cp artifacts/x64-k3.2/rtk release/rtk-linux-amd64 && cp artifacts/aarch64-k3.10/rtk release/rtk-linux-arm64
 ./scripts/sums.sh                                                     # SHA256SUMS на все файлы — последним
-gh release create v0.1.22-dev --prerelease --title "…" --notes "…" release/*
+gh release create v0.1.23-dev --prerelease --title "…" --notes "…" release/*
 ```
 В релизе 11 стандартных файлов + клиенты для помощников `rtk-linux-amd64`, `rtk-linux-arm64` (не сжаты, их скачивает строка подключения;
 собираются `scripts/build.sh x64-k3.2` и `aarch64-k3.10` — это тот же статический бинарник). Стандартные: `50-rtk-netfilter.sh`, `S99rtk`, `SHA256SUMS`, `install.sh`, `rtk-aarch64-k3.10.gz`, `rtk-mipselsf-k3.4.gz`,
@@ -111,7 +111,7 @@ gh release create v0.1.22-dev --prerelease --title "…" --notes "…" release/*
      (у подключающегося нужен `cloudflared`);
    * bore.pub: `ssh -p <порт> root@bore.pub`;
    * если уже есть другой SSH к роутеру — `ssh -L 2222:127.0.0.1:<локальный порт>` (порт есть в сообщении и в `rtk debug status`).
-5. Файлы: `scp`/`sftp` или `ssh … 'cat > /tmp/файл' < файл`. Все входы — в `/opt/var/log/rtk.log` и уведомлением владельцу.
+5. Файлы: `scp`/`sftp` или `ssh … 'cat > /tmp/файл' < файл`. Все входы — в живой журнал `/tmp/rtk.log` (открытие/закрытие сессии — одной строкой в `/opt/var/log/rtk-events.log`) и уведомлением владельцу.
 6. Закрытие: «⛔ Закрыть» в боте, `rtk debug close`, или само по сроку. Не закрывайте доступ, через который работаете, не предупредив.
 
 Встроенный сервер слушает только `127.0.0.1` и работает только пока сессия открыта; наружу его выводят туннели.
@@ -121,7 +121,7 @@ gh release create v0.1.22-dev --prerelease --title "…" --notes "…" release/*
 ## Факты о роутере
 * KeenOS / клоны (проверено: Cudy WBR3000UAX, aarch64, KeenOS 5.x). Пользовательская среда — BusyBox + Entware в `/opt`.
 * Пути: бинарник `/opt/bin/rtk`, конфиг `/opt/etc/rtk/rtk.conf` (0600, **секрет**), ключи отладки `/opt/etc/rtk/debug_authorized_keys`,
-  ключ хоста `/opt/etc/rtk/debug_host_ed25519`, журнал `/opt/var/log/rtk.log`, состояние `/opt/var/run/rtk-*.json` (tmpfs),
+  ключ хоста `/opt/etc/rtk/debug_host_ed25519`, журнал `/tmp/rtk.log`, состояние `/tmp/rtk-run/rtk-*.json` (tmpfs; перезапуск демона сохраняет сессию, но меняет секрет WS-входа — так задумано),
   init `/opt/etc/init.d/S99rtk` (`restart`), хук `/opt/etc/ndm/netfilter.d/50-rtk.sh`.
 * SSH Entware — обычно dropbear на порту 222 (порт 22 занят прошивкой). Не останавливайте его.
 * Нет команды `timeout`; `sleep` BusyBox — только целые секунды; `nc` урезанный; `ip` BusyBox (без `-s`, `-j`).
@@ -162,3 +162,14 @@ gh release create v0.1.22-dev --prerelease --title "…" --notes "…" release/*
      - `> 320 МБ` (роутеры 512+ МБ): `GOMEMLIMIT=40MiB`, `GOGC=75`, лог `256 КиБ`.
    - Крупные операции (архивация/распаковка бэкапа, резка > 50 МБ, отправка `sendDocument` через `io.Pipe` + `multipart.Writer`) выполняются строго потоково, без загрузки файлов целиком в RAM.
    - Сборка бинарника: `-ldflags "-s -w" -trimpath`, без UPX (распакованный UPX-бинарник сидит в анонимной RAM целиком вместо file-backed mmap).
+3. **`/opt/var/run` — НЕ tmpfs.** На части моделей (например, MT7621 с UBIFS) `/opt/var/run` лежит на внутренней флешке;
+   tmpfs там только `/tmp`. Все runtime-файлы rtk — только в `runDir` (`/tmp/rtk-run`, переопределяется `RTK_RUN_DIR`).
+   Демон при старте один раз убирает свои файлы ≤ 0.1.21 (`/opt/var/run/rtk-alive|rtk-daemon.pid|rtk-watchdog.pid|rtk-updating|rtk-debug.json|rtk-access.json|rtk-bot.ready|rtk-bot-state.json`),
+   переносит до 40 важных строк старого `/opt/var/log/rtk.log` в `rtk-events.log` и удаляет старый журнал. Чужие файлы не трогаются.
+4. **Шум журнала:** повторы одинаковых ошибок туннелей сворачиваются (`rlog.Repeat`: первая строка + «повторилось N раз»),
+   HTML-тела ошибок режутся до одной короткой строки (`rlog.ShortErr`), нажатия кнопок и входы по SSH — только в живой журнал.
+5. **USB-журнал** выбирается, только если каталог — настоящая точка монтирования (`rlog.IsMountPoint`: st_dev ≠ родителя или есть в `/proc/mounts`).
+6. **Сторож** (`rtk watchdog`) работает с `GOMEMLIMIT=8MiB`, `GOGC=20`, а на MIPS с RAM ≤ 256 МБ — `GOMAXPROCS=2`.
+7. **BusyBox на Keenetic** не умеет `stat -c`, `ls -e`, `getconf`. В `install.sh`, `S99rtk`, хуках — только `df -kP … | awk 'END{print $(NF-2)}'`,
+   `wc -c <`, `[ -L ]`, `readlink`, `awk` по `/proc/mounts`.
+

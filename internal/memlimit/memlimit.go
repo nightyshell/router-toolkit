@@ -71,3 +71,18 @@ func Apply() Tier {
 	}
 	return t
 }
+
+// Бюджет сторожа (rtk watchdog): маленький процесс, которому почти не нужна куча.
+const (
+	WatchdogMemLimit = 8 << 20
+	WatchdogGOGC     = 20
+)
+
+// WatchdogProcs: GOMAXPROCS для сторожа — 2 на MIPS с RAM ≤ 256 МБ (меньше потоков ОС и их стеков,
+// сторож простаивает, на задержки это не влияет); 0 — не менять.
+func WatchdogProcs(goarch string, ramMiB int) int {
+	if (goarch == "mips" || goarch == "mipsle") && ramMiB > 0 && ramMiB <= 256 {
+		return 2
+	}
+	return 0
+}

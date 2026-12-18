@@ -44,6 +44,7 @@ func main() {
 		os.Exit(debugConnect(args[2:]))
 	}
 	if args[0] == "watchdog" {
+		applyWatchdogBudget()
 		runWatchdog()
 		return
 	}
@@ -106,6 +107,7 @@ func runDaemon(ctx context.Context, env *core.Env) {
 		log.Printf("журнал %s недоступен: %v", logPath, err)
 	}
 	log.SetFlags(log.LstdFlags)
+	migrateLegacy()
 	rlog.PersistEvent("rtk %s: старт демона (pid %d, RAM %s, журнал %s)", version, os.Getpid(), ramTier.Name, logPath)
 	startSupervision(ctx, env)
 	errc := make(chan error, 8)
