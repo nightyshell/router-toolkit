@@ -24,6 +24,9 @@ func (storageMod) Start(context.Context, *core.Env) error { return nil }
 func (storageMod) Commands() []core.Command {
 	return []core.Command{
 		{Name: "list", Label: "Диски и свободное место", Help: "диски, разделы, свободное место", TG: true, Menu: menu.Storage, Run: cmdStorageList},
+		{Name: "space", Label: "Место на /opt и размеры", Help: "свободное место /opt, размеры rtk и утилит, USB-порты", TG: true, Menu: menu.Storage, Run: cmdStorageSpace},
+		{Name: "prepare", Label: "Мастер: разметить USB", Help: "разметка USB по назначению (RTK / APPS+DATA / APPS+BACKUP+DATA + SHARE/SWAP)", TG: true, Admin: true, Menu: menu.Storage, Run: cmdStoragePrepare},
+		{Name: "services", Label: "Сервисы на USB-разделе", Help: "SMB/FTP/торрент/DLNA/WebDAV/Time Machine: встроенные компоненты vs Entware", TG: true, Menu: menu.Storage, Run: cmdStorageServices},
 		{Name: "diag", Label: "Проверить флешку", Help: "диагностика флешки: ФС, журнал ядра, выравнивание, USB", TG: true, Menu: menu.Storage, Run: cmdStorageDiag},
 		{Name: "doctor", Label: "Мастер: исправить флешку", Help: "мастер: что вижу → варианты → выполнить (с подтверждением)", TG: true, Menu: menu.Storage, Run: cmdStorageDoctor},
 		{Name: "test", Help: "тест записи/чтения: test <точка монтирования> [МБ]", TG: true, Run: func(ctx context.Context, env *core.Env, a []string) error {

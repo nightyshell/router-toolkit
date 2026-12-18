@@ -25,6 +25,8 @@ type Env struct {
 	Screen Screen
 	// Flags — служебные пометки результата для бота (nil в CLI).
 	Flags *OutFlags
+	// SendFile отправляет файл с диска в чат Telegram (потоково, без загрузки в RAM). nil в CLI.
+	SendFile func(ctx context.Context, path, caption string) error
 }
 
 // OutFlags: команда сообщает боту, как показывать её вывод.

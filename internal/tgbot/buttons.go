@@ -248,6 +248,7 @@ func (b *Bot) runCommand(ctx context.Context, chat, msg int64, name string, args
 		env.UI = ui
 		env.Progress = b.progressFn(ctx, chat, ui)
 		env.Screen = &tgScreen{b: b, chat: chat, ui: ui}
+		env.SendFile = func(c context.Context, path, caption string) error { return b.SendDocumentFile(c, chat, path, caption) }
 		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Minute)
 		defer cancel()
 		if err := core.Exec(cctx, &env, c, args); err != nil {
