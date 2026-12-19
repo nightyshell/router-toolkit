@@ -44,7 +44,11 @@ func (r Result) String() string {
 	if r.White {
 		kind = "БЕЛЫЙ"
 	}
-	s := fmt.Sprintf("IP: %s (WAN %s, снаружи %s) — %s", kind, r.WAN, r.External, r.Reason)
+	extStr := "не получен"
+	if r.External.IsValid() {
+		extStr = r.External.String()
+	}
+	s := fmt.Sprintf("IP: %s (WAN %s, снаружи %s) — %s", kind, r.WAN, extStr, r.Reason)
 	if len(r.IPv6) > 0 {
 		s += fmt.Sprintf("; глобальный IPv6: %v", r.IPv6)
 	}
@@ -118,12 +122,18 @@ func Check(ctx context.Context, wan netip.Addr, services []string) (Result, erro
 		wan = a
 	}
 	r.WAN = wan
-	ext, err := External(ctx, &http.Client{Timeout: 8 * time.Second}, services)
+	r.IPv6 = GlobalIPv6()
+	ext, err := External(ctx, &http.Client{Timeout: 5 * time.Second}, services)
 	if err != nil {
-		return r, err
+		if !IsPublic(wan) {
+			r.Reason = "на WAN частный/CGNAT адрес — провайдер за NAT (внешний IP не запрашивался/недоступен)"
+			return r, nil
+		}
+		r.White = true
+		r.Reason = "на WAN публичный диапазон (внешний IP временно недоступен — проверьте позже)"
+		return r, nil
 	}
 	r.External = ext
-	r.IPv6 = GlobalIPv6()
 	switch {
 	case !IsPublic(wan):
 		r.Reason = "на WAN частный/CGNAT адрес — провайдер за NAT"

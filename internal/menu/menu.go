@@ -1,7 +1,9 @@
 // Package menu — разделы меню Telegram-бота. Верхний уровень повторяет главное меню веб-интерфейса
-// KeeneticOS 5.x (Статус → Интернет → Мои сети и Wi-Fi → Сетевые правила → Управление), плюс блок
-// «Entware и rtk» для того, чего в веб-интерфейсе нет. Подразделы открываются из своего блока.
+// KeeneticOS 5.1 (Статус → Интернет → Мои сети и Wi-Fi → Сетевые правила → Управление), плюс блок
+// «Дополнительно» (Entware, пакеты и настройки rtk). Подразделы открываются из своего блока.
 package menu
+
+import "strings"
 
 // Блоки верхнего уровня (порядок как в веб-интерфейсе).
 const (
@@ -10,7 +12,7 @@ const (
 	Home    = "📶 Мои сети и Wi-Fi"
 	Rules   = "🛡 Сетевые правила"
 	Control = "⚙️ Управление"
-	Entware = "🧩 Entware и rtk"
+	Entware = "🧩 Дополнительно"
 )
 
 // Подразделы.
@@ -19,11 +21,19 @@ const (
 	TrafMon = "📈 Монитор трафика"   // Статус → «Монитор трафика»
 	WifiMon = "📶 Монитор Wi-Fi"     // Статус → «Монитор Wi-Fi»
 
-	Remote  = "🔓 Удалённый доступ"      // Сетевые правила (в веб-интерфейсе — «Доменное имя»)
+	// Сетевые правила (6 подразделов как в KeeneticOS 5.1):
+	Filters  = "🔍 Интернет-фильтры"       // Профили DNS (IPv4 / IPv6 / DoT / DoH)
+	Firewall = "🧱 Межсетевой экран"       // Правила IPv4 / IPv6 по интерфейсам
+	PortFwd  = "🔀 Переадресация портов"   // NAT IPv4 / IPv6 и UPnP
+	Routing  = "🗺 Маршрутизация"          // IPv4 / IPv6 и маршруты DNS (object-group fqdn)
+	Domain   = "🌍 Доменное имя"           // Белый/серый IP, DDNS и «Удалённый доступ»
+	WifiACL  = "📶 Контроль доступа Wi-Fi" // Белый/чёрный список MAC по сегментам
+
+	Remote  = "🔓 Удалённый доступ"      // Доменное имя → удалённый доступ к веб-приложениям
 	Storage = "💾 Накопители и USB"      // Управление → «Накопители и устройства»
 	Access  = "👤 Пользователи и доступ" // Управление → доступ для отладки и ключи
 	Diag    = "🩺 Диагностика"           // Управление → «Диагностика»
-	Apps    = "📦 Приложения"            // Entware и rtk: пакеты opkg
+	Apps    = "📦 Приложения"            // Дополнительно: пакеты opkg и каталог утилит
 )
 
 // Blocks — главное меню.
@@ -32,7 +42,8 @@ var Blocks = []string{Status, Net, Home, Rules, Control, Entware}
 // Children — подразделы блока (кнопки в конце экрана блока).
 var Children = map[string][]string{
 	Status:  {SysMon, TrafMon, WifiMon},
-	Rules:   {Remote},
+	Rules:   {Filters, Firewall, PortFwd, Routing, Domain, WifiACL},
+	Domain:  {Remote},
 	Control: {Storage, Access, Diag},
 	Entware: {Apps},
 }
@@ -47,6 +58,15 @@ func Parent(sec string) string {
 		}
 	}
 	return ""
+}
+
+// Breadcrumb — полный путь раздела через « › » (поддерживает вложенность > 1 уровня).
+func Breadcrumb(sec string) string {
+	parts := []string{sec}
+	for p := Parent(sec); p != "" && len(parts) < 8; p = Parent(p) {
+		parts = append([]string{p}, parts...)
+	}
+	return strings.Join(parts, " › ")
 }
 
 // Monitor — ключ карточки монитора для раздела ("" — обычный раздел).
@@ -72,6 +92,7 @@ var Aliases = map[string]string{
 	"💾 Флешка":        Storage,
 	"⚙️ Обслуживание": Control,
 	"🛠 Для опытных":   Diag,
+	"🧩 Entware и rtk": Entware,
 }
 
 // Resolve — актуальное имя раздела.

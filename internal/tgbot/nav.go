@@ -336,10 +336,7 @@ func (b *Bot) sectionScreen(sec string) (string, [][]button) {
 	} else {
 		rows = append(rows, []button{{"◀️ Назад", "home:"}})
 	}
-	title := sec
-	if p := menu.Parent(sec); p != "" {
-		title = p + " › " + sec
-	}
+	title := menu.Breadcrumb(sec)
 	return title, rows
 }
 

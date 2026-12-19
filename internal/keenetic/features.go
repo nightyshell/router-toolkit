@@ -53,6 +53,8 @@ const (
 	MenuNet     = menu.Net
 	MenuHome    = menu.Home
 	MenuRules   = menu.Rules
+	MenuPortFwd = menu.PortFwd
+	MenuRouting = menu.Routing
 	MenuRemote  = menu.Remote
 	MenuStorage = menu.Storage
 	MenuApps    = menu.Apps
@@ -69,12 +71,12 @@ var Features = []Feature{
 	{ID: "ifaces", Label: "Интерфейсы", Menu: MenuNet, Title: "Интерфейсы", Path: "show/interface", Ev: UsedByOthers},
 	{ID: "wans", Label: "Подключение к провайдеру", Menu: MenuNet, Title: "WAN-подключения", Path: "show/wans", Ev: UsedByOthers},
 	{ID: "internet", Label: "Состояние интернета", Menu: MenuNet, Title: "Статус интернета", Path: "show/internet/status", Ev: Documented},
-	{ID: "routes", Label: "Таблица маршрутов", Menu: MenuRules, Title: "Таблица маршрутов", Path: "show/ip/route", Ev: Documented},
+	{ID: "routes", Label: "Таблица маршрутов", Menu: MenuRouting, Title: "Таблица маршрутов", Path: "show/ip/route", Ev: Documented},
 	{ID: "clients", Label: "Список клиентов", Menu: MenuHome, Title: "Устройства в сети (hotspot)", Path: "show/ip/hotspot", Ev: Documented},
 	{ID: "dhcp", Label: "Аренды DHCP", Menu: MenuHome, Title: "Аренды DHCP", Path: "show/ip/dhcp/bindings", Ev: Documented},
 	{ID: "wifi", Label: "Wi-Fi клиенты (список)", Menu: MenuWifiMon, Title: "Подключённые Wi-Fi клиенты", Path: "show/associations", Ev: Documented},
-	{ID: "nat", Label: "NAT и проброс портов", Menu: MenuRules, Title: "NAT / проброс портов", Path: "show/ip/nat", Ev: Documented},
-	{ID: "upnp", Label: "UPnP-пробросы", Menu: MenuRules, Title: "UPnP-пробросы", Path: "show/upnp/redirect", Ev: Documented},
+	{ID: "nat", Label: "NAT и проброс портов", Menu: MenuPortFwd, Title: "NAT / проброс портов", Path: "show/ip/nat", Ev: Documented},
+	{ID: "upnp", Label: "UPnP-пробросы", Menu: MenuPortFwd, Title: "UPnP-пробросы", Path: "show/upnp/redirect", Ev: Documented},
 	{ID: "usb", Label: "USB-устройства", Menu: MenuStorage, Title: "USB-устройства (NDMS)", Path: "show/usb", Ev: Documented},
 	{ID: "components", Label: "Компоненты прошивки", Menu: MenuControl, Title: "Компоненты и обновления", Custom: "components", Ev: OnHardware},
 	{ID: "fwcheck", Label: "Обновление прошивки", Menu: MenuControl, Title: "Проверка обновлений прошивки", Custom: "fwcheck", Ev: Unverified},

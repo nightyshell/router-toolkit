@@ -93,7 +93,7 @@ func wanIf(ctx context.Context, env *core.Env) string {
 
 func cmdApps(ctx context.Context, env *core.Env, _ []string) error {
 	lp := apps.ListeningPorts()
-	for _, a := range apps.Catalog {
+	for _, a := range apps.InstalledCatalog("/", lp) {
 		mark := "  "
 		if lp[a.ActualPort()] {
 			mark = "▶ "

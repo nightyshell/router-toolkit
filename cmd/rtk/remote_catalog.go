@@ -19,7 +19,7 @@ import (
 func openApps() []tgbot.AppInfo {
 	lp := apps.ListeningPorts()
 	var out []tgbot.AppInfo
-	for _, a := range apps.Catalog {
+	for _, a := range apps.InstalledCatalog("/", lp) {
 		out = append(out, tgbot.AppInfo{ID: a.ID, Name: a.Name, Port: a.ActualPort(), Running: lp[a.ActualPort()], HTTP: a.Proto == "http"})
 	}
 	return out

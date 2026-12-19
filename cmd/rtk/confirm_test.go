@@ -37,11 +37,18 @@ func TestConfirmTextsHuman(t *testing.T) {
 
 func TestMenuSectionsKnown(t *testing.T) {
 	allowed := map[string]bool{}
-	for _, b := range menu.Blocks {
-		allowed[b] = true
-		for _, c := range menu.Children[b] {
-			allowed[c] = true
+	var walk func(string)
+	walk = func(sec string) {
+		if allowed[sec] {
+			return
 		}
+		allowed[sec] = true
+		for _, c := range menu.Children[sec] {
+			walk(c)
+		}
+	}
+	for _, b := range menu.Blocks {
+		walk(b)
 	}
 	for _, m := range core.Modules() {
 		for _, c := range m.Commands() {

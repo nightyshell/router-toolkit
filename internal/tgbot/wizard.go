@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nightyshell/router-toolkit/internal/core"
+	"github.com/nightyshell/router-toolkit/internal/menu"
 	"github.com/nightyshell/router-toolkit/internal/textx"
 )
 
@@ -83,7 +84,7 @@ func (b *Bot) wizardOpenStart(ctx context.Context, chat, msg int64) {
 		lbl := textx.TruncRunes(fmt.Sprintf("%s %s", mark, a.Name), labelMax+4)
 		rows = append(rows, []button{{lbl, "w:oa:" + a.ID}})
 	}
-	rows = append(rows, []button{{"◀ Назад", "m:🔓 Удалённый доступ"}, {"⬅️ Меню", "home:"}})
+	rows = append(rows, []button{{"◀ Назад", "m:" + menu.Remote}, {"⬅️ Меню", "home:"}})
 	b.show(ctx, chat, msg, "🔓 Открыть доступ\n\nВыберите приложение (▶ — запущено, ○ — порт не слушается):", rows)
 }
 
@@ -143,7 +144,7 @@ func (b *Bot) wizardButton(ctx context.Context, chat, msg int64, rest string) {
 		}
 		rows := [][]button{
 			{{"⚠️ Да, открыть", "w:oc:yes"}},
-			{{"◀ Назад", "w:oh:" + strconv.Itoa(w.hours)}, {"✖️ Отмена", "m:🔓 Удалённый доступ"}},
+			{{"◀ Назад", "w:oh:" + strconv.Itoa(w.hours)}, {"✖️ Отмена", "m:" + menu.Remote}},
 		}
 		b.show(ctx, chat, msg, fmt.Sprintf("Подтвердите:\n\nПриложение: %s\nСрок: %d ч\nСпособ: %s", a.Name, w.hours, how), rows)
 	case "oc":
@@ -198,7 +199,7 @@ func (b *Bot) runWizardOpen(ctx context.Context, chat, msg int64, w wizState) {
 		if env.Flags != nil && env.Flags.OwnScreen {
 			return // команда сама ведёт своё сообщение (кнопки доступа) — не затираем его итогом
 		}
-		b.showResult(ctx, chat, target, buf.String(), "m:🔓 Удалённый доступ")
+		b.showResult(ctx, chat, target, buf.String(), "m:"+menu.Remote)
 	}()
 }
 
@@ -209,7 +210,7 @@ func (b *Bot) wizardCloseStart(ctx context.Context, chat, msg int64) {
 	w := b.wiz(chat)
 	w.opens = opens
 	if len(opens) == 0 {
-		b.show(ctx, chat, msg, "Открытых доступов нет.", [][]button{{{"◀ Назад", "m:🔓 Удалённый доступ"}, {"⬅️ Меню", "home:"}}})
+		b.show(ctx, chat, msg, "Открытых доступов нет.", [][]button{{{"◀ Назад", "m:" + menu.Remote}, {"⬅️ Меню", "home:"}}})
 		return
 	}
 	var rows [][]button
@@ -217,7 +218,7 @@ func (b *Bot) wizardCloseStart(ctx context.Context, chat, msg int64) {
 		lbl := textx.TruncRunes(fmt.Sprintf("%s — %s", o.Title, o.Kind), 40)
 		rows = append(rows, []button{{lbl, "w:cl:" + strconv.Itoa(i)}})
 	}
-	rows = append(rows, []button{{"◀ Назад", "m:🔓 Удалённый доступ"}, {"⬅️ Меню", "home:"}})
+	rows = append(rows, []button{{"◀ Назад", "m:" + menu.Remote}, {"⬅️ Меню", "home:"}})
 	b.show(ctx, chat, msg, "🔒 Закрыть доступ\n\nВыберите, что закрыть:", rows)
 }
 
@@ -253,7 +254,7 @@ func (b *Bot) wizardCloseDo(ctx context.Context, chat, msg int64, app string) {
 	if err := c.Run(ctx, &env, []string{app}); err != nil {
 		fmt.Fprintf(&buf, "\nОшибка: %v", err)
 	}
-	b.showResult(ctx, chat, msg, buf.String(), "m:🔓 Удалённый доступ")
+	b.showResult(ctx, chat, msg, buf.String(), "m:"+menu.Remote)
 }
 
 // ---------- Имя роутера ----------

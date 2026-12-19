@@ -1,8 +1,5 @@
 // Package apps: каталог известных веб-приложений Entware/Keenetic и
-// определение, какие из них реально слушают порт (через /proc/net/tcp{,6}).
-// Порты по умолчанию взяты из документации проектов (см. docs/SOURCES.md);
-// многие утилиты переходят на другой порт, если умолчание занято, поэтому
-// дополнительно читаем их конфиги, где формат известен.
+// определение, какие из них реально установлены или слушают порт (через /proc/net/tcp{,6}).
 package apps
 
 import (
@@ -10,29 +7,41 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 )
 
 type App struct {
-	ID      string
-	Name    string
-	Port    int
-	Proto   string // http | tcp (ssh)
-	Note    string
-	portCfg func() int // чтение фактического порта из конфига, если известно
+	ID       string
+	Name     string
+	Port     int
+	Proto    string // http | tcp (ssh)
+	Note     string
+	Always   bool     // встроенное в прошивку (например, веб-интерфейс Keenetic)
+	Paths    []string // бинарники, init-скрипты или каталоги конфигов (относительно root)
+	OpkgPkgs []string // имена пакетов в /opt/lib/opkg/status
+	portCfg  func() int
 }
 
 var Catalog = []App{
-	{ID: "keenetic", Name: "Веб-интерфейс роутера (NDMS)", Port: 80, Proto: "http"},
-	{ID: "ssh", Name: "SSH Entware (dropbear)", Port: 222, Proto: "tcp", Note: "22, если в прошивке нет компонента SSH", portCfg: dropbearPort},
-	{ID: "awg-manager", Name: "AWG Manager", Port: 2222, Proto: "http", portCfg: awgPort},
-	{ID: "magitrickle", Name: "MagiTrickle", Port: 8080, Proto: "http"},
-	{ID: "firc", Name: "firc", Port: 666, Proto: "http", Note: "запасные порты 999,1666,2666,9999"},
-	{ID: "z2k", Name: "z2k web-панель", Port: 8088, Proto: "http", Note: "по умолчанию без пароля!"},
-	{ID: "nfqws-web", Name: "nfqws-keenetic-web", Port: 90, Proto: "http"},
-	{ID: "nfqws2-ui", Name: "nfqws2-ui", Port: 8090, Proto: "http"},
-	{ID: "mihomo-ui", Name: "Mihomo/sing-box Clash API UI", Port: 9090, Proto: "http"},
+	{ID: "keenetic", Name: "Веб-интерфейс роутера (NDMS)", Port: 80, Proto: "http", Always: true},
+	{ID: "ssh", Name: "SSH Entware (dropbear)", Port: 222, Proto: "tcp", Note: "22, если в прошивке нет компонента SSH",
+		Paths: []string{"opt/sbin/dropbear", "opt/etc/init.d/S51dropbear"}, OpkgPkgs: []string{"dropbear"}, portCfg: dropbearPort},
+	{ID: "awg-manager", Name: "AWG Manager", Port: 2222, Proto: "http",
+		Paths: []string{"opt/etc/awg-manager", "opt/bin/awg-manager", "opt/etc/init.d/S99awg-manager"}, OpkgPkgs: []string{"awg-manager"}, portCfg: awgPort},
+	{ID: "magitrickle", Name: "MagiTrickle", Port: 8080, Proto: "http",
+		Paths: []string{"opt/bin/magitrickle", "opt/etc/magitrickle", "opt/etc/init.d/S99magitrickle"}, OpkgPkgs: []string{"magitrickle"}},
+	{ID: "firc", Name: "firc", Port: 666, Proto: "http", Note: "запасные порты 999,1666,2666,9999",
+		Paths: []string{"opt/bin/firc", "opt/etc/firc", "opt/etc/init.d/S99firc"}, OpkgPkgs: []string{"firc"}},
+	{ID: "z2k", Name: "z2k web-панель", Port: 8088, Proto: "http", Note: "по умолчанию без пароля!",
+		Paths: []string{"opt/etc/z2k", "opt/bin/z2k", "opt/etc/init.d/S99z2k"}, OpkgPkgs: []string{"z2k"}},
+	{ID: "nfqws-web", Name: "nfqws-keenetic-web", Port: 90, Proto: "http",
+		Paths: []string{"opt/share/www/nfqws", "opt/etc/nfqws"}, OpkgPkgs: []string{"nfqws-keenetic-web"}},
+	{ID: "nfqws2-ui", Name: "nfqws2-ui", Port: 8090, Proto: "http",
+		Paths: []string{"opt/etc/nfqws2", "opt/bin/nfqws2-ui"}, OpkgPkgs: []string{"nfqws2-ui", "nfqws2-keenetic-web"}},
+	{ID: "mihomo-ui", Name: "Mihomo/sing-box Clash API UI", Port: 9090, Proto: "http",
+		Paths: []string{"opt/bin/mihomo", "opt/bin/sing-box", "opt/etc/sing-box", "opt/etc/mihomo"}, OpkgPkgs: []string{"mihomo", "sing-box", "sing-box-go"}},
 }
 
 func Get(id string) (App, bool) {
@@ -52,6 +61,63 @@ func (a App) ActualPort() int {
 		}
 	}
 	return a.Port
+}
+
+// IsInstalled проверяет, установлено ли приложение (встроенное, пакет opkg, бинарник/конфиг или слушает порт).
+func (a App) IsInstalled(root string, lp map[int]bool, installedPkgs map[string]bool) bool {
+	if a.Always {
+		return true
+	}
+	if lp != nil && lp[a.ActualPort()] {
+		return true
+	}
+	for _, pkg := range a.OpkgPkgs {
+		if installedPkgs[pkg] {
+			return true
+		}
+	}
+	for _, rel := range a.Paths {
+		if _, err := os.Stat(filepath.Join(root, rel)); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
+// InstalledCatalog возвращает только реально присутствующие на роутере приложения из Catalog.
+func InstalledCatalog(root string, lp map[int]bool) []App {
+	pkgs := readOpkgInstalled(filepath.Join(root, "opt/lib/opkg/status"))
+	var out []App
+	for _, a := range Catalog {
+		if a.IsInstalled(root, lp, pkgs) {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+func readOpkgInstalled(statusPath string) map[string]bool {
+	out := map[string]bool{}
+	f, err := os.Open(statusPath)
+	if err != nil {
+		return out
+	}
+	defer f.Close()
+	var pkg string
+	sc := bufio.NewScanner(f)
+	for sc.Scan() {
+		ln := sc.Text()
+		if v, ok := strings.CutPrefix(ln, "Package:"); ok {
+			pkg = strings.TrimSpace(v)
+		} else if v, ok := strings.CutPrefix(ln, "Status:"); ok {
+			if pkg != "" && strings.Contains(v, "installed") {
+				out[pkg] = true
+			}
+		} else if strings.TrimSpace(ln) == "" {
+			pkg = ""
+		}
+	}
+	return out
 }
 
 func awgPort() int {
