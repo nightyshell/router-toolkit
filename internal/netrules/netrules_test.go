@@ -175,3 +175,43 @@ func TestParseAndCmdsWifiACL(t *testing.T) {
 		t.Fatalf("WifiACLMACCmds = %v, %v", cmds, err)
 	}
 }
+
+func TestKeenetic51RealShapes(t *testing.T) {
+	// Синтетическая фикстура по реальной структуре KeeneticOS 5.1.10:
+	// пустой dyndns profile _WEBADMIN, выключенные AccessPoint1..6, активный Bridge0.
+	cfg51 := `
+dyndns profile _WEBADMIN
+!
+interface WifiMaster0/AccessPoint0
+    rename AccessPoint
+    description "Wi-Fi 2.4"
+    mac access-list type none
+    up
+!
+interface WifiMaster0/AccessPoint1
+    mac access-list type none
+    down
+!
+interface Bridge0
+    rename Home
+    description "Home network"
+    mac access-list type white
+    mac access-list address aa:bb:cc:dd:ee:01
+!
+`
+	if got := ParseDDNS(cfg51); len(got) != 0 {
+		t.Fatalf("empty _WEBADMIN stub must be ignored, got %+v", got)
+	}
+	merged := MergeDDNSStatus(ParseDDNS(sampleCfg), []byte(`[{"profile":"main","status":"updated","type":"custom"}]`))
+	if len(merged) != 1 || merged[0].Status != "updated" {
+		t.Fatalf("MergeDDNSStatus = %+v", merged)
+	}
+	segs := ParseWifiACL(cfg51)
+	if len(segs) != 2 {
+		t.Fatalf("expected 2 active segments (AccessPoint0 + Bridge0, skipping down AccessPoint1), got %+v", segs)
+	}
+	r6 := ParseIPv6Routes([]byte(`{"route6":[{"destination":"2001:db8::/64","gateway":"::","interface":"Bridge0","metric":256,"flags":"U"}]}`))
+	if len(r6) != 1 || r6[0].Destination != "2001:db8::/64" || r6[0].Interface != "Bridge0" {
+		t.Fatalf("ParseIPv6Routes = %+v", r6)
+	}
+}

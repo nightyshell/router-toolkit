@@ -1,6 +1,7 @@
 package netrules
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/netip"
@@ -211,4 +212,31 @@ func DelDNSRouteCmds(r DNSRoute) ([]string, error) {
 		return nil, errors.New("не указано правило маршрута DNS")
 	}
 	return []string{"no " + strings.TrimSpace(r.RawLine), "system configuration save"}, nil
+}
+
+// ActiveRoute6 — запись активной таблицы IPv6 из GET /rci/show/ipv6/route ({"route6": [...]}).
+type ActiveRoute6 struct {
+	Destination string `json:"destination"`
+	Gateway     string `json:"gateway"`
+	Interface   string `json:"interface"`
+	Metric      int    `json:"metric"`
+	Flags       string `json:"flags"`
+}
+
+// ParseIPv6Routes разбирает ответ GET /rci/show/ipv6/route.
+func ParseIPv6Routes(raw []byte) []ActiveRoute6 {
+	if len(raw) == 0 {
+		return nil
+	}
+	var wrap struct {
+		Route6 []ActiveRoute6 `json:"route6"`
+	}
+	if json.Unmarshal(raw, &wrap) == nil && len(wrap.Route6) > 0 {
+		return wrap.Route6
+	}
+	var arr []ActiveRoute6
+	if json.Unmarshal(raw, &arr) == nil {
+		return arr
+	}
+	return nil
 }

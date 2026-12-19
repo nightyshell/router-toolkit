@@ -32,21 +32,40 @@ type WifiACLEntry struct {
 }
 
 type WifiACLSegment struct {
-	Interface string // например WifiMaster0/AccessPoint0
-	Segment   string // Основной / Гости / имя описания
+	Interface string // например Bridge0 или WifiMaster0/AccessPoint0
+	Segment   string // Основной / Гости / description / rename
 	Mode      WifiACLMode
 	Entries   []WifiACLEntry
 }
 
-// ParseWifiACL извлекает режимы и списки MAC для точек доступа Wi-Fi из `show running-config`.
+// ParseWifiACL извлекает активные (up) сегменты Bridge* и точки доступа WifiMaster*/AccessPoint*
+// с их режимами mac access-list и списками MAC из `show running-config`.
+// Выключенные (down) AccessPoint-интерфейсы пропускаются, чтобы не засорять список.
 func ParseWifiACL(cfg string) []WifiACLSegment {
 	known := map[string]string{}
-	var segs []WifiACLSegment
-	var cur *WifiACLSegment
+	type rawSeg struct {
+		seg    WifiACLSegment
+		hasACL bool
+		isDown bool
+		isAP   bool
+		rename string
+	}
+	var all []rawSeg
+	var cur *rawSeg
 
 	flush := func() {
 		if cur != nil {
-			segs = append(segs, *cur)
+			if cur.seg.Segment == "" {
+				if cur.rename != "" {
+					cur.seg.Segment = cur.rename
+				} else {
+					cur.seg.Segment = cur.seg.Interface
+				}
+			}
+			// Оставляем активные (не down) AccessPoint и Bridge-сегменты с mac access-list.
+			if !cur.isDown && (cur.isAP || cur.hasACL) {
+				all = append(all, *cur)
+			}
 			cur = nil
 		}
 	}
@@ -67,48 +86,68 @@ func ParseWifiACL(cfg string) []WifiACLSegment {
 				mac := strings.ToLower(f[len(f)-1])
 				name := strings.Trim(strings.Join(f[2:len(f)-1], " "), `"`)
 				known[mac] = name
-			} else if len(f) >= 2 && f[0] == "interface" && strings.Contains(f[1], "AccessPoint") {
-				seg := "Сегмент " + f[1]
-				if strings.HasSuffix(f[1], "AccessPoint0") {
-					seg = "Основной"
-				} else if strings.HasSuffix(f[1], "AccessPoint1") {
-					seg = "Гости"
+			} else if len(f) >= 2 && f[0] == "interface" {
+				ifc := f[1]
+				isAP := strings.Contains(ifc, "AccessPoint")
+				isBridge := strings.HasPrefix(ifc, "Bridge")
+				if isAP || isBridge {
+					seg := ""
+					if strings.HasSuffix(ifc, "AccessPoint0") || ifc == "Bridge0" {
+						seg = "Основной"
+					} else if strings.HasSuffix(ifc, "AccessPoint1") || ifc == "Bridge1" {
+						seg = "Гости"
+					}
+					cur = &rawSeg{
+						seg:  WifiACLSegment{Interface: ifc, Segment: seg, Mode: ACLNone},
+						isAP: isAP,
+					}
 				}
-				cur = &WifiACLSegment{Interface: f[1], Segment: seg, Mode: ACLNone}
 			}
 			continue
 		}
 		if cur == nil || len(f) == 0 {
 			continue
 		}
-		if f[0] == "description" && len(f) >= 2 {
-			cur.Segment = strings.Trim(strings.Join(f[1:], " "), `"`)
-		} else if len(f) >= 4 && f[0] == "mac" && f[1] == "access-list" && f[2] == "type" {
+		switch {
+		case f[0] == "down":
+			cur.isDown = true
+		case f[0] == "up":
+			cur.isDown = false
+		case f[0] == "rename" && len(f) >= 2:
+			cur.rename = f[1]
+		case f[0] == "description" && len(f) >= 2:
+			cur.seg.Segment = strings.Trim(strings.Join(f[1:], " "), `"`)
+		case len(f) >= 4 && f[0] == "mac" && f[1] == "access-list" && f[2] == "type":
+			cur.hasACL = true
 			switch f[3] {
 			case "white":
-				cur.Mode = ACLWhite
+				cur.seg.Mode = ACLWhite
 			case "black":
-				cur.Mode = ACLBlack
+				cur.seg.Mode = ACLBlack
 			default:
-				cur.Mode = ACLNone
+				cur.seg.Mode = ACLNone
 			}
-		} else if len(f) >= 4 && f[0] == "mac" && f[1] == "access-list" && f[2] == "address" {
+		case len(f) >= 4 && f[0] == "mac" && f[1] == "access-list" && f[2] == "address":
+			cur.hasACL = true
 			mac := strings.ToLower(f[3])
-			cur.Entries = append(cur.Entries, WifiACLEntry{MAC: mac})
+			cur.seg.Entries = append(cur.seg.Entries, WifiACLEntry{MAC: mac})
 		}
 	}
 	flush()
-	for i := range segs {
-		for j := range segs[i].Entries {
-			if n, ok := known[segs[i].Entries[j].MAC]; ok {
-				segs[i].Entries[j].Name = n
+
+	out := make([]WifiACLSegment, 0, len(all))
+	for _, r := range all {
+		for j := range r.seg.Entries {
+			if n, ok := known[r.seg.Entries[j].MAC]; ok {
+				r.seg.Entries[j].Name = n
 			}
 		}
+		out = append(out, r.seg)
 	}
-	return segs
+	return out
 }
 
-// SetWifiACLModeCmds переключает режим блокировки (none / white / black) на точке доступа.
+// SetWifiACLModeCmds переключает режим блокировки (none / white / black) на интерфейсе.
 func SetWifiACLModeCmds(iface string, mode WifiACLMode) ([]string, error) {
 	if iface == "" {
 		return nil, errors.New("не указан интерфейс Wi-Fi")
@@ -124,7 +163,7 @@ func SetWifiACLModeCmds(iface string, mode WifiACLMode) ([]string, error) {
 	}, nil
 }
 
-// WifiACLMACCmds добавляет (add=true) или удаляет (add=false) MAC из списка доступа точки доступа.
+// WifiACLMACCmds добавляет (add=true) или удаляет (add=false) MAC из списка доступа интерфейса.
 func WifiACLMACCmds(iface, mac string, add bool) ([]string, error) {
 	if iface == "" {
 		return nil, errors.New("не указан интерфейс Wi-Fi")

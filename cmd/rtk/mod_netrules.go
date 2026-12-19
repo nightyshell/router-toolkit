@@ -431,8 +431,13 @@ func cmdNRRoutes(ctx context.Context, env *core.Env, _ []string) error {
 		}
 		fmt.Fprintf(env.Out, "• [%s] %s → %s %s\n", ver, r.Dest, r.Gateway, r.Interface)
 	}
-	if raw6, err := keenetic.New().Raw("show/ipv6/route"); err == nil && len(raw6) > 2 {
-		fmt.Fprintf(env.Out, "\nАктивная таблица IPv6 (/rci/show/ipv6/route): получено %d байт.\n", len(raw6))
+	if raw6, err := keenetic.New().Raw("show/ipv6/route"); err == nil {
+		if r6 := netrules.ParseIPv6Routes(raw6); len(r6) > 0 {
+			fmt.Fprintf(env.Out, "\nАктивная таблица IPv6 (%d):\n", len(r6))
+			for _, x := range r6 {
+				fmt.Fprintf(env.Out, "• %s → %s (%s, metric %d)\n", x.Destination, x.Gateway, x.Interface, x.Metric)
+			}
+		}
 	}
 	return nil
 }
@@ -611,7 +616,8 @@ func cmdNRDDNS(ctx context.Context, env *core.Env, _ []string) error {
 	if err != nil {
 		return err
 	}
-	list := netrules.ParseDDNS(cfg)
+	rawDDNS, _ := keenetic.New().Raw("show/dyndns")
+	list := netrules.MergeDDNSStatus(netrules.ParseDDNS(cfg), rawDDNS)
 	if len(list) == 0 {
 		fmt.Fprintln(env.Out, "🌐 Профили DDNS не настроены.")
 		return nil
@@ -630,8 +636,12 @@ func cmdNRDDNS(ctx context.Context, env *core.Env, _ []string) error {
 		if d.AutoDetect {
 			auto = "да"
 		}
-		fmt.Fprintf(env.Out, "• %s (%s): %s · провайдер: %s · логин: %s · автоопр. IP: %s · интерфейсы: %v\n",
-			d.Name, st, d.Domain, prov, d.Username, auto, d.Interfaces)
+		stat := ""
+		if d.Status != "" {
+			stat = " · статус: " + d.Status
+		}
+		fmt.Fprintf(env.Out, "• %s (%s%s): %s · провайдер: %s · логин: %s · автоопр. IP: %s · интерфейсы: %v\n",
+			d.Name, st, stat, d.Domain, prov, d.Username, auto, d.Interfaces)
 	}
 	return nil
 }

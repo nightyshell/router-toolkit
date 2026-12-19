@@ -1,6 +1,7 @@
 package netrules
 
 import (
+	"encoding/json"
 	"errors"
 	"strings"
 )
@@ -24,7 +25,11 @@ func ParseDDNS(cfg string) []DDNSConfig {
 	var cur *DDNSConfig
 	flush := func() {
 		if cur != nil {
-			out = append(out, *cur)
+			// На KeeneticOS 5.1 пустая заглушка `dyndns profile _WEBADMIN` присутствует всегда — пропускаем её.
+			emptyStub := cur.Name == "_WEBADMIN" && cur.Provider == "" && cur.Domain == "" && cur.CustomURL == "" && cur.Username == ""
+			if !emptyStub {
+				out = append(out, *cur)
+			}
 			cur = nil
 		}
 	}
@@ -118,4 +123,39 @@ func ToggleDDNSCmds(profile string, enable bool) ([]string, error) {
 		act = "no enable"
 	}
 	return []string{"dyndns profile " + p, act, "exit", "system configuration save"}, nil
+}
+
+// MergeDDNSStatus подмешивает живой статус из GET /rci/show/dyndns (секреты не читаются).
+func MergeDDNSStatus(list []DDNSConfig, rciRaw []byte) []DDNSConfig {
+	if len(rciRaw) == 0 {
+		return list
+	}
+	var arr []struct {
+		Profile string `json:"profile"`
+		Type    string `json:"type"`
+		Domain  string `json:"domain"`
+		Status  string `json:"status"`
+		Status6 string `json:"status6"`
+	}
+	if json.Unmarshal(rciRaw, &arr) != nil {
+		return list
+	}
+	byName := map[string]int{}
+	for i := range list {
+		byName[list[i].Name] = i
+	}
+	for _, x := range arr {
+		if idx, ok := byName[x.Profile]; ok {
+			if x.Status != "" {
+				list[idx].Status = x.Status
+			}
+			if list[idx].Domain == "" && x.Domain != "" {
+				list[idx].Domain = x.Domain
+			}
+			if list[idx].Provider == "" && x.Type != "" {
+				list[idx].Provider = x.Type
+			}
+		}
+	}
+	return list
 }
