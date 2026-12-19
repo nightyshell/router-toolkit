@@ -42,10 +42,13 @@ func (b *Bot) updateStep(ctx context.Context, chat, msg int64, step, arg string)
 	if h.UpdateCheck == nil || h.UpdateRun == nil || b.updateDenied(ctx, chat, msg) {
 		return
 	}
+	ctx = context.WithoutCancel(ctx) // шаги обновления дописывают экран из фоновых горутин после возврата обработчика
 	switch step {
 	case "su":
 		b.show(ctx, chat, msg, "🔄 Обновление rtk\n\n⏳ Проверяю новую версию на GitHub…", nil)
+		bctx := context.WithoutCancel(ctx) // фоновая работа и её итоговые сообщения переживают обработчик
 		go func() {
+			ctx := bctx
 			defer safe.Recover("tgbot/update")
 			cctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 			defer cancel()
@@ -91,7 +94,9 @@ func (b *Bot) updateStep(ctx context.Context, chat, msg int64, step, arg string)
 			cur = b.show(ctx, chat, cur, t, nil) // без кнопок: во время обновления ничего нажимать не нужно
 		}
 		show("⏳ Работаю…")
+		bctx := context.WithoutCancel(ctx) // фоновая работа и её итоговые сообщения переживают обработчик
 		go func() {
+			ctx := bctx
 			defer safe.Recover("tgbot/update")
 			cctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 			defer cancel()

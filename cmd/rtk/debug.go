@@ -260,7 +260,7 @@ func (r *debugRun) bring(name string) {
 			debugUpdateAddrs(r)
 			return
 		}
-		log.Printf("отладка: %s не поднялся: %v", name, err)
+		rlog.Repeat("dbg-up:"+name, fmt.Sprintf("отладка: %s не поднялся: %s", name, rlog.ShortErr(err.Error())))
 		r.mu.Lock()
 		r.exps[name] = &debugExp{addr: debugAddr{Name: name}, err: debugErrText(err)}
 		r.mu.Unlock()

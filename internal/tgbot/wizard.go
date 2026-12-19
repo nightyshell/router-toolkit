@@ -171,7 +171,9 @@ func (b *Bot) runWizardOpen(ctx context.Context, chat, msg int64, w wizState) {
 		return
 	}
 	b.show(ctx, chat, msg, "⏳ Открываю доступ…", nil)
+	bctx := context.WithoutCancel(ctx) // фоновая работа и её итоговые сообщения переживают обработчик
 	go func() {
+		ctx := bctx
 		defer b.guardPanic(ctx, chat, "tgbot/wizard")
 		defer b.busyDone(chat)
 		var buf bytes.Buffer

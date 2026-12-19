@@ -24,10 +24,12 @@ func (b *Bot) async(ctx context.Context, chat, msg int64, wait string,
 	if msg != 0 && wait != "" {
 		b.show(ctx, chat, msg, wait, nil)
 	}
+	bctx := context.WithoutCancel(ctx) // фоновая работа и её итоговые сообщения переживают обработчик
 	go func() {
+		ctx := bctx
 		defer b.guardPanic(ctx, chat, "tgbot/buttons")
 		defer b.busyDone(chat)
-		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Minute)
+		cctx, cancel := context.WithTimeout(ctx, 30*time.Minute)
 		defer cancel()
 		var buf bytes.Buffer
 		text, rows, asHTML, err := fn(cctx, &buf)
@@ -236,7 +238,9 @@ func (b *Bot) runCommand(ctx context.Context, chat, msg int64, name string, args
 	if msg > 0 {
 		b.show(ctx, chat, msg, "⏳ Выполняю: "+ButtonLabel(c), nil)
 	}
+	bctx := context.WithoutCancel(ctx) // фоновая работа и её итоговые сообщения переживают обработчик
 	go func() {
+		ctx := bctx
 		defer b.guardPanic(ctx, chat, "tgbot/buttons")
 		defer b.busyDone(chat)
 		var buf bytes.Buffer
@@ -249,7 +253,7 @@ func (b *Bot) runCommand(ctx context.Context, chat, msg int64, name string, args
 		env.Progress = b.progressFn(ctx, chat, ui)
 		env.Screen = &tgScreen{b: b, chat: chat, ui: ui}
 		env.SendFile = func(c context.Context, path, caption string) error { return b.SendDocumentFile(c, chat, path, caption) }
-		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Minute)
+		cctx, cancel := context.WithTimeout(ctx, 30*time.Minute)
 		defer cancel()
 		if err := core.Exec(cctx, &env, c, args); err != nil {
 			if env.Flags.HTML {
