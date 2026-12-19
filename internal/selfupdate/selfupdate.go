@@ -393,6 +393,17 @@ const script = `#!/bin/sh
 trap '' HUP
 BIN="$1"; INIT="$2"; READY="$3"; RES="$4"; NEWTAG="$5"; DELAY="$6"; SETTLE="$7"; MARK="$8"
 log() { echo "$(date '+%F %T') $*"; }
+daemon_alive() {
+  for pf in /tmp/rtk-run/rtk-daemon.pid /opt/var/run/rtk-daemon.pid; do
+    if [ -f "$pf" ]; then
+      p=$(head -n 1 "$pf" 2>/dev/null)
+      if [ -n "$p" ] && [ -r "/proc/$p/cmdline" ] && tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null | grep -q 'daemon'; then
+        return 0
+      fi
+    fi
+  done
+  ps 2>/dev/null | grep -q '[r]tk.*daemon'
+}
 rm -f "$RES"
 sleep "$DELAY"
 touch "$MARK"; sleep 1
@@ -401,10 +412,10 @@ log "перезапускаю демон ($NEWTAG)"
 ok=0; i=0; max=$((SETTLE / 2))
 while [ "$i" -lt "$max" ]; do
   sleep 2; i=$((i + 1))
-  if ! pidof rtk >/dev/null 2>&1; then log "демон не работает"; break; fi
+  if ! daemon_alive; then log "демон не работает"; break; fi
   if [ -n "$READY" ] && [ -f "$READY" ] && [ "$READY" -nt "$MARK" ]; then log "бот подключился к Telegram"; ok=1; break; fi
 done
-if [ "$ok" = 0 ] && [ "$i" -ge "$max" ] && pidof rtk >/dev/null 2>&1; then
+if [ "$ok" = 0 ] && [ "$i" -ge "$max" ] && daemon_alive; then
   log "демон работает, но бот не подключился за ${SETTLE} с (возможно, нет связи с Telegram) — оставляю новую версию"
   ok=1
 fi

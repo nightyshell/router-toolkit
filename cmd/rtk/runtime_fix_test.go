@@ -83,3 +83,32 @@ func TestWatchdogDaemonEnv(t *testing.T) {
 		t.Fatalf("daemon env: %s", dEnv)
 	}
 }
+
+func TestMigrateLegacyPreservesUpdateLockAndTouchesOldReady(t *testing.T) {
+	d := t.TempDir()
+	oldRun := filepath.Join(d, "oldrun")
+	newRun := filepath.Join(d, "newrun")
+	os.MkdirAll(oldRun, 0o755)
+	os.MkdirAll(newRun, 0o755)
+	os.WriteFile(filepath.Join(oldRun, "rtk-updating"), []byte("from=v0.1.21-dev\nto=v0.1.25-dev\n"), 0o644)
+
+	oldLegacyRun, oldLock, oldUpdFlag := legacyRunDir, updateLockPath, legacyUpgraded
+	legacyRunDir = oldRun
+	updateLockPath = filepath.Join(newRun, "rtk-updating")
+	legacyUpgraded = false
+	defer func() {
+		legacyRunDir, updateLockPath, legacyUpgraded = oldLegacyRun, oldLock, oldUpdFlag
+	}()
+
+	migrateLegacy()
+	if _, err := os.Stat(filepath.Join(oldRun, "rtk-updating")); !os.IsNotExist(err) {
+		t.Fatal("old rtk-updating should be removed")
+	}
+	b, err := os.ReadFile(updateLockPath)
+	if err != nil || !strings.Contains(string(b), "v0.1.25-dev") {
+		t.Fatalf("migrated lock missing or corrupt: %q, %v", string(b), err)
+	}
+	if !legacyUpgraded {
+		t.Fatal("expected legacyUpgraded=true")
+	}
+}

@@ -189,3 +189,25 @@ func TestEditOrSendWhenEditFails(t *testing.T) {
 		t.Fatalf("новое сообщение не отправлено: %v", s.Form)
 	}
 }
+
+func TestUpdatePauseAutoExpires(t *testing.T) {
+	oldMax := updPauseMax
+	updPauseMax = 40 * time.Millisecond
+	defer func() { updPauseMax = oldMax }()
+
+	ended := 0
+	b := &Bot{Hooks: Hooks{EndUpdate: func() { ended++ }}}
+	if !b.beginUpdate(1, 2, "v0.1.25-dev") {
+		t.Fatal("beginUpdate failed")
+	}
+	if !b.updating() {
+		t.Fatal("expected updating=true immediately")
+	}
+	time.Sleep(60 * time.Millisecond)
+	if b.updating() {
+		t.Fatal("expected update pause to auto-expire")
+	}
+	if ended != 1 {
+		t.Fatalf("expected EndUpdate called once, got %d", ended)
+	}
+}

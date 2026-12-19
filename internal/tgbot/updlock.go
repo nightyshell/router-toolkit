@@ -2,29 +2,48 @@ package tgbot
 
 // Пауза бота на время самообновления rtk (v0.1.21): с момента запуска обновления до перезапуска демона
 // команды, кнопки и ввод текста не выполняются — пользователь получает короткое «⏳ Идёт обновление rtk…».
+// Пауза автоматически снимается через updPauseMax (5 мин), чтобы бот никогда не зависал в ней навсегда.
 
 import (
 	"context"
 	"log"
 	"sync/atomic"
 	"time"
+
+	"github.com/nightyshell/router-toolkit/internal/rlog"
 )
 
 const updatingText = "⏳ Идёт обновление rtk, подожди полминуты"
 
+var updPauseMax = 5 * time.Minute // переопределяется в тестах
+
 type updPause struct {
-	on       atomic.Bool
-	lastNote atomic.Int64 // unix-время последнего сообщения «идёт обновление» в ответ на текст
+	on        atomic.Bool
+	startedAt atomic.Int64 // unix-наносекунды включения паузы
+	lastNote  atomic.Int64 // unix-время последнего сообщения «идёт обновление» в ответ на текст
 }
 
-func (b *Bot) updating() bool { return b.upd.on.Load() }
+func (b *Bot) updating() bool {
+	if !b.upd.on.Load() {
+		return false
+	}
+	if st := b.upd.startedAt.Load(); st > 0 && time.Since(time.Unix(0, st)) >= updPauseMax {
+		// Предохранитель: перезапуск не произошёл за 5 минут — снимаем паузу автоматически.
+		b.endUpdate()
+		rlog.PersistEvent("обновление: пауза бота истекла (%v) — снята автоматически", updPauseMax)
+		return false
+	}
+	return true
+}
 
 // beginUpdate включает паузу. false — обновление уже идёт (повторный запуск запрещён).
 func (b *Bot) beginUpdate(chat, msg int64, tag string) bool {
 	if !b.upd.on.CompareAndSwap(false, true) {
 		return false
 	}
+	b.upd.startedAt.Store(time.Now().UnixNano())
 	if b.Hooks.BeginUpdate != nil && !b.Hooks.BeginUpdate(chat, msg, tag) {
+		b.upd.startedAt.Store(0)
 		b.upd.on.Store(false)
 		return false
 	}
@@ -36,6 +55,7 @@ func (b *Bot) endUpdate() {
 	if b.Hooks.EndUpdate != nil {
 		b.Hooks.EndUpdate()
 	}
+	b.upd.startedAt.Store(0)
 	b.upd.on.Store(false)
 }
 

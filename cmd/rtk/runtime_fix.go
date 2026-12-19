@@ -64,9 +64,10 @@ func applyWatchdogBudget() {
 
 // Старые пути (≤ 0.1.21): на части моделей /opt/var/run — UBIFS-флеш, а не tmpfs.
 var (
-	legacyRunDir = "/opt/var/run"
-	legacyLog    = "/opt/var/log/rtk.log"
-	legacyKeep   = 40 // сколько важных строк старого журнала перенести в rtk-events.log
+	legacyRunDir   = "/opt/var/run"
+	legacyLog      = "/opt/var/log/rtk.log"
+	legacyKeep     = 40 // сколько важных строк старого журнала перенести в rtk-events.log
+	legacyUpgraded bool // true, если перенесли rtk-updating со старого пути (≤ 0.1.21)
 )
 
 // legacyRunFiles — только файлы rtk, ничего чужого.
@@ -94,7 +95,21 @@ func migrateLegacy() {
 	var removed []string
 	for _, n := range legacyRunFiles {
 		p := filepath.Join(legacyRunDir, n)
-		if fi, err := os.Lstat(p); err == nil && fi.Mode().IsRegular() && os.Remove(p) == nil {
+		fi, err := os.Lstat(p)
+		if err != nil || !fi.Mode().IsRegular() {
+			continue
+		}
+		// Блокировку обновления переносим в runDir (не удаляем впустую), чтобы пришёл отчёт «rtk обновлён».
+		if n == "rtk-updating" {
+			if data, err := os.ReadFile(p); err == nil {
+				if _, exists := os.Stat(updateLockPath); os.IsNotExist(exists) {
+					_ = os.MkdirAll(filepath.Dir(updateLockPath), 0o755)
+					_ = os.WriteFile(updateLockPath, data, 0o644)
+					legacyUpgraded = true
+				}
+			}
+		}
+		if os.Remove(p) == nil {
 			removed = append(removed, n)
 		}
 	}

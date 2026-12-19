@@ -16,12 +16,31 @@ func readyFile(env *core.Env) string {
 	return env.Cfg.Str("state.ready_file", filepath.Join(runDir, "rtk-bot.ready"))
 }
 
+var selfUpdateMark = "/opt/tmp/rtk-selfupdate.mark"
+
 func writeReady(env *core.Env, route string) {
 	p := readyFile(env)
 	_ = os.MkdirAll(filepath.Dir(p), 0o755)
 	if err := os.WriteFile(p, []byte(route+"\n"), 0o644); err != nil {
 		log.Printf("ready-файл %s: %v", p, err)
 	}
+	// Совместимость со скриптом перезапуска от ≤ 0.1.21: если обновление идёт со старой версии,
+	// один раз отмечаем старый ready-файл, чтобы скрипт не ждал 120 с впустую, и убираем его потом.
+	oldReady := filepath.Join(legacyRunDir, "rtk-bot.ready")
+	if oldReady != p && (legacyUpgraded || fileExists(selfUpdateMark)) {
+		if _ = os.MkdirAll(filepath.Dir(oldReady), 0o755); os.WriteFile(oldReady, []byte(route+"\n"), 0o644) == nil {
+			legacyUpgraded = false
+			go func(path string) {
+				time.Sleep(15 * time.Second)
+				_ = os.Remove(path)
+			}(oldReady)
+		}
+	}
+}
+
+func fileExists(p string) bool {
+	_, err := os.Stat(p)
+	return err == nil
 }
 
 // readReady: маршрут и признак «отметка свежее since» (since нулевое — любая).
