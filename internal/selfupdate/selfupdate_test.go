@@ -157,7 +157,7 @@ func TestRestartScriptRollback(t *testing.T) {
 	os.WriteFile(init, []byte("#!/bin/sh\nrm -f "+state+"\nif grep -q OLD "+bin+"; then touch "+state+"; fi\n"), 0o755)
 	fakeBin := filepath.Join(dir, "bin")
 	os.MkdirAll(fakeBin, 0o755)
-	os.WriteFile(filepath.Join(fakeBin, "pidof"), []byte("#!/bin/sh\n[ -f "+state+" ]\n"), 0o755)
+	os.WriteFile(filepath.Join(fakeBin, "ps"), []byte("#!/bin/sh\necho \"1235 root 1239m S /opt/bin/rtk watchdog\"\n[ -f "+state+" ] && echo \"1234 root 1240m S rtk daemon\"\nexit 0\n"), 0o755)
 	sp := filepath.Join(dir, "s.sh")
 	os.WriteFile(sp, []byte(script), 0o755)
 	res := filepath.Join(dir, "res")
