@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -37,6 +38,7 @@ type App struct {
 	NeedsComponent string   // требуемый компонент прошивки KeeneticOS
 	Paths          []string // пути относительно корня (без ведущего /), переносимые на USB
 	InitNames      []string // имена скриптов в /opt/etc/init.d/ (без префикса Sxx)
+	PreLink        []string // каталоги, которые можно заранее сделать симлинками на USB (установщик пишет сквозь них)
 	Unverified     string   // что не проверено на реальном роутере
 }
 
@@ -54,6 +56,7 @@ var Catalog = []App{
 		Heavy:          true,
 		NeedsComponent: "Модули ядра подсистемы Netfilter",
 		Paths:          []string{"opt/zapret2", "opt/etc/zapret2"},
+		PreLink:        []string{"opt/zapret2"},
 		InitNames:      []string{"zapret2", "z2k"},
 		Unverified:     "интерактивность z2k.sh при запуске без терминала и список файлов для переноса на USB",
 	},
@@ -381,13 +384,210 @@ exit 0
 	return os.WriteFile(filepath.Join(fsDir, "050-rtk-usb-apps.sh"), []byte(fsHook), 0o755)
 }
 
-// RunOp — запуск команды с жёстким таймаутом (подменяется в тестах).
+// RunOp — запуск команды с жёстким таймаутом (подменяется в тестах). Вывод идёт во временный файл в /tmp
+// (ОЗУ), а не в канал: установщики запускают демоны (S99…restart, nfqws2), которые наследуют stdout/stderr.
+// С каналом cmd.Run ждал бы EOF, пока живы эти демоны, — то есть вечно. С файлом ждём только сам процесс.
+// Новые строки файла пересылаются в out и в отчёт о ходе (ReporterOf).
 var RunOp = func(ctx context.Context, timeout time.Duration, out io.Writer, name string, args ...string) error {
 	cctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
+	f, err := os.CreateTemp("", "rtk-op-*.log")
+	if err != nil {
+		return err
+	}
+	path := f.Name()
+	defer os.Remove(path)
+	defer f.Close()
 	cmd := exec.CommandContext(cctx, name, args...)
-	cmd.Stdout, cmd.Stderr = out, out
-	return cmd.Run()
+	cmd.Stdout, cmd.Stderr = f, f
+	cmd.WaitDelay = 5 * time.Second
+	rep := ReporterOf(ctx)
+	tail := newTailer(path, out, rep)
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	done := make(chan struct{})
+	go func() {
+		t := time.NewTicker(tailEvery)
+		defer t.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-t.C:
+				tail.poll()
+			}
+		}
+	}()
+	err = cmd.Wait()
+	close(done)
+	tail.poll()
+	tail.flush()
+	if cctx.Err() == context.DeadlineExceeded {
+		return fmt.Errorf("%s: не завершилось за %v", filepath.Base(name), timeout)
+	}
+	return err
+}
+
+var tailEvery = 300 * time.Millisecond
+
+// tailer дочитывает файл вывода и отдаёт полные строки в out и в отчёт (последняя непустая строка).
+type tailer struct {
+	path    string
+	off     int64
+	partial []byte
+	out     io.Writer
+	rep     Reporter
+}
+
+func newTailer(path string, out io.Writer, rep Reporter) *tailer {
+	return &tailer{path: path, out: out, rep: rep}
+}
+
+func (t *tailer) poll() {
+	f, err := os.Open(t.path)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	if _, err := f.Seek(t.off, io.SeekStart); err != nil {
+		return
+	}
+	buf := make([]byte, 32<<10)
+	for {
+		n, err := f.Read(buf)
+		if n > 0 {
+			t.off += int64(n)
+			t.feed(buf[:n])
+		}
+		if err != nil || n == 0 {
+			return
+		}
+	}
+}
+
+func (t *tailer) feed(b []byte) {
+	t.partial = append(t.partial, b...)
+	for {
+		i := strings.IndexAny(string(t.partial), "\n\r")
+		if i < 0 {
+			if len(t.partial) > 4096 { // очень длинная строка без перевода — не копим бесконечно
+				t.line(string(t.partial))
+				t.partial = t.partial[:0]
+			}
+			return
+		}
+		t.line(string(t.partial[:i]))
+		t.partial = t.partial[i+1:]
+	}
+}
+
+func (t *tailer) flush() {
+	if len(t.partial) > 0 {
+		t.line(string(t.partial))
+		t.partial = nil
+	}
+}
+
+func (t *tailer) line(l string) {
+	if t.out != nil {
+		io.WriteString(t.out, l+"\n")
+	}
+	if l = strings.TrimSpace(stripANSI(l)); l != "" && t.rep != nil {
+		t.rep("", l)
+	}
+}
+
+func stripANSI(s string) string {
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		if s[i] == 0x1b {
+			for i++; i < len(s) && !(s[i] >= '@' && s[i] <= '~' && s[i] != '['); i++ {
+			}
+			continue
+		}
+		b.WriteByte(s[i])
+	}
+	return b.String()
+}
+
+// Reporter — отчёт о ходе: stage — этап (пусто — без смены), line — последняя строка вывода (пусто — без смены).
+type Reporter func(stage, line string)
+
+type repKey struct{}
+
+// WithReporter прикрепляет отчёт о ходе к контексту.
+func WithReporter(ctx context.Context, r Reporter) context.Context {
+	return context.WithValue(ctx, repKey{}, r)
+}
+
+// ReporterOf — отчёт из контекста (никогда не nil).
+func ReporterOf(ctx context.Context) Reporter {
+	if r, ok := ctx.Value(repKey{}).(Reporter); ok && r != nil {
+		return r
+	}
+	return func(string, string) {}
+}
+
+// step печатает шаг и сообщает этап.
+func step(ctx context.Context, out io.Writer, format string, a ...any) {
+	s := fmt.Sprintf(format, a...)
+	fmt.Fprintln(out, "▶ "+s)
+	ReporterOf(ctx)(s, "")
+}
+
+// Одна операция с приложениями за раз: повторное нажатие не запускает вторую установку.
+var (
+	opMu  sync.Mutex
+	opCur string
+)
+
+// Busy — какая операция идёт сейчас ("" — никакая).
+func Busy() string {
+	opMu.Lock()
+	defer opMu.Unlock()
+	return opCur
+}
+
+// Begin занимает слот операции what; занято — ошибка с названием текущей.
+func Begin(what string) (func(), error) {
+	opMu.Lock()
+	defer opMu.Unlock()
+	if opCur != "" {
+		return nil, fmt.Errorf("уже выполняется: %s — дождитесь окончания", opCur)
+	}
+	opCur = what
+	return func() {
+		opMu.Lock()
+		opCur = ""
+		opMu.Unlock()
+	}, nil
+}
+
+// PreLinkToUSB до установки создаёт каталоги приложения на USB (<usb>/rtk-apps/<id>/<rel>) и симлинки на
+// них в /opt — чтобы установщик сразу писал на USB, а не заполнял встроенную память. Существующие пути не
+// трогает (их перенесёт RelocateToUSB после установки). Возвращает число созданных симлинков.
+func PreLinkToUSB(root, usbMount, appID string, rels []string) (int, error) {
+	n := 0
+	for _, rel := range rels {
+		rel = strings.TrimPrefix(rel, "/")
+		src := filepath.Join(root, rel)
+		if _, err := os.Lstat(src); err == nil {
+			continue
+		}
+		dst := filepath.Join(usbMount, "rtk-apps", appID, rel)
+		if err := os.MkdirAll(dst, 0o755); err != nil {
+			return n, err
+		}
+		if err := os.MkdirAll(filepath.Dir(src), 0o755); err != nil {
+			return n, err
+		}
+		if err := os.Symlink(dst, src); err != nil {
+			return n, err
+		}
+		n++
+	}
+	return n, nil
 }
 
 // Install устанавливает приложение a; если usbMount != "" — переносит файлы на USB и ставит хук загрузки.
@@ -396,24 +596,31 @@ func Install(ctx context.Context, root string, a App, usbMount, repoArch string,
 		return fmt.Errorf("репозиторий: %w", err)
 	}
 	if a.RepoScript != "" {
-		fmt.Fprintf(out, "▶ добавляю репозиторий %s\n", a.RepoScript)
+		step(ctx, out, "добавляю репозиторий %s", a.RepoScript)
 		if err := RunOp(ctx, 2*time.Minute, out, "/bin/sh", "-c", "wget -qO- "+shellQuote(a.RepoScript)+" | sh"); err != nil {
 			return fmt.Errorf("добавление репозитория: %w", err)
 		}
 	}
-	fmt.Fprintln(out, "▶ opkg update")
+	step(ctx, out, "opkg update")
 	if err := RunOp(ctx, 3*time.Minute, out, "opkg", "update"); err != nil {
 		return fmt.Errorf("opkg update: %w", err)
 	}
 	if len(a.Deps) > 0 {
-		fmt.Fprintf(out, "▶ зависимости: %s\n", strings.Join(a.Deps, " "))
+		step(ctx, out, "зависимости: %s", strings.Join(a.Deps, " "))
 		if err := RunOp(ctx, 5*time.Minute, out, "opkg", append([]string{"install"}, a.Deps...)...); err != nil {
 			return fmt.Errorf("установка зависимостей: %w", err)
 		}
 	}
 	switch {
 	case a.InstallScript != "":
-		fmt.Fprintf(out, "▶ скрипт установки %s\n", a.InstallScript)
+		if usbMount != "" && len(a.PreLink) > 0 {
+			if n, err := PreLinkToUSB(root, usbMount, a.ID, a.PreLink); err != nil {
+				fmt.Fprintf(out, "⚠️ не удалось подготовить каталоги на USB: %v\n", err)
+			} else if n > 0 {
+				fmt.Fprintf(out, "▶ каталоги приложения заранее перенаправлены на USB (%s): %d\n", usbMount, n)
+			}
+		}
+		step(ctx, out, "скрипт установки %s", a.InstallScript)
 		if err := RunOp(ctx, 8*time.Minute, out, "/bin/sh", "-c", "curl -fsSL "+shellQuote(a.InstallScript)+" | sh"); err != nil {
 			return fmt.Errorf("скрипт установки %s: %w", a.ID, err)
 		}
@@ -422,7 +629,7 @@ func Install(ctx context.Context, root string, a App, usbMount, repoArch string,
 		var lastErr error
 		installed := false
 		for _, p := range pkgs {
-			fmt.Fprintf(out, "▶ opkg install %s\n", p)
+			step(ctx, out, "opkg install %s", p)
 			if err := RunOp(ctx, 5*time.Minute, out, "opkg", "install", p); err == nil {
 				installed = true
 				break
@@ -438,6 +645,7 @@ func Install(ctx context.Context, root string, a App, usbMount, repoArch string,
 	}
 
 	if usbMount != "" {
+		step(ctx, out, "проверка размещения на USB")
 		moved, err := RelocateToUSB(root, usbMount, a.ID, a.Paths)
 		if err != nil {
 			return err

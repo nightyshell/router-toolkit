@@ -7,8 +7,10 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nightyshell/router-toolkit/internal/appcat"
@@ -130,24 +132,165 @@ func cmdAppCatalog(ctx context.Context, env *core.Env, a []string) error {
 		targetUSB = usbMount
 	}
 
+	var title string
 	switch act {
 	case "install":
 		ok, err := env.UI.Confirm(ctx, "Установить "+app.Name+"?", app.ID)
 		if err != nil || !ok {
 			return core.ErrCancelled
 		}
-		rlog.PersistEvent("apps install: %s (usb=%q)", app.ID, targetUSB)
-		return appcat.Install(ctx, "/", app, targetUSB, repoArch, env.Out)
+		title = "⬇️ Установка " + app.Name
 	case "update":
-		rlog.PersistEvent("apps update: %s", app.ID)
-		return appcat.Update(ctx, "/", app, targetUSB, repoArch, env.Out)
+		title = "🔄 Обновление " + app.Name
 	case "uninstall":
 		ok, err := env.UI.Confirm(ctx, "Остановить и удалить "+app.Name+"?", app.ID)
 		if err != nil || !ok {
 			return core.ErrCancelled
 		}
-		rlog.PersistEvent("apps uninstall: %s", app.ID)
-		return appcat.Uninstall(ctx, "/", app, usbMount, env.Out)
+		title = "🗑 Удаление " + app.Name
+	default:
+		return nil
 	}
-	return nil
+	release, err := appcat.Begin(title)
+	if err != nil {
+		return err
+	}
+	defer release()
+	pctx, stop := appProgress(ctx, env.Progress, title)
+	switch act {
+	case "install":
+		rlog.PersistEvent("apps install: %s (usb=%q)", app.ID, targetUSB)
+		err = appcat.Install(pctx, "/", app, targetUSB, repoArch, env.Out)
+	case "update":
+		rlog.PersistEvent("apps update: %s", app.ID)
+		err = appcat.Update(pctx, "/", app, targetUSB, repoArch, env.Out)
+	case "uninstall":
+		rlog.PersistEvent("apps uninstall: %s", app.ID)
+		err = appcat.Uninstall(pctx, "/", app, usbMount, env.Out)
+	}
+	elapsed := stop() // до итога: поздний тик не затрёт результат
+	rlog.PersistEvent("apps %s: %s — %s за %s", act, app.ID, map[bool]string{true: "готово", false: fmt.Sprint(err)}[err == nil], elapsed.Round(time.Second))
+	fmt.Fprint(env.Out, appResult(app, act, err == nil, elapsed))
+	return err
+}
+
+// appResult — итог: где лежит приложение, сколько места осталось, какие службы работают.
+func appResult(app appcat.App, act string, ok bool, elapsed time.Duration) string {
+	var b strings.Builder
+	b.WriteString("\n")
+	if ok {
+		fmt.Fprintf(&b, "✅ Готово за %d с.\n", int(elapsed.Seconds()))
+	} else {
+		fmt.Fprintf(&b, "❌ Не удалось (%d с).\n", int(elapsed.Seconds()))
+	}
+	if act != "uninstall" {
+		for _, rel := range app.Paths {
+			p := "/" + rel
+			if t, err := os.Readlink(p); err == nil {
+				fmt.Fprintf(&b, "📍 %s → %s (USB)\n", p, t)
+			} else if _, err := os.Stat(p); err == nil {
+				fmt.Fprintf(&b, "📍 %s (встроенная память)\n", p)
+			}
+		}
+	}
+	if ms, err := storage.Mounts(); err == nil {
+		if u, ok := storage.OptUsage(ms); ok {
+			fmt.Fprintf(&b, "💾 Свободно в /opt: %s\n", storage.Human(u.Avail))
+		}
+	}
+	if usb := findUSBDir("APPS", "RTK", "RTKUTIL", "DATA"); usb != "" {
+		fmt.Fprintf(&b, "💾 Свободно на USB (%s): %s\n", usb, storage.Human(backup.FreeBytes(usb)))
+	}
+	if act != "uninstall" {
+		var run []string
+		for _, n := range app.InitNames {
+			ss, _ := filepath.Glob("/opt/etc/init.d/S*" + n + "*")
+			for _, s := range ss {
+				run = append(run, filepath.Base(s))
+			}
+		}
+		if len(run) > 0 {
+			fmt.Fprintf(&b, "⚙️ Службы: %s\n", strings.Join(dedupStr(run), ", "))
+		}
+	}
+	return b.String()
+}
+
+func dedupStr(s []string) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, x := range s {
+		if !seen[x] {
+			seen[x] = true
+			out = append(out, x)
+		}
+	}
+	return out
+}
+
+var appTick = 2 * time.Second
+
+// appProgressText — экран хода операции с приложением.
+func appProgressText(title, stage, line string, elapsed time.Duration) string {
+	var b strings.Builder
+	b.WriteString("⏳ " + title + "\n")
+	if stage != "" {
+		b.WriteString("Этап: " + stage + "\n")
+	}
+	if line != "" {
+		r := []rune(line)
+		if len(r) > 160 {
+			line = string(r[:160]) + "…"
+		}
+		b.WriteString("› " + line + "\n")
+	}
+	fmt.Fprintf(&b, "⏱ Прошло: %d с", int(elapsed.Seconds()))
+	return b.String()
+}
+
+// appProgress — сразу показывает экран с названием, затем каждые appTick перерисовывает последнее состояние
+// (этап + последняя строка вывода + время), даже если вывода нет. stop() останавливает тикер и ждёт его.
+func appProgress(ctx context.Context, show func(string), title string) (context.Context, func() time.Duration) {
+	start := time.Now()
+	if show == nil {
+		return ctx, func() time.Duration { return time.Since(start) }
+	}
+	var mu sync.Mutex
+	stage, line := "Подготовка…", ""
+	draw := func() {
+		mu.Lock()
+		t := appProgressText(title, stage, line, time.Since(start))
+		mu.Unlock()
+		show(t)
+	}
+	draw()
+	quit, done := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		tk := time.NewTicker(appTick)
+		defer tk.Stop()
+		for {
+			select {
+			case <-quit:
+				return
+			case <-tk.C:
+				draw()
+			}
+		}
+	}()
+	rep := func(s, l string) {
+		mu.Lock()
+		if s != "" {
+			stage, line = s, ""
+		}
+		if l != "" {
+			line = l
+		}
+		mu.Unlock()
+	}
+	var once sync.Once
+	return appcat.WithReporter(ctx, rep), func() time.Duration {
+		once.Do(func() { close(quit); <-done })
+		return time.Since(start)
+	}
 }
