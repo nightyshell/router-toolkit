@@ -3,6 +3,7 @@
 package textx
 
 import (
+	"html"
 	"regexp"
 	"strings"
 	"unicode"
@@ -167,3 +168,26 @@ func CopyTextSafe(s string) string {
 	}
 	return s
 }
+
+var pathRe = regexp.MustCompile(`(^|[\s(«"'=:\[,])(/[A-Za-z0-9_.][^\s«»"'()<>\[\],;]*)`)
+
+// HTMLPaths экранирует простой текст для parse_mode=HTML и оборачивает пути Unix (/opt, /tmp/mnt/…, /dev/sda1)
+// в <code>: иначе Telegram делает из «/opt» синюю команду бота, а нажатие на неё — ошибка.
+func HTMLPaths(plain string) string {
+	var b strings.Builder
+	last := 0
+	for _, m := range pathRe.FindAllStringSubmatchIndex(plain, -1) {
+		s, e := m[4], m[5]
+		for e > s+1 && strings.ContainsRune(".:!?…", rune(plain[e-1])) {
+			e--
+		}
+		b.WriteString(html.EscapeString(plain[last:s]))
+		b.WriteString("<code>" + html.EscapeString(plain[s:e]) + "</code>")
+		last = e
+	}
+	b.WriteString(html.EscapeString(plain[last:]))
+	return b.String()
+}
+
+// HasPath — в простом тексте есть путь, который Telegram сделал бы командой.
+func HasPath(plain string) bool { return pathRe.MatchString(plain) }

@@ -17,7 +17,8 @@ func storageBot(t *testing.T, m *mockTG, owner bool, acts *[]string) *Bot {
 	b.Hooks.StorageView = func(_ context.Context, path string) (string, [][][2]string) {
 		return menu.Breadcrumb(menu.Storage) + "\n\nэкран[" + path + "]", [][][2]string{{{"⏏️ Отключить", "sa:um:sdb1"}}}
 	}
-	b.Hooks.StorageAct = func(_ context.Context, act string, out io.Writer) (string, error) {
+	b.Hooks.StorageAct = func(_ context.Context, act string, out io.Writer, prog func(ActProgress)) (string, error) {
+		prog(ActProgress{Title: "t", Stage: "x"})
 		*acts = append(*acts, act)
 		io.WriteString(out, "⏏️ sdb1 отключён <ok>")
 		if act == "um:sdc1" {

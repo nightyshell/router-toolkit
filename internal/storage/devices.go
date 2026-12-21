@@ -40,6 +40,7 @@ type DiskView struct {
 	Name, Dev        string // sda, /dev/sda
 	Model, Vendor    string
 	Transport        string // usb | ""
+	USB              string // "USB 2.0" | "USB 3.0" | "" (по скорости порта)
 	Size             uint64
 	Removable        bool
 	Parts            []PartView
@@ -108,6 +109,7 @@ func buildInventory(disks []Disk, ms []Mount, swaps map[string]bool, optDev stri
 		dv.Vendor = strings.TrimSpace(readStr(base + "/device/vendor"))
 		if l, err := filepath.EvalSymlinks(base); err == nil && strings.Contains(l, "/usb") {
 			dv.Transport = "usb"
+			dv.USB = USBVersion(usbSpeed(d.Name))
 		}
 		for _, pn := range d.Parts {
 			m := partNameRe.FindStringSubmatch(pn)
@@ -295,4 +297,9 @@ func FSName(fs string) string {
 		return "NTFS"
 	}
 	return fs
+}
+
+// USBVersion — «USB 2.0» по скорости порта в Мбит/с ("" — неизвестно).
+func USBVersion(mbit string) string {
+	return map[string]string{"1.5": "USB 1.0", "12": "USB 1.1", "480": "USB 2.0", "5000": "USB 3.0", "10000": "USB 3.1", "20000": "USB 3.2"}[mbit]
 }

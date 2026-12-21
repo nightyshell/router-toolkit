@@ -180,7 +180,18 @@ type Hooks struct {
 	// "d:sda" — карточка диска, "p:sda1" — раздел и т.д. (данные кнопок «sv:<path>» и «sa:<действие>» ≤ 64 байт).
 	// StorageAct выполняет действие (только владелец) и возвращает экран, на который вернуться.
 	StorageView func(ctx context.Context, path string) (html string, rows [][][2]string)
-	StorageAct  func(ctx context.Context, act string, out io.Writer) (back string, err error)
+	// prog — ход действия (можно звать часто: бот сам ограничивает правки сообщения).
+	StorageAct func(ctx context.Context, act string, out io.Writer, prog func(ActProgress)) (back string, err error)
+}
+
+// ActProgress — ход долгого действия для живого экрана: Title — что делаем, этап Step/Steps (0 — без номера),
+// Done/Total байт (Total == 0 — без процента), Rate — байт/с.
+type ActProgress struct {
+	Title       string
+	Step, Steps int
+	Stage       string
+	Done, Total uint64
+	Rate        float64
 }
 
 // DDNSProfile — профиль DDNS для экрана управления (без логина и пароля).

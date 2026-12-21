@@ -1,18 +1,14 @@
 package storage
 
 import (
-	"bytes"
-	"crypto/rand"
-	"crypto/sha256"
+	"context"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
 	"syscall"
-	"time"
 )
 
 // Severity находки.
@@ -214,54 +210,7 @@ type RWTestResult struct {
 // (/proc/sys/vm/drop_caches, root) и читает обратно со сверкой SHA-256.
 // Не заменяет f3 (проверку поддельного объёма), но ловит сбои чтения/записи.
 func RWTest(dir string, mb int) RWTestResult {
-	r := RWTestResult{MB: mb}
-	path := filepath.Join(dir, ".rtk-rwtest.bin")
-	defer os.Remove(path)
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0600)
-	if err != nil {
-		r.Err = err.Error()
-		return r
-	}
-	chunk := make([]byte, 1<<20)
-	h := sha256.New()
-	start := time.Now()
-	for i := 0; i < mb; i++ {
-		rand.Read(chunk)
-		h.Write(chunk)
-		if _, err := f.Write(chunk); err != nil {
-			f.Close()
-			r.Err = "запись: " + err.Error()
-			return r
-		}
-	}
-	if err := f.Sync(); err != nil {
-		f.Close()
-		r.Err = "fsync: " + err.Error()
-		return r
-	}
-	f.Close()
-	r.WriteMBs = float64(mb) / time.Since(start).Seconds()
-	want := h.Sum(nil)
-	os.WriteFile("/proc/sys/vm/drop_caches", []byte("1"), 0) // best effort
-	start = time.Now()
-	rf, err := os.Open(path)
-	if err != nil {
-		r.Err = err.Error()
-		return r
-	}
-	h2 := sha256.New()
-	if _, err := io.Copy(h2, rf); err != nil {
-		rf.Close()
-		r.Err = "чтение: " + err.Error()
-		return r
-	}
-	rf.Close()
-	r.ReadMBs = float64(mb) / time.Since(start).Seconds()
-	r.OK = bytes.Equal(want, h2.Sum(nil))
-	if !r.OK {
-		r.Err = "прочитанные данные не совпали с записанными — флешка повреждает данные"
-	}
-	return r
+	return RWTestWithProgress(context.Background(), dir, mb, nil)
 }
 
 func (r RWTestResult) String() string {

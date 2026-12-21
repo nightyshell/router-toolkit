@@ -3,6 +3,7 @@
 package main
 
 import (
+	"regexp"
 	"strings"
 	"testing"
 
@@ -30,7 +31,7 @@ func testInv() []storage.DiskView {
 		{Name: "sda", Dev: "/dev/sda", Model: "Stick", Size: 8 << 30, HostsOpt: true, Parts: []storage.PartView{
 			{Dev: "/dev/sda1", Name: "sda1", Num: 1, Label: "APPS", FS: "ext4", Size: 1 << 30, Mount: &opt, IsOpt: true, Use: storage.UseApps},
 			{Dev: "/dev/sda2", Name: "sda2", Num: 2, Label: "SWAP", FS: "swap", Size: 256 << 20, Swap: true, Use: storage.UseSwap}}},
-		{Name: "sdb", Dev: "/dev/sdb", Vendor: "Acme", Model: "SSD", Transport: "usb", Size: 32e9, Parts: []storage.PartView{
+		{Name: "sdb", Dev: "/dev/sdb", Vendor: "Acme", Model: "SSD", Transport: "usb", USB: "USB 3.0", Size: 32e9, Parts: []storage.PartView{
 			{Dev: "/dev/sdb1", Name: "sdb1", Num: 1, Label: "DATA", FS: "ext4", Size: 20 << 30, Mount: &data, Use: storage.UseData},
 			{Dev: "/dev/sdb2", Name: "sdb2", Num: 2, Label: "BACKUP", FS: "ext4", Size: 2 << 30, Use: storage.UseBackup}}},
 	}
@@ -49,13 +50,13 @@ func flat(rows [][][2]string) string {
 func TestStorageOverviewAndEmpty(t *testing.T) {
 	fakeStorage(t, testInv())
 	h, rows := storageView("")
-	for _, w := range []string{"⚙️ Управление › 💾 Накопители и USB\n\n", "🧩 <b>Entware (/opt)</b>: занято 60.0 MiB из 66.0 MiB · свободно 6.0 MiB", "⚠️ Мало места",
-		"💽 <b>sda · Stick · 8.0 GiB</b> — 2 раздела\n   🧩 Entware · 📦 Приложения · ⚡ Swap", "💽 <b>sdb · Acme SSD · 29.8 GiB</b> — 2 раздела\n   📂 Данные · 🛡 Бэкапы"} {
+	for _, w := range []string{"⚙️ Управление › 💾 Накопители и USB\n\n", "🧩 <b>Встроенное хранилище (Entware)</b>: занято 60.0 MiB из 66.0 MiB · свободно 6.0 MiB", "⚠️ Мало места",
+		"💽 <b>sda · Stick · 8.0 GiB</b> — 2 раздела\n   🧩 Entware · 📦 Приложения · ⚡ Swap", "💽 <b>sdb · Acme SSD · 29.8 GiB</b> — 2 раздела · USB 3.0\n   📂 Данные · 🛡 Бэкапы"} {
 		if !strings.Contains(h, w) {
 			t.Fatalf("нет %q:\n%s", w, h)
 		}
 	}
-	if f := flat(rows); !strings.Contains(f, "💽 sda · 8.0 GiB=sv:d:sda") || !strings.Contains(f, "📊 Место на /opt=c:storage_space") ||
+	if f := flat(rows); !strings.Contains(f, "💽 sda · 8.0 GiB=sv:d:sda") || !strings.Contains(f, "📊 Место в хранилище=c:storage_space") ||
 		!strings.Contains(f, "🛡 Бэкапы=c:backup_list") || !strings.HasSuffix(f, "◀️ Назад=m:⚙️ Управление | 🏠 Меню=nm:") {
 		t.Fatalf("кнопки: %s", f)
 	}
@@ -74,7 +75,7 @@ func TestStorageDiskAndPartitionGuards(t *testing.T) {
 	h, rows := storageView("d:sda")
 	f := flat(rows)
 	if !strings.Contains(h, "🧩 На диске работает Entware") || strings.Contains(f, "sv:w:") || strings.Contains(f, "sv:ej:") ||
-		!strings.Contains(f, "sv:dg:sda") || !strings.Contains(h, "здесь Entware (/opt) — защищён") || !strings.Contains(h, "⚡ swap включён") {
+		!strings.Contains(f, "sv:dg:sda") || !strings.Contains(h, "здесь Entware — защищён") || !strings.Contains(h, "⚡ swap включён") {
 		t.Fatalf("диск с /opt: %s\n%s", h, f)
 	}
 	_, rows = storageView("p:sda1")
@@ -153,5 +154,46 @@ func TestStorageCallbackLimit(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+var (
+	tagRe  = regexp.MustCompile(`(?s)<code>.*?</code>|<pre>.*?</pre>|<[^>]+>`)
+	bareRe = regexp.MustCompile(`(^|[^\p{L}\p{N}/:.])/[A-Za-z]`)
+)
+
+// bareCommand — путь вне <code>, который Telegram показал бы синей командой («/opt»).
+func bareCommand(h string) string {
+	return bareRe.FindString(tagRe.ReplaceAllString(h, ""))
+}
+
+func TestStorageNoBarePaths(t *testing.T) {
+	fakeStorage(t, testInv())
+	stInspect = func() []*storage.PartInfo {
+		return []*storage.PartInfo{{Dev: "/dev/sdb1", Disk: "sdb", USBSpeed: "5000", Findings: []storage.Finding{{Severity: storage.Warn, Text: "файл /opt/etc/x и /tmp/mnt/DATA"}}}}
+	}
+	paths := []string{"", "d:sda", "d:sdb", "p:sda1", "p:sda2", "p:sdb1", "p:sdb2", "pf:sdb2", "pl:sdb2:e4", "pl:sdb2:ex", "pc:sdb2:e4:DATA",
+		"rl:sdb1", "w:sdb", "wp:sdb:abd", "wc:sdb:asd", "dg:sdb", "ej:sdb", "ej:sda", "d:sdz"}
+	for _, p := range paths {
+		h, _ := storageView(p)
+		if m := bareCommand(h); m != "" {
+			t.Fatalf("%s: голый путь %q в\n%s", p, m, h)
+		}
+	}
+	if bareCommand("Entware (/opt): x") == "" || bareCommand("<code>/opt</code> 4.2 МБ/с, 1.0 / 16.0") != "" {
+		t.Fatal("проверка путей")
+	}
+	fakeUSB := func(dev string) string { return optName(storage.FSUsage{Dev: dev}) }
+	if fakeUSB("/dev/ubi0_0") != "Встроенное хранилище (Entware)" || fakeUSB("/dev/sda1") != "Хранилище Entware (USB)" {
+		t.Fatal("название хранилища")
+	}
+	if h, _ := storageView(""); !strings.Contains(h, "— 2 раздела · USB 3.0") {
+		t.Fatal(h)
+	}
+	if h, _ := storageView("d:sdb"); !strings.Contains(h, "<code>/dev/sdb</code> · USB 3.0") {
+		t.Fatal(h)
+	}
+	if stActTitle("rw:sdb1") != "⚡ Тест скорости sdb1 (16 МБ)" || stActTitle("w:sdb:abd") != "🛠 Разметка sdb" {
+		t.Fatal("заголовки действий")
 	}
 }

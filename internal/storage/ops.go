@@ -91,6 +91,7 @@ func Unmount(ctx context.Context, part string, out io.Writer) error {
 	if err := protectErr(p); err != nil {
 		return err
 	}
+	stage(ctx, 1, 1, "Сброс буферов (sync) и отключение "+p.Name+"…")
 	return release(ctx, p, out)
 }
 
@@ -155,6 +156,7 @@ func MountPart(ctx context.Context, part string, out io.Writer) (string, error) 
 	if err := mkdirAll(dir, 0o755); err != nil {
 		return "", err
 	}
+	stage(ctx, 1, 1, "Подключение "+p.Name+"…")
 	if err := sysMount(p.Dev, dir, fs); err != nil {
 		if errors.Is(err, syscall.ENODEV) {
 			return "", fmt.Errorf("ядро роутера не поддерживает %s — подключите в веб-интерфейсе или переформатируйте в ext4", fs)
@@ -177,6 +179,7 @@ func Swap(ctx context.Context, part string, on bool, out io.Writer) error {
 	if on == p.Swap {
 		return nil
 	}
+	stage(ctx, 1, 1, map[bool]string{true: "Включение swap…", false: "Выключение swap (выгрузка в память)…"}[on])
 	if on {
 		if err := sysSwapon(p.Dev); err != nil {
 			return fmt.Errorf("swapon %s: %v", p.Dev, err)
@@ -241,9 +244,11 @@ func FormatPart(ctx context.Context, part, f, label string, out io.Writer) error
 	if d.HostsOpt {
 		return fmt.Errorf("на диске %s работает Entware (/opt) — форматировать его разделы нельзя", d.Name)
 	}
+	stage(ctx, 1, 3, "Проверка программ ("+strings.Join(FormatTools(f), ", ")+")…")
 	if err := ensureBins(ctx, out, FormatTools(f)...); err != nil {
 		return err
 	}
+	stage(ctx, 2, 3, "Отключение "+p.Name+"…")
 	if err := release(ctx, p, out); err != nil {
 		return fmt.Errorf("%w. Раздел не тронут", err)
 	}
@@ -251,6 +256,7 @@ func FormatPart(ctx context.Context, part, f, label string, out io.Writer) error
 		return fmt.Errorf("%s снова занят или изменился — раздел не тронут", p.Name)
 	}
 	a := FormatArgs(p.Dev, f, label)
+	stage(ctx, 3, 3, "Форматирование "+fmtName(f)+"…")
 	fmt.Fprintf(out, "▶ %s\n", strings.Join(a, " "))
 	if err := runCmd(ctx, out, a[0], a[1:]...); err != nil {
 		return fmt.Errorf("%s: %v", a[0], err)
@@ -319,6 +325,7 @@ func CheckFS(ctx context.Context, part string, out io.Writer) error {
 	if err := ensureBins(ctx, out, "e2fsck"); err != nil {
 		return err
 	}
+	stage(ctx, 1, 1, "Проверка ФС (e2fsck -n)…")
 	err = runCmd(ctx, out, "e2fsck", "-n", "-f", p.Dev)
 	var ee *exec.ExitError
 	if errors.As(err, &ee) && ee.ExitCode() == 4 {
@@ -349,12 +356,15 @@ func Eject(ctx context.Context, disk string, out io.Writer) error {
 	if d.System {
 		return fmt.Errorf("%s используется системой — извлекать нельзя", disk)
 	}
+	stage(ctx, 1, 3, "Отключение разделов…")
 	for _, p := range d.Parts {
 		if err := release(ctx, p, out); err != nil {
 			return err
 		}
 	}
+	stage(ctx, 2, 3, "Сброс буферов (sync)…")
 	sysSync()
+	stage(ctx, 3, 3, "Отключение устройства…")
 	if err := writeFile(filepath.Join(sysBlock, disk, "device/delete"), []byte("1"), 0o200); err != nil {
 		fmt.Fprintf(out, "ℹ️ Разделы отключены; отключить устройство в ядре не удалось (%v) — можно вынимать.\n", err)
 		return nil

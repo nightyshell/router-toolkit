@@ -506,6 +506,12 @@ func (b *Bot) showResult(ctx context.Context, chat, msg int64, text, back string
 func (b *Bot) showResultO(ctx context.Context, chat, msg int64, text, back string, o resOpt) {
 	st := b.state(chat)
 	pages := textx.Paginate(strings.TrimRight(text, "\n"), pageRunes, pageLines)
+	if !o.HTML && textx.HasPath(text) { // пути — в <code>, чтобы Telegram не делал из «/opt» команду
+		for i := range pages {
+			pages[i] = textx.HTMLPaths(pages[i])
+		}
+		o.HTML = true
+	}
 	if len(pages) == 1 {
 		rows := append([][]button{}, o.Extra...)
 		row := []button{}

@@ -14,6 +14,7 @@ import (
 	"github.com/nightyshell/router-toolkit/internal/menu"
 	"github.com/nightyshell/router-toolkit/internal/rlog"
 	"github.com/nightyshell/router-toolkit/internal/storage"
+	"github.com/nightyshell/router-toolkit/internal/textx"
 	"github.com/nightyshell/router-toolkit/internal/tgbot"
 )
 
@@ -33,7 +34,7 @@ var (
 
 func fillStorageHooks(h *tgbot.Hooks) {
 	h.StorageView = func(ctx context.Context, path string) (string, [][][2]string) { return storageView(path) }
-	h.StorageAct = storageAct
+	h.StorageAct = storageActProg
 }
 
 type btn = [2]string
@@ -151,7 +152,7 @@ func stOverview() (string, [][][2]string) {
 	var sb strings.Builder
 	sb.WriteString(stCrumb() + "\n\n")
 	if u, ok := stOpt(); ok {
-		fmt.Fprintf(&sb, "🧩 <b>Entware (/opt)</b>: занято %s из %s · свободно %s", storage.Human(u.Used), storage.Human(u.Total), storage.Human(u.Avail))
+		fmt.Fprintf(&sb, "🧩 <b>%s</b>: занято %s из %s · свободно %s", optName(u), storage.Human(u.Used), storage.Human(u.Total), storage.Human(u.Avail))
 		if storage.LowSpace(u) {
 			sb.WriteString("\n⚠️ Мало места — перенесите приложения и бэкапы на USB-накопитель.")
 		}
@@ -169,6 +170,9 @@ func stOverview() (string, [][][2]string) {
 	for _, d := range inv {
 		n := len(d.Parts)
 		fmt.Fprintf(&sb, "\n💽 <b>%s</b> — %d %s", html.EscapeString(d.Title()), n, plural(n, "раздел", "раздела", "разделов"))
+		if d.USB != "" {
+			sb.WriteString(" · " + d.USB)
+		}
 		if n == 0 {
 			sb.WriteString(" (не размечен)")
 		}
@@ -179,7 +183,7 @@ func stOverview() (string, [][][2]string) {
 		rows = append(rows, []btn{{"💽 " + d.Name + " · " + storage.Human(d.Size), "sv:d:" + d.Name}})
 	}
 	rows = append(rows,
-		[]btn{{"📊 Место на /opt", "c:storage_space"}, {"🛡 Бэкапы", "c:backup_list"}},
+		[]btn{{"📊 Место в хранилище", "c:storage_space"}, {"🛡 Бэкапы", "c:backup_list"}},
 		[]btn{{"📂 Сервисы на USB", "c:storage_services"}, {"🔄 Обновить", "sv:"}},
 		stBackRow)
 	return strings.TrimRight(sb.String(), "\n"), rows
@@ -203,7 +207,7 @@ func stPartLine(p storage.PartView) string {
 		b.WriteString("\n   ⏏️ не подключён")
 	}
 	if p.IsOpt {
-		b.WriteString(" · 🧩 здесь Entware (/opt) — защищён")
+		b.WriteString(" · 🧩 здесь Entware — защищён")
 	} else if p.System {
 		b.WriteString(" · 🔒 системный")
 	}
@@ -218,7 +222,9 @@ func stDisk(d storage.DiskView) (string, [][][2]string) {
 	sb.WriteString(stCrumb(stDiskCrumb(d)) + "\n\n")
 	fmt.Fprintf(&sb, "💽 <b>%s</b>", html.EscapeString(d.Title()))
 	info := []string{"<code>" + d.Dev + "</code>"}
-	if d.Transport != "" {
+	if d.USB != "" {
+		info = append(info, d.USB)
+	} else if d.Transport != "" {
 		info = append(info, strings.ToUpper(d.Transport))
 	}
 	if d.Removable {
@@ -461,12 +467,14 @@ func stDiag(d storage.DiskView) (string, [][][2]string) {
 		if p.Disk != d.Name {
 			continue
 		}
-		fmt.Fprintf(&sb, "\n<b>%s</b> · %s", p.Dev, storage.Human(p.SizeBytes))
-		if p.USBSpeed != "" {
+		fmt.Fprintf(&sb, "\n<code>%s</code> · %s", p.Dev, storage.Human(p.SizeBytes))
+		if v := storage.USBVersion(p.USBSpeed); v != "" {
+			fmt.Fprintf(&sb, " · %s (%s Мбит/с)", v, html.EscapeString(p.USBSpeed))
+		} else if p.USBSpeed != "" {
 			fmt.Fprintf(&sb, " · USB %s Мбит/с", html.EscapeString(p.USBSpeed))
 		}
 		for _, f := range p.Findings {
-			sb.WriteString("\n" + f.Severity.Icon() + " " + html.EscapeString(f.Text))
+			sb.WriteString("\n" + f.Severity.Icon() + " " + textx.HTMLPaths(f.Text))
 		}
 		sb.WriteString("\n")
 		if p.Mount != nil && !p.IsOpt {
@@ -479,10 +487,10 @@ func stDiag(d storage.DiskView) (string, [][][2]string) {
 		sb.WriteString("\n✅ Ошибок USB и ФС с момента загрузки нет.")
 	}
 	for _, f := range km {
-		sb.WriteString("\n" + f.Severity.Icon() + " " + html.EscapeString(f.Text))
+		sb.WriteString("\n" + f.Severity.Icon() + " " + textx.HTMLPaths(f.Text))
 	}
 	for _, a := range storage.Advice(km) {
-		sb.WriteString("\n💡 " + html.EscapeString(a))
+		sb.WriteString("\n💡 " + textx.HTMLPaths(a))
 	}
 	rows = append(rows, []btn{{"🧰 Мастер: исправить флешку", "c:storage_doctor"}}, stToDisk(d.Name))
 	return strings.TrimRight(sb.String(), "\n"), rows
@@ -491,7 +499,7 @@ func stDiag(d storage.DiskView) (string, [][][2]string) {
 func stEjectConfirm(d storage.DiskView) (string, [][][2]string) {
 	t := stCrumb(stDiskCrumb(d), "⏏️ Извлечь") + "\n\n"
 	if d.Protected() {
-		return t + "🔒 На этом диске работает Entware (/opt) или система — извлекать нельзя.", [][][2]string{stToDisk(d.Name)}
+		return t + "🔒 На этом диске работает Entware или система — извлекать нельзя.", [][][2]string{stToDisk(d.Name)}
 	}
 	t += "Безопасно извлечь <b>" + html.EscapeString(d.Title()) + "</b>?\nЗапишу кеш на диск, выключу swap, отключу разделы и отключу устройство — после этого его можно вынимать."
 	return t, [][][2]string{{{"⏏️ Извлечь", "sa:ej:" + d.Name}}, {{"✖️ Отмена", "sv:d:" + d.Name}}}
@@ -523,7 +531,7 @@ func storageAct(ctx context.Context, act string, out io.Writer) (string, error) 
 		if !p.Mounted() || p.Protected() {
 			return "d:" + d.Name, fmt.Errorf("тест скорости — только на подключённом разделе без Entware")
 		}
-		fmt.Fprintln(out, storage.RWTest(p.Mount.Dir, 16))
+		fmt.Fprintln(out, storage.RWTestWithProgress(ctx, p.Mount.Dir, stRWMB, storage.ProgressOf(ctx)))
 		return back, nil
 	case "f":
 		if len(f) != 4 {
@@ -566,4 +574,51 @@ func storageAct(ctx context.Context, act string, out io.Writer) (string, error) 
 		return "d:" + arg, storage.PrepareWithOptions(ctx, arg, o, false, out)
 	}
 	return "", fmt.Errorf("неизвестное действие %q", f[0])
+}
+
+// stActTitle — заголовок живого экрана действия.
+func stActTitle(act string) string {
+	f := strings.Split(act, ":")
+	if len(f) < 2 {
+		return "Выполняю"
+	}
+	a := f[1]
+	switch f[0] {
+	case "um":
+		return "⏏️ Отключение " + a
+	case "mt":
+		return "📁 Подключение " + a
+	case "s1":
+		return "⚡ Включение swap " + a
+	case "s0":
+		return "⚡ Выключение swap " + a
+	case "fk":
+		return "🔍 Проверка ФС " + a
+	case "rw":
+		return fmt.Sprintf("⚡ Тест скорости %s (%d МБ)", a, stRWMB)
+	case "f":
+		return "🧹 Форматирование " + a
+	case "rl":
+		return "🏷 Смена метки " + a
+	case "ej":
+		return "⏏️ Извлечение " + a
+	case "w":
+		return "🛠 Разметка " + a
+	}
+	return "Выполняю"
+}
+
+const stRWMB = 16
+
+// storageActProg — storageAct с живым ходом: этапы модуля storage → экран бота.
+func storageActProg(ctx context.Context, act string, out io.Writer, prog func(tgbot.ActProgress)) (string, error) {
+	title := stActTitle(act)
+	if prog == nil {
+		prog = func(tgbot.ActProgress) {}
+	}
+	prog(tgbot.ActProgress{Title: title})
+	ctx = storage.WithProgress(ctx, func(p storage.Progress) {
+		prog(tgbot.ActProgress{Title: title, Step: p.Step, Steps: p.Steps, Stage: p.Stage, Done: p.Done, Total: p.Total, Rate: p.Rate})
+	})
+	return storageAct(ctx, act, out)
 }

@@ -84,3 +84,19 @@ func TestCleanCLI(t *testing.T) {
 		t.Fatalf("%q", got)
 	}
 }
+
+func TestHTMLPaths(t *testing.T) {
+	for in, want := range map[string]string{
+		"Entware (/opt): /dev/ubi0_0 (ubifs)": "Entware (<code>/opt</code>): <code>/dev/ubi0_0</code> (ubifs)",
+		"см. /tmp/mnt/DATA.":                  "см. <code>/tmp/mnt/DATA</code>.",
+		"a <b> & https://x.example/opt 4/5":   "a &lt;b&gt; &amp; https://x.example/opt 4/5",
+		"МБ/с apps/ backup/":                  "МБ/с apps/ backup/",
+	} {
+		if g := HTMLPaths(in); g != want {
+			t.Fatalf("%q → %q, want %q", in, g, want)
+		}
+	}
+	if !HasPath("x /opt") || HasPath("МБ/с") {
+		t.Fatal("HasPath")
+	}
+}

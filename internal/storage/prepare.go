@@ -426,6 +426,8 @@ func PrepareWithOptions(ctx context.Context, disk string, opts PlanOptions, dry 
 	if miss := MissingTools(plan...); len(miss) > 0 {
 		return fmt.Errorf("нет программ: %s — сначала установите их (rtk pkg ensure %s). Диск не тронут", strings.Join(miss, ", "), strings.Join(miss, " "))
 	}
+	total := len(steps) + 1
+	stage(ctx, 1, total, "Отключение разделов…")
 	parts := append([]string{"/dev/" + d.Name}, prefixParts(d)...)
 	for _, pd := range parts {
 		if !IsMounted(pd) && pd == "/dev/"+d.Name {
@@ -445,7 +447,8 @@ func PrepareWithOptions(ctx context.Context, disk string, opts PlanOptions, dry 
 	if _, err := DiskGuard(disk); err != nil {
 		return err
 	}
-	for _, s := range steps {
+	for i, s := range steps {
+		stage(ctx, i+2, total, stepName(s))
 		fmt.Fprintf(out, "▶ %s\n", strings.Join(s, " "))
 		cmd := exec.CommandContext(ctx, s[0], s[1:]...)
 		cmd.Stdout, cmd.Stderr = out, out
@@ -466,3 +469,27 @@ func prefixParts(d Disk) []string {
 }
 
 func mustMounts() []Mount { ms, _ := Mounts(); return ms }
+
+// stepName — этап мастера по-русски.
+func stepName(s []string) string {
+	last := s[len(s)-1]
+	switch {
+	case s[0] == "parted" && len(s) > 3 && s[3] == "mklabel":
+		return "Создание таблицы разделов (GPT)…"
+	case s[0] == "parted":
+		for i, x := range s {
+			if x == "mkpart" && i+1 < len(s) {
+				return "Создание раздела " + s[i+1] + "…"
+			}
+		}
+	case s[0] == "blockdev":
+		return "Перечитывание таблицы разделов…"
+	case s[0] == "mkswap":
+		return "Создание swap на " + strings.TrimPrefix(last, "/dev/") + "…"
+	case s[0] == "mkfs.exfat":
+		return "Форматирование exFAT " + strings.TrimPrefix(last, "/dev/") + "…"
+	case s[0] == "mkfs.ext4":
+		return "Форматирование ext4 " + strings.TrimPrefix(last, "/dev/") + "…"
+	}
+	return s[0] + "…"
+}

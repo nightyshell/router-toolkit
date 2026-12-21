@@ -20,14 +20,14 @@ func cmdStorageSpace(ctx context.Context, env *core.Env, _ []string) error {
 	ms, _ := storage.Mounts()
 	opt, ok := storage.OptUsage(ms)
 	if ok {
-		fmt.Fprintf(env.Out, "📦 Entware (/opt): %s (%s)\n", opt.Dev, opt.FS)
+		fmt.Fprintf(env.Out, "📦 %s: %s (%s)\n", optName(opt), opt.Dev, opt.FS)
 		fmt.Fprintf(env.Out, "   Занято: %s · Свободно: %s из %s\n",
 			storage.Human(opt.Used), storage.Human(opt.Avail), storage.Human(opt.Total))
 		if storage.LowSpace(opt) {
 			fmt.Fprintln(env.Out, "   ⚠️ Мало свободного места (< 10 % или < 8 МиБ) — рекомендуется USB-накопитель.")
 		}
 	} else {
-		fmt.Fprintln(env.Out, "📦 Раздел /opt не найден в /proc/mounts.")
+		fmt.Fprintln(env.Out, "📦 Хранилище Entware не найдено (нет /opt в /proc/mounts).")
 	}
 
 	if exe, err := os.Executable(); err == nil {
@@ -56,7 +56,7 @@ func cmdStorageSpace(ctx context.Context, env *core.Env, _ []string) error {
 			continue
 		}
 		anyApp = true
-		where := "/opt"
+		where := "хранилище Entware"
 		if a.OnUSB {
 			where = "USB"
 		}
@@ -229,4 +229,12 @@ func installedKeeneticComponents() []string {
 		return out
 	}
 	return nil
+}
+
+// optName — «Встроенное хранилище (Entware)» или «Хранилище Entware (USB)», как в веб-интерфейсе Keenetic.
+func optName(u storage.FSUsage) string {
+	if strings.HasPrefix(u.Dev, "/dev/sd") {
+		return "Хранилище Entware (USB)"
+	}
+	return "Встроенное хранилище (Entware)"
 }
