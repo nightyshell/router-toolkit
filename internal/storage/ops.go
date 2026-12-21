@@ -198,6 +198,7 @@ func Swap(ctx context.Context, part string, on bool, out io.Writer) error {
 const (
 	FmtExt4  = "e4"
 	FmtExfat = "ex"
+	FmtNTFS  = "nt"
 	FmtSwap  = "sw"
 )
 
@@ -208,6 +209,8 @@ func FormatTools(f string) []string {
 	switch f {
 	case FmtExfat:
 		return []string{"mkfs.exfat"}
+	case FmtNTFS:
+		return []string{"mkntfs"}
 	case FmtSwap:
 		return []string{"mkswap"}
 	}
@@ -219,6 +222,8 @@ func FormatArgs(dev, f, label string) []string {
 	switch f {
 	case FmtExfat:
 		return []string{"mkfs.exfat", "-L", label, dev}
+	case FmtNTFS:
+		return NTFSArgs(dev, label)
 	case FmtSwap:
 		return []string{"mkswap", "-L", label, dev}
 	}
@@ -228,7 +233,7 @@ func FormatArgs(dev, f, label string) []string {
 
 // FormatPart — стереть и отформатировать ОДИН раздел. Отказ: /opt, система, весь диск с Entware.
 func FormatPart(ctx context.Context, part, f, label string, out io.Writer) error {
-	if f != FmtExt4 && f != FmtExfat && f != FmtSwap {
+	if f != FmtExt4 && f != FmtExfat && f != FmtSwap && f != FmtNTFS {
 		return fmt.Errorf("неизвестный формат %q", f)
 	}
 	if !labelRe.MatchString(label) {
@@ -379,3 +384,6 @@ func orDash(s string) string {
 	}
 	return s
 }
+
+// NTFSArgs — быстрое форматирование NTFS (mkntfs из Entware-пакета ntfs-3g-utils).
+func NTFSArgs(dev, label string) []string { return []string{"mkntfs", "-Q", "-F", "-L", label, dev} }

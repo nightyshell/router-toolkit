@@ -86,9 +86,26 @@ func storageView(path string) (string, [][][2]string) {
 		case "ej":
 			return stEjectConfirm(d)
 		case "w":
-			return stWizard(d)
+			return stCtor(d, "r", nil)
 		}
 		return stDisk(d)
+	case "wz", "wk", "wf", "wl":
+		f := strings.Split(arg, ":")
+		d, ok := stFindDisk(f[0])
+		if !ok {
+			return stGone("Диск " + f[0])
+		}
+		switch kind {
+		case "wl":
+			return stWizard(d)
+		case "wk", "wf":
+			return stCtorConfirm(d, kind == "wf")
+		}
+		op := ""
+		if len(f) > 1 {
+			op = f[1]
+		}
+		return stCtor(d, op, f[2:])
 	case "wp", "wc":
 		dn, preset, _ := strings.Cut(arg, ":")
 		d, ok := stFindDisk(dn)
@@ -383,14 +400,15 @@ func stPart(d storage.DiskView, p storage.PartView) (string, [][][2]string) {
 
 func stFormatPick(d storage.DiskView, p storage.PartView) (string, [][][2]string) {
 	t := stCrumb(stDiskCrumb(d), "🗂 "+p.Name, "🧹 Формат") + "\n\nВ какую файловую систему отформатировать <b>" + p.Name + "</b> (" + storage.Human(p.Size) + ")?" +
-		"\n\n• <b>ext4</b> — для приложений, бэкапов и данных роутера\n• <b>exFAT</b> — файлы для ПК (Windows/macOS), без прав и симлинков\n• <b>swap</b> — подкачка (изнашивает флешку)"
-	return t, [][][2]string{{{"ext4", "sv:pl:" + p.Name + ":" + storage.FmtExt4}, {"exFAT", "sv:pl:" + p.Name + ":" + storage.FmtExfat}, {"swap", "sv:pl:" + p.Name + ":" + storage.FmtSwap}},
+		"\n\n• <b>ext4</b> — для приложений, бэкапов и данных роутера\n• <b>exFAT</b> — файлы для ПК (Windows/macOS), без прав и симлинков\n• <b>NTFS</b> — внешний диск для Windows (журнал), сильнее грузит CPU\n• <b>swap</b> — подкачка (изнашивает флешку)"
+	return t, [][][2]string{{{"ext4", "sv:pl:" + p.Name + ":" + storage.FmtExt4}, {"exFAT", "sv:pl:" + p.Name + ":" + storage.FmtExfat}, {"NTFS", "sv:pl:" + p.Name + ":" + storage.FmtNTFS}, {"swap", "sv:pl:" + p.Name + ":" + storage.FmtSwap}},
 		{{"◀️ Назад", "sv:p:" + p.Name}, {"🏠 Меню", "nm:"}}}
 }
 
 var stLabels = map[string][]string{
 	storage.FmtExt4:  {"APPS", "BACKUP", "DATA", "RTK"},
 	storage.FmtExfat: {"SHARE", "DATA"},
+	storage.FmtNTFS:  {"SHARE", "DATA"},
 	storage.FmtSwap:  {"SWAP"},
 }
 
@@ -416,7 +434,7 @@ func stFormatConfirm(d storage.DiskView, p storage.PartView, f, label string) (s
 		return sb.String(), [][][2]string{stToDisk(d.Name)}
 	}
 	fmt.Fprintf(&sb, "⚠️ <b>Все данные на %s будут стёрты!</b>\n\n%s (%s, сейчас %s) → <b>%s</b>, метка <b>%s</b>",
-		p.Name, p.Name, storage.Human(p.Size), html.EscapeString(storage.FSName(p.FS)), map[string]string{storage.FmtExt4: "ext4", storage.FmtExfat: "exFAT", storage.FmtSwap: "swap"}[f], html.EscapeString(label))
+		p.Name, p.Name, storage.Human(p.Size), html.EscapeString(storage.FSName(p.FS)), map[string]string{storage.FmtExt4: "ext4", storage.FmtExfat: "exFAT", storage.FmtNTFS: "NTFS", storage.FmtSwap: "swap"}[f], html.EscapeString(label))
 	if p.Mounted() || p.Swap {
 		sb.WriteString("\nПеред форматированием раздел будет отключён.")
 	}
@@ -528,7 +546,7 @@ func stWizardPreview(d storage.DiskView, preset string, final bool) (string, [][
 	if !final {
 		sb.WriteString("\n\n⚠️ Все данные на " + d.Name + " будут стёрты.")
 		return sb.String(), [][][2]string{{{"➡️ Продолжить", "sv:wc:" + d.Name + ":" + preset}},
-			{{"◀️ Другая схема", "sv:w:" + d.Name}, {"✖️ Отмена", "sv:d:" + d.Name}}}
+			{{"◀️ Другая схема", "sv:wl:" + d.Name}, {"✖️ Отмена", "sv:d:" + d.Name}}}
 	}
 	sb.WriteString("\n\n🧨 <b>Последнее подтверждение: стереть ВЕСЬ диск " + d.Name + " и разметить?</b>")
 	return sb.String(), [][][2]string{{{"🧨 Стереть " + d.Name + " и разметить", "sa:w:" + d.Name + ":" + preset}},
@@ -637,6 +655,32 @@ func storageAct(ctx context.Context, act string, out io.Writer) (string, error) 
 			return "d:" + arg, err
 		}
 		return "", nil
+	case "wd":
+		d, ok := stFindDisk(arg)
+		if !ok {
+			return "", fmt.Errorf("диск %s не найден", arg)
+		}
+		dr := stDraftGet(d, false)
+		plan := dr.Plan()
+		if len(plan) == 0 {
+			return "w:" + arg, fmt.Errorf("таблица разделов не подходит для диска")
+		}
+		if _, err := storage.DiskGuard(arg); err != nil {
+			return "d:" + arg, err
+		}
+		if miss := stMissing(plan...); len(miss) > 0 {
+			if err := deps.EnsureBins(ctx, out, miss...); err != nil {
+				return "d:" + arg, fmt.Errorf("%v. Диск не тронут", err)
+			}
+		}
+		rlog.PersistEvent("storage: разметка /dev/%s конструктором (%d разделов)", arg, len(plan))
+		o := stPlanOpts(d, "")
+		o.Custom = plan
+		err := storage.PrepareWithOptions(ctx, arg, o, false, out)
+		if err == nil {
+			stDraftDrop(arg)
+		}
+		return "d:" + arg, err
 	case "w":
 		if len(f) != 3 {
 			return "d:" + arg, fmt.Errorf("неверные данные кнопки")
@@ -690,6 +734,8 @@ func stActTitle(act string) string {
 		return "🏷 Смена метки " + a
 	case "ej":
 		return "⏏️ Извлечение " + a
+	case "wd":
+		return "🛠 Разметка " + a + " (конструктор)"
 	case "w":
 		return "🛠 Разметка " + a
 	}

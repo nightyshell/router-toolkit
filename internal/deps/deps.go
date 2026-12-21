@@ -26,7 +26,7 @@ var BinPkg = map[string]string{
 	"blockdev": "blockdev", "wipefs": "wipefs", "sfdisk": "sfdisk",
 	"mkswap": "swap-utils", "swapon": "swap-utils", "swapoff": "swap-utils", "swaplabel": "swap-utils",
 	"mount": "mount-utils", "umount": "mount-utils", "findmnt": "mount-utils",
-	"mkfs.exfat": "exfat-mkfs", "fsck.exfat": "exfat-fsck",
+	"mkfs.exfat": "exfat-mkfs", "mkntfs": "ntfs-3g-utils", "mkfs.ntfs": "ntfs-3g-utils", "fsck.exfat": "exfat-fsck",
 	"fuser":     "psmisc",
 	"mkfs.ext4": "e2fsprogs", "mkfs.ext3": "e2fsprogs", "mke2fs": "e2fsprogs",
 	"e2fsck": "e2fsprogs",

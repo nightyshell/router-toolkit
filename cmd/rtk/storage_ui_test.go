@@ -118,7 +118,7 @@ func TestStorageDiskAndPartitionGuards(t *testing.T) {
 
 func TestStorageWizardPreview(t *testing.T) {
 	fakeStorage(t, testInv())
-	h, rows := storageView("w:sdb")
+	h, rows := storageView("wl:sdb")
 	if !strings.Contains(flat(rows), "sv:wp:sdb:asd") || !strings.Contains(h, "диск не изменится до подтверждения") {
 		t.Fatalf("мастер: %s", flat(rows))
 	}

@@ -57,7 +57,7 @@ type PartPlan struct {
 	Num       int
 	Role      string
 	Label     string
-	FS        string // "ext4" | "exfat" | "linux-swap"
+	FS        string // "ext4" | "exfat" | "ntfs" | "linux-swap"
 	Journal   bool   // для ext4: с журналом (APPS, BACKUP, RTK) или без (DATA, SHARE)
 	StartMiB  uint64 // выровнено по 4 МиБ
 	EndMiB    uint64 // 0 — до конца диска, иначе выровнено по 4 МиБ
@@ -69,17 +69,18 @@ type PartPlan struct {
 // PlanOptions — параметры мастера разметки.
 type PlanOptions struct {
 	DiskBytes    uint64
-	OptUsedBytes uint64 // занято в /opt — для расчёта BACKUP = max(512 МиБ, 3 × optUsed)
-	RAMMiB       int    // MemTotal роутера (0 — неизвестно); SWAP разрешён только при RAMMiB > 0 && RAMMiB <= 256
-	SinglePart   bool   // пользователь выбрал один раздел RTK
-	AppsMiB      uint64 // ручной размер APPS (0 — авто)
-	BackupMiB    uint64 // ручной размер BACKUP (0 — авто)
-	WantShare    bool   // добавить раздел USER/SHARE на больших дисках (> 4 ГБ)
-	ShareFS      string // "ext4" (по умолчанию) или "exfat" (если нужна читаемость на Windows)
-	ShareMiB     uint64 // ручной размер SHARE (0 — половина остатка)
-	WantSwap     bool   // добавить раздел SWAP (только при RAM ≤ 256 МБ)
-	SwapMiB      uint64 // 256..512 МиБ (0 → 256)
-	Preset       string // готовая схема (PresetAppsData…); "" — правило по размеру диска
+	OptUsedBytes uint64     // занято в /opt — для расчёта BACKUP = max(512 МиБ, 3 × optUsed)
+	RAMMiB       int        // MemTotal роутера (0 — неизвестно); SWAP разрешён только при RAMMiB > 0 && RAMMiB <= 256
+	SinglePart   bool       // пользователь выбрал один раздел RTK
+	AppsMiB      uint64     // ручной размер APPS (0 — авто)
+	BackupMiB    uint64     // ручной размер BACKUP (0 — авто)
+	WantShare    bool       // добавить раздел USER/SHARE на больших дисках (> 4 ГБ)
+	ShareFS      string     // "ext4" (по умолчанию) или "exfat" (если нужна читаемость на Windows)
+	ShareMiB     uint64     // ручной размер SHARE (0 — половина остатка)
+	WantSwap     bool       // добавить раздел SWAP (только при RAM ≤ 256 МБ)
+	SwapMiB      uint64     // 256..512 МиБ (0 → 256)
+	Preset       string     // готовая схема (PresetAppsData…); "" — правило по размеру диска
+	Custom       []PartPlan // таблица из конструктора (Draft.Plan); перепроверяется под размер диска
 }
 
 const (
@@ -122,6 +123,9 @@ func Plan(o PlanOptions) []PartPlan {
 		return nil
 	}
 
+	if len(o.Custom) > 0 {
+		return customPlan(o.Custom, end)
+	}
 	if o.Preset != "" {
 		return presetPlan(o, end)
 	}
@@ -350,6 +354,10 @@ func MissingTools(plan ...PartPlan) []string {
 			need = append(need, "mkfs.exfat")
 			seen["mkfs.exfat"] = true
 		}
+		if p.FS == "ntfs" && !seen["mkntfs"] {
+			need = append(need, "mkntfs")
+			seen["mkntfs"] = true
+		}
 		if p.FS == "linux-swap" && !seen["mkswap"] {
 			need = append(need, "mkswap")
 			seen["mkswap"] = true
@@ -377,8 +385,8 @@ func PrepareSteps(disk string, plan []PartPlan, _ bool) [][]string {
 		}
 		partFS := "ext4"
 		switch p.FS {
-		case "exfat":
-			partFS = "ntfs" // GPT Microsoft Basic Data
+		case "exfat", "ntfs":
+			partFS = "ntfs" // GPT Microsoft Basic Data (0700, msftdata)
 		case "linux-swap":
 			partFS = "linux-swap"
 		}
@@ -390,6 +398,8 @@ func PrepareSteps(disk string, plan []PartPlan, _ bool) [][]string {
 		switch p.FS {
 		case "exfat":
 			steps = append(steps, []string{"mkfs.exfat", "-L", p.Label, partDev})
+		case "ntfs":
+			steps = append(steps, NTFSArgs(partDev, p.Label))
 		case "linux-swap":
 			steps = append(steps, []string{"mkswap", "-L", p.Label, partDev})
 		default:
