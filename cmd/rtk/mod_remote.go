@@ -189,6 +189,9 @@ func cmdOpen(ctx context.Context, env *core.Env, a []string) error {
 	acc.target = target
 	acc.screen = env.Screen
 	if env.Screen != nil {
+		if rs, ok := env.Screen.(interface{ Bind(string) }); ok {
+			rs.Bind(accessRoute(app.ID)) // дальше экран доступа правит окно, только пока он там открыт
+		}
 		acc.chat, acc.msg = env.Screen.Ref()
 	}
 	saveAccesses()

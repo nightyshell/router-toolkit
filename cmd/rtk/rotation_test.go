@@ -10,18 +10,17 @@ import (
 )
 
 type silentRec struct {
-	mu    sync.Mutex
-	chats []int64
-	texts []string
-	btns  [][][][2]string
-	html  []bool
+	mu     sync.Mutex
+	chats  []int64
+	texts  []string
+	keys   []string
+	routes []string
 }
 
-func (s *silentRec) send(chat int64, t string, b [][][2]string, h bool) error {
+func (s *silentRec) send(chat int64, key, route, t string) {
 	s.mu.Lock()
-	s.chats, s.texts, s.btns, s.html = append(s.chats, chat), append(s.texts, t), append(s.btns, b), append(s.html, h)
+	s.chats, s.texts, s.keys, s.routes = append(s.chats, chat), append(s.texts, t), append(s.keys, key), append(s.routes, route)
 	s.mu.Unlock()
-	return nil
 }
 
 func (s *silentRec) count() int { s.mu.Lock(); defer s.mu.Unlock(); return len(s.texts) }
@@ -31,18 +30,18 @@ func withRot(t *testing.T) *silentRec {
 	rec := &silentRec{}
 	oldW, oldG := rotWindow, rotGrace
 	rotWindow, rotGrace = 30*time.Millisecond, time.Hour
-	setSilentSender(rec.send)
-	t.Cleanup(func() { rotWindow, rotGrace = oldW, oldG; setSilentSender(nil) })
+	setNoticeSender(rec.send, nil)
+	t.Cleanup(func() { rotWindow, rotGrace = oldW, oldG; setNoticeSender(nil, nil) })
 	return rec
 }
 
 func up(name, u string) linkView { return linkView{Name: name, URL: u, State: linkUp} }
 
-func TestAccessRotationOneSilentMessage(t *testing.T) {
+func TestAccessRotationOneNotice(t *testing.T) {
 	rec := withRot(t)
 	var cur []linkView
 	tr := newRotTracker(func() {
-		sendSilent("доступ", 42, rotHTML("Веб <интерфейс>", cur, directView{}), nil, true)
+		postNotice(42, "rot:access:web", accessRoute("web"), rotHTML("Веб <интерфейс>", cur, directView{}))
 	})
 	defer tr.Stop()
 
@@ -62,13 +61,10 @@ func TestAccessRotationOneSilentMessage(t *testing.T) {
 		t.Fatalf("want 1 silent message, got %d: %v", rec.count(), rec.texts)
 	}
 	txt := rec.texts[0]
-	if rec.chats[0] != 42 || !rec.html[0] || !strings.HasPrefix(txt, "🔄 <b>Адреса туннелей обновились</b> (Веб &lt;интерфейс&gt;)") ||
+	if rec.chats[0] != 42 || rec.keys[0] != "rot:access:web" || rec.routes[0] != "access_web" || !strings.HasPrefix(txt, "🔄 <b>Адреса туннелей обновились</b> (Веб &lt;интерфейс&gt;)") ||
 		!strings.Contains(txt, `✅ <a href="https://a2.example.com/?k=x">pinggy</a>`) ||
 		!strings.Contains(txt, `✅ <a href="https://b2.example.com/?k=x">localhost.run</a>`) || strings.Contains(txt, "a1.example.com") {
 		t.Fatalf("bad text: %q", txt)
-	}
-	if len(rec.btns[0]) != 0 {
-		t.Fatalf("кнопки-ссылки не нужны (только «🏠 Меню», её добавляет бот): %v", rec.btns[0])
 	}
 }
 

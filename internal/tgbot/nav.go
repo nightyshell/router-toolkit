@@ -37,6 +37,12 @@ type chatState struct {
 	html     bool   // текущий результат — HTML
 	extra    [][]button
 	kbGone   bool // старая reply-клавиатура уже убрана в этом запуске
+
+	route  string            // открытый в окне экран: menu, m:<раздел>, debug, access_<app>…
+	cur    view              // его содержимое (без баннера) — для перерисовки на месте
+	hasCur bool              //
+	notes  map[string]notice // фоновые новости по теме
+	views  map[string]view   // свежие экраны живых сессий (для перехода по ссылке)
 }
 
 func (b *Bot) state(chat int64) *chatState {
@@ -127,6 +133,15 @@ func isParseErr(err error) bool {
 
 // showMode — как show; asHTML включает parse_mode=HTML (значения в text должны быть экранированы).
 func (b *Bot) showMode(ctx context.Context, chat, msg int64, text string, rows [][]button, asHTML bool) int64 {
+	v := view{text, asHTML, rows}
+	if msg > 0 && b.detachedMem(chat, msg) {
+		return b.showRaw(ctx, chat, msg, text, rows, asHTML, v)
+	}
+	return b.renderView(ctx, chat, msg, "", v) // окно чата: с баннером новостей сверху
+}
+
+// showRaw — правка/отправка готового текста; v — содержимое экрана без баннера (запоминается для окна).
+func (b *Bot) showRaw(ctx context.Context, chat, msg int64, text string, rows [][]button, asHTML bool, cv view) int64 {
 	text = prepText(text)
 	if msg > 0 {
 		v := url.Values{
@@ -145,6 +160,7 @@ func (b *Bot) showMode(ctx context.Context, chat, msg int64, text string, rows [
 		}
 		if err == nil || strings.Contains(err.Error(), "message is not modified") {
 			b.setPanel(chat, msg)
+			b.setCur(chat, msg, cv)
 			return msg
 		}
 		log.Printf("tg editMessageText: %v", err)
@@ -152,8 +168,19 @@ func (b *Bot) showMode(ctx context.Context, chat, msg int64, text string, rows [
 	id := b.sendNewMode(ctx, chat, text, rows, asHTML)
 	if id != 0 {
 		b.setPanel(chat, id)
+		b.setCur(chat, id, cv)
 	}
 	return id
+}
+
+// setCur запоминает содержимое окна (если msg — окно чата).
+func (b *Bot) setCur(chat, msg int64, v view) {
+	st := b.state(chat)
+	b.mu.Lock()
+	if st.panel == msg {
+		st.cur, st.hasCur = v, true
+	}
+	b.mu.Unlock()
 }
 
 func (b *Bot) answer(ctx context.Context, id, text string) {

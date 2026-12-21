@@ -147,6 +147,7 @@ func (a *access) publish() {
 	botMu.Lock()
 	ed, edh := botEdit, botEditHTML
 	botMu.Unlock()
+	showRoute(chat, accessRoute(a.App), htext, hbtns) // окно меню, если там открыт этот доступ
 	if chat == 0 || msg <= 0 {
 		return
 	}
@@ -168,7 +169,7 @@ func liveURLs(v []linkView) map[string]string {
 	return m
 }
 
-// rotNotify — окно сведения смен закончилось: шлём свежие ссылки тихо в чат сообщения доступа.
+// rotNotify — окно сведения смен закончилось: свежие ссылки — новостью-баннером в окне меню (не новым сообщением).
 func (a *access) rotNotify() {
 	defer safe.Recover("access/rotation")
 	tunMu.Lock()
@@ -183,7 +184,7 @@ func (a *access) rotNotify() {
 	if scr != nil {
 		chat, _ = scr.Ref()
 	}
-	sendSilent("доступ", chat, text, nil, true)
+	postNotice(chat, "rot:access:"+a.App, accessRoute(a.App), text)
 }
 
 // followUpdates следит за изменениями доступа и обновляет сообщение бота (пока доступ жив).

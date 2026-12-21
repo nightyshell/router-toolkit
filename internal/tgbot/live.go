@@ -146,11 +146,10 @@ func (b *Bot) deleteMsg(ctx context.Context, chat, id int64) {
 func (b *Bot) liveMenu(ctx context.Context, chat int64, hint string, keep ...int64) {
 	old := b.panelOf(chat)
 	t, rows := b.menuScreen(hint)
-	id := b.sendNew(ctx, chat, t, rows)
+	id := b.renderView(ctx, chat, 0, "menu", view{t, false, rows})
 	if id == 0 {
 		return
 	}
-	b.setPanel(chat, id)
 	if old > 0 && id > 0 && old != id && !(len(keep) > 0 && keep[0] == old) && !b.isDetached(chat, old) {
 		b.deleteMsg(ctx, chat, old)
 	}
@@ -389,7 +388,8 @@ func (b *Bot) onText(ctx context.Context, chat, msgID int64, text string) {
 		name = strings.TrimPrefix(strings.SplitN(f[0], "@", 2)[0], "/")
 	}
 	// старая клавиатура: на /start всегда, на любое другое первое сообщение после запуска демона — один раз
-	if name == "start" || !b.kbRemoved(chat) {
+	deep := name == "start" && len(f) > 1
+	if !deep && (name == "start" || !b.kbRemoved(chat)) { // ссылка из баннера (/start <параметр>) — без служебных сообщений
 		b.removeKeyboard(ctx, chat)
 	}
 	switch name {
@@ -397,6 +397,7 @@ func (b *Bot) onText(ctx context.Context, chat, msgID int64, text string) {
 		// произвольный текст: удаляем его и подсказываем прямо в меню (отдельного сообщения нет)
 		b.deleteMsg(ctx, chat, msgID)
 		hint := "ℹ️ Я понимаю кнопки. Выберите раздел ниже."
+		b.setRoute(chat, "menu")
 		if p := b.panelOf(chat); p > 0 {
 			t, rows := b.menuScreen(hint)
 			b.show(ctx, chat, p, t, rows)
@@ -406,6 +407,10 @@ func (b *Bot) onText(ctx context.Context, chat, msgID int64, text string) {
 		return
 	case "start", "menu":
 		b.deleteMsg(ctx, chat, msgID)
+		if name == "start" && len(f) > 1 { // ссылка из баннера: то же окно, без нового сообщения
+			b.onStartParam(ctx, chat, f[1])
+			return
+		}
 		b.liveMenu(ctx, chat, "")
 		return
 	case "status":
@@ -418,5 +423,6 @@ func (b *Bot) onText(ctx context.Context, chat, msgID int64, text string) {
 		return
 	}
 	b.deleteMsg(ctx, chat, msgID)
+	b.setRoute(chat, "cmd:"+name)
 	b.runCommand(ctx, chat, b.panelOf(chat), name, f[1:])
 }

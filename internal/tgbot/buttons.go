@@ -49,9 +49,17 @@ func (b *Bot) async(ctx context.Context, chat, msg int64, wait string,
 
 func (b *Bot) onButton(ctx context.Context, chat, msg int64, data string) {
 	kind, rest, _ := strings.Cut(data, ":")
-	if kind == "nm" { // кнопка под уведомлением: новое живое меню
-		b.liveMenu(ctx, chat, "", msg) // сообщение, под которым нажали, остаётся (сессия отладки, доступ, уведомление)
+	if kind == "nm" {
+		if msg > 0 && msg == b.panelOf(chat) && !b.isDetached(chat, msg) { // «🏠 Меню» в окне — то же окно
+			b.setRoute(chat, "menu")
+			b.mainMenu(ctx, chat, msg)
+			return
+		}
+		b.liveMenu(ctx, chat, "", msg) // под отдельным сообщением (сессия, доступ): оно остаётся, меню — одно новое
 		return
+	}
+	if !b.isDetached(chat, msg) {
+		b.setRoute(chat, routeOf(data))
 	}
 	if kind == "ar" || kind == "ac" { // кнопки под сообщением о доступе: не трогаем «живое» меню
 		b.accessButton(ctx, chat, msg, kind, rest)

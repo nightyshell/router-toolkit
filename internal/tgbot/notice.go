@@ -1,0 +1,316 @@
+package tgbot
+
+import (
+	"context"
+	"html"
+	"regexp"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/nightyshell/router-toolkit/internal/textx"
+)
+
+// «Одно окно»: у чата одно сообщение-меню (panel). Бот помнит, какой экран в нём открыт (route) и его
+// содержимое, чтобы в любой момент перерисовать его на месте. Фоновые новости (смена адресов туннелей и т.п.)
+// НЕ шлются новыми сообщениями: они копятся в хранилище чата по ключу темы (повтор той же темы перезаписывает
+// запись) и показываются свёрнутой цитатой <blockquote expandable> над текущим экраном. Если пользователь уже
+// смотрит экран, к которому относится новость, — баннера нет, экран просто обновляется.
+//
+// Переходы из баннера — ссылки https://t.me/<бот>?start=<параметр>: Telegram присылает «/start <параметр>»,
+// бот удаляет это сообщение и перерисовывает то же окно (notif_clear — убрать новости, go_<экран> — перейти).
+
+type notice struct {
+	key   string
+	route string // экран, к которому относится новость ("" — ни к какому)
+	html  string // текст новости (HTML, значения экранированы)
+	at    time.Time
+}
+
+// view — содержимое экрана.
+type view struct {
+	text   string
+	asHTML bool
+	rows   [][]button
+}
+
+const (
+	clearParam   = "notif_clear"
+	bannerBudget = 1500 // рун на баннер (лимит сообщения — 4096)
+)
+
+var startParamRe = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+
+// routeParam — параметр /start для перехода на экран route ("" — экран не адресуется ссылкой).
+func routeParam(route string) string {
+	if route == "" {
+		return ""
+	}
+	p := "go_" + route
+	if !startParamRe.MatchString(p) {
+		return ""
+	}
+	return p
+}
+
+// routeOf — экран, который открывает нажатие с данными data.
+func routeOf(data string) string {
+	kind, rest, _ := strings.Cut(data, ":")
+	switch {
+	case kind == "nm" || kind == "home" || data == "":
+		return "menu"
+	case kind == "m":
+		return "m:" + rest
+	case kind == "w" && strings.HasPrefix(rest, "xg"):
+		return "debug"
+	case kind == "ar" || kind == "ac":
+		return "access_" + rest
+	}
+	return kind + ":"
+}
+
+// username — имя бота для ссылок t.me (getMe один раз; в офлайне — пусто, ссылки не ставятся).
+func (b *Bot) username(ctx context.Context) string {
+	b.mu.Lock()
+	if b.Username != "" || b.meTried {
+		u := b.Username
+		b.mu.Unlock()
+		return u
+	}
+	b.meTried = true
+	b.mu.Unlock()
+	var me struct {
+		Username string `json:"username"`
+	}
+	if err := b.api(ctx, "getMe", nil, &me); err == nil && me.Username != "" {
+		b.mu.Lock()
+		b.Username = me.Username
+		b.mu.Unlock()
+		return me.Username
+	}
+	return ""
+}
+
+func startLink(user, param, label string) string {
+	if user == "" || param == "" {
+		return ""
+	}
+	return `<a href="` + html.EscapeString("https://t.me/"+user+"?start="+param) + `">` + label + `</a>`
+}
+
+// banner — свёрнутая цитата с новостями (пусто, если новостей нет).
+func banner(user string, notes []notice, budget int) string {
+	if len(notes) == 0 {
+		return ""
+	}
+	var parts []string
+	for _, n := range notes {
+		t := n.html
+		if textx.Runes(t) > budget/len(notes) { // длинную новость — одной строкой без разметки
+			first, _, _ := strings.Cut(stripTags(t), "\n")
+			t = html.EscapeString(textx.TruncRunes(first, budget/len(notes)))
+		}
+		if l := startLink(user, routeParam(n.route), "↗️"); l != "" {
+			t = l + " " + t
+		}
+		parts = append(parts, t)
+	}
+	s := "<blockquote expandable>" + strings.Join(parts, "\n\n")
+	if l := startLink(user, clearParam, "✕"); l != "" {
+		s += " " + l
+	}
+	return s + "</blockquote>\n"
+}
+
+// compose — экран с баннером сверху. Простой текст экранируется, итог — всегда HTML.
+func compose(user string, notes []notice, v view) (string, bool) {
+	if len(notes) == 0 {
+		return v.text, v.asHTML
+	}
+	body := v.text
+	if !v.asHTML {
+		body = html.EscapeString(body)
+	}
+	budget := bannerBudget
+	if r := 4000 - textx.Runes(body); r < budget {
+		budget = r
+	}
+	if budget < 200 {
+		return v.text, v.asHTML // экран сам на весь лимит — без баннера, он появится на следующем
+	}
+	return banner(user, notes, budget) + body, true
+}
+
+// notesOf — новости чата по времени (под b.mu).
+func (st *chatState) notesSorted() []notice {
+	var out []notice
+	for _, n := range st.notes {
+		out = append(out, n)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].at.Before(out[j].at) })
+	return out
+}
+
+// renderView рисует v в окне msg с баннером (route — открытый экран; новости этого экрана снимаются).
+func (b *Bot) renderView(ctx context.Context, chat, msg int64, route string, v view) int64 {
+	st := b.state(chat)
+	b.mu.Lock()
+	if route != "" {
+		st.route = route
+		for k, n := range st.notes {
+			if n.route == route {
+				delete(st.notes, k)
+			}
+		}
+	}
+	notes := st.notesSorted()
+	b.mu.Unlock()
+	user := ""
+	if len(notes) > 0 {
+		user = b.username(ctx)
+	}
+	text, asHTML := compose(user, notes, v)
+	return b.showRaw(ctx, chat, msg, text, v.rows, asHTML, v)
+}
+
+// rerender перерисовывает открытое окно чата на месте; окна нет (или содержимое неизвестно) — ничего не шлёт.
+func (b *Bot) rerender(ctx context.Context, chat int64) {
+	st := b.state(chat)
+	b.mu.Lock()
+	p, v, has := st.panel, st.cur, st.hasCur
+	b.mu.Unlock()
+	if p <= 0 || !has || b.isDetached(chat, p) {
+		return
+	}
+	b.renderView(ctx, chat, p, "", v)
+}
+
+// PostNotice — фоновая новость в чат БЕЗ нового сообщения. key — тема (повтор перезаписывает), route —
+// экран, к которому она относится, text — HTML. Если открыт этот экран — новость не нужна (экран обновляет
+// сам владелец через ShowRoute), иначе — баннер над текущим окном. Возвращает true, если баннер поставлен.
+func (b *Bot) PostNotice(ctx context.Context, chat int64, key, route, text string) bool {
+	if chat == 0 || key == "" || text == "" {
+		return false
+	}
+	st := b.state(chat)
+	b.mu.Lock()
+	if route != "" && st.route == route && st.panel > 0 {
+		delete(st.notes, key)
+		b.mu.Unlock()
+		return false
+	}
+	if st.notes == nil {
+		st.notes = map[string]notice{}
+	}
+	st.notes[key] = notice{key: key, route: route, html: text, at: time.Now()}
+	b.mu.Unlock()
+	b.rerender(ctx, chat)
+	return true
+}
+
+// ClearNotices убирает новости чата (route != "" — только этого экрана) и перерисовывает окно.
+func (b *Bot) ClearNotices(ctx context.Context, chat int64, route string) {
+	st := b.state(chat)
+	b.mu.Lock()
+	for k, n := range st.notes {
+		if route == "" || n.route == route {
+			delete(st.notes, k)
+		}
+	}
+	b.mu.Unlock()
+	b.rerender(ctx, chat)
+}
+
+// ShowRoute — свежее содержимое экрана route (сообщение доступа и т.п.). Запоминается для перехода по ссылке;
+// если этот экран открыт в окне — окно правится на месте. Чужой экран не трогается, новых сообщений нет.
+func (b *Bot) ShowRoute(ctx context.Context, chat int64, route, text string, asHTML bool, buttons [][][2]string) bool {
+	st := b.state(chat)
+	v := view{text, asHTML, toRows(buttons)}
+	b.mu.Lock()
+	if st.views == nil {
+		st.views = map[string]view{}
+	}
+	st.views[route] = v
+	// после перезапуска демона содержимое окна неизвестно — сессия занимает его (это её же сообщение)
+	p, open := st.panel, st.route == route || (!st.hasCur && st.route == "")
+	b.mu.Unlock()
+	if !open || p <= 0 || b.isDetached(chat, p) {
+		return false
+	}
+	return b.renderView(ctx, chat, p, route, v) > 0
+}
+
+// goRoute открывает экран route в окне msg (переход по ссылке из баннера).
+func (b *Bot) goRoute(ctx context.Context, chat, msg int64, route string) {
+	st := b.state(chat)
+	b.mu.Lock()
+	v, ok := st.views[route]
+	b.mu.Unlock()
+	switch {
+	case ok:
+		b.renderView(ctx, chat, msg, route, v)
+	case route == "debug":
+		b.setRoute(chat, "debug")
+		b.ClearNotices(ctx, chat, "debug")
+		b.debugStep(ctx, chat, msg, "xg", "")
+	default:
+		b.ClearNotices(ctx, chat, route)
+		b.setRoute(chat, "menu")
+		b.mainMenu(ctx, chat, msg)
+	}
+}
+
+func (b *Bot) setRoute(chat int64, route string) {
+	st := b.state(chat)
+	b.mu.Lock()
+	st.route = route
+	b.mu.Unlock()
+}
+
+func (b *Bot) routeNow(chat int64) string {
+	st := b.state(chat)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return st.route
+}
+
+// onStartParam — «/start <параметр>» (ссылка из баннера): окно перерисовывается на месте.
+func (b *Bot) onStartParam(ctx context.Context, chat int64, param string) {
+	p := b.panelOf(chat)
+	if p > 0 && b.isDetached(chat, p) {
+		p = 0
+	}
+	if param == clearParam {
+		if p > 0 && b.hasCur(chat) {
+			b.ClearNotices(ctx, chat, "")
+			return
+		}
+		b.ClearNotices(ctx, chat, "")
+		b.liveMenu(ctx, chat, "")
+		return
+	}
+	route, ok := strings.CutPrefix(param, "go_")
+	if !ok || !startParamRe.MatchString(param) {
+		route = "menu"
+	}
+	if p <= 0 {
+		b.liveMenu(ctx, chat, "")
+		p = b.panelOf(chat)
+		if p <= 0 {
+			return
+		}
+	}
+	b.goRoute(ctx, chat, p, route)
+}
+
+func (b *Bot) hasCur(chat int64) bool {
+	st := b.state(chat)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return st.hasCur
+}
+
+// InWindow — сообщение msg сейчас окно меню чата (его правят только через ShowRoute, не напрямую).
+func (b *Bot) InWindow(chat, msg int64) bool {
+	return msg > 0 && msg == b.panelOf(chat) && !b.detachedMem(chat, msg)
+}

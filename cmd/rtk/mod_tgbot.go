@@ -64,7 +64,11 @@ func newBot(ctx context.Context, env *core.Env) (*tgbot.Bot, error) {
 	b := &tgbot.Bot{Token: tok, Allowed: allowed, Routes: tgRoutes(ctx, env), Env: env}
 	b.RoutesFn = func(c context.Context) []netx.Route { return tgRoutes(c, env) }
 	b.Status = func(c context.Context) string { return statusText(c, env, b.Route()) }
-	SetBotEditor(func(chat, msg int64, text string, btns [][][2]string) { b.EditDetached(chat, msg, text, btns, false) })
+	SetBotEditor(func(chat, msg int64, text string, btns [][][2]string) {
+		if !b.InWindow(chat, msg) { // окно меню правится только через ShowRoute — чужой экран не затираем
+			b.EditDetached(chat, msg, text, btns, false)
+		}
+	})
 	setDebugBot(func(chat, msg int64, text string, btns [][][2]string) int64 {
 		return b.EditDetached(chat, msg, text, btns, true)
 	}, func(t string) map[int64]int64 {
@@ -79,16 +83,15 @@ func newBot(ctx context.Context, env *core.Env) (*tgbot.Bot, error) {
 		}
 	})
 	SetBotEditorHTML(func(chat, msg int64, text string, btns [][][2]string) {
+		if b.InWindow(chat, msg) {
+			return
+		}
 		b.EditDetachedHTML(chat, msg, text, btns, false)
 	})
-	setSilentSender(func(chat int64, t string, btns [][][2]string, asHTML bool) error {
-		var err error
-		if asHTML {
-			_, err = b.SendSilentHTML(context.Background(), chat, t, btns)
-		} else {
-			_, err = b.SendSilent(context.Background(), chat, t)
-		}
-		return err
+	setNoticeSender(func(chat int64, key, route, t string) {
+		b.PostNotice(context.Background(), chat, key, route, t)
+	}, func(chat int64, route, t string, btns [][][2]string) {
+		b.ShowRoute(context.Background(), chat, route, t, true, btns)
 	})
 	b.OnReady = func(route string) {
 		writeReady(env, route)

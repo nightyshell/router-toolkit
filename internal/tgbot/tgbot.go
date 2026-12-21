@@ -55,6 +55,10 @@ type Bot struct {
 	// SecretTTL — через сколько скрыть показанный пароль Wi-Fi (0 = 60 с, <0 = не скрывать).
 	SecretTTL time.Duration
 
+	// Username — имя бота для ссылок t.me в баннере (пусто — узнаётся через getMe при первом баннере).
+	Username string
+	meTried  bool
+
 	hc     *http.Client
 	route  netx.Route
 	inited bool
@@ -591,6 +595,20 @@ type tgScreen struct {
 	b    *Bot
 	chat int64
 	ui   *tgUI
+	// route — экран живой сессии (access_<app>): обновления идут через ShowRoute — правят окно, только пока
+	// этот экран в нём открыт, и никогда не затирают другой экран и не шлют новых сообщений.
+	route string
+}
+
+// Bind привязывает экран к адресу route (вызывать, когда команда превращается в живую сессию).
+func (s *tgScreen) Bind(route string) {
+	s.b.mu.Lock()
+	s.route = route
+	msg := s.ui.msg
+	s.b.mu.Unlock()
+	if msg > 0 && msg == s.b.panelOf(s.chat) {
+		s.b.setRoute(s.chat, route)
+	}
 }
 
 func (s *tgScreen) Update(text string, buttons [][][2]string) { s.update(text, buttons, false) }
@@ -602,8 +620,17 @@ func (s *tgScreen) UpdateHTML(text string, buttons [][][2]string) { s.update(tex
 func (s *tgScreen) update(text string, buttons [][][2]string, asHTML bool) {
 	rows := toRows(buttons)
 	s.b.mu.Lock()
-	msg := s.ui.msg
+	msg, route := s.ui.msg, s.route
 	s.b.mu.Unlock()
+	if route != "" {
+		s.b.ShowRoute(context.Background(), s.chat, route, text, asHTML, buttons)
+		if p := s.b.panelOf(s.chat); p > 0 {
+			s.b.mu.Lock()
+			s.ui.msg = p
+			s.b.mu.Unlock()
+		}
+		return
+	}
 	if id := s.b.showMode(context.Background(), s.chat, msg, text, rows, asHTML); id > 0 {
 		s.b.mu.Lock()
 		s.ui.msg = id

@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"github.com/nightyshell/router-toolkit/internal/rlog"
 	"github.com/nightyshell/router-toolkit/internal/safe"
+	"html"
 	"log"
 	"net/url"
 	"os"
@@ -679,11 +680,14 @@ func debugRotText(st debugState) string {
 	return t
 }
 
-// debugRotNotify — окно сведения смен закончилось: шлём свежие команды тихо.
+// debugRotNotify — окно сведения смен закончилось: свежие команды — новостью-баннером в окне меню
+// (сообщение сессии уже обновлено на месте).
 func debugRotNotify() {
 	defer safe.Recover("debug/rotation")
 	st := loadDebug()
-	sendSilent("отладка", st.Chat, debugRotText(st), nil, false)
+	if t := debugRotText(st); t != "" {
+		postNotice(st.Chat, "rot:debug", "debug", html.EscapeString(t))
+	}
 }
 
 // debugPublish — обновить сообщение сессии (в демоне). Правки сводятся: не чаще раза в debugPubEvery,
