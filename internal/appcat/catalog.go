@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -74,6 +75,7 @@ var Catalog = []App{
 		Heavy:          false,
 		NeedsComponent: "Модули ядра подсистемы Netfilter",
 		Paths:          []string{"opt/usr/bin/nfqws2", "opt/etc/nfqws2", "opt/usr/share/nfqws2"},
+		PreLink:        []string{"opt/usr/share/nfqws2"}, // только каталог данных пакета; бинарники и /opt/etc — нет
 		InitNames:      []string{"nfqws2", "nfqws2-keenetic"},
 		Unverified:     "установка из репозитория all на конкретной прошивке 5.1",
 	},
@@ -90,6 +92,7 @@ var Catalog = []App{
 		Heavy:          true,
 		NeedsComponent: "WireGuard VPN",
 		Paths:          []string{"opt/bin/awg-manager", "opt/etc/awg-manager", "opt/share/awg-manager"},
+		PreLink:        []string{"opt/share/awg-manager"}, // только каталог данных пакета; бинарники и /opt/etc — нет
 		InitNames:      []string{"awg-manager"},
 		Unverified:     "архитектурный суффикс repo.hoaxisr.ru и список путей при переносе на USB",
 	},
@@ -106,6 +109,7 @@ var Catalog = []App{
 		Heavy:          false,
 		NeedsComponent: "Модули ядра подсистемы Netfilter",
 		Paths:          []string{"opt/bin/firc", "opt/etc/firc", "opt/share/firc"},
+		PreLink:        []string{"opt/share/firc"}, // только каталог данных пакета; бинарники и /opt/etc — нет
 		InitNames:      []string{"firc"},
 		Unverified:     "установка пакета firc из repo.hoaxisr.ru на 5.1",
 	},
@@ -438,6 +442,19 @@ var RunOp = func(ctx context.Context, timeout time.Duration, out io.Writer, name
 
 var tailEvery = 300 * time.Millisecond
 
+// OpkgTmp — временный каталог opkg в ОЗУ (/tmp — tmpfs): .ipk и распаковка не изнашивают флеш.
+var OpkgTmp = "/tmp/opkg-tmp"
+
+// opkgRAM запускает opkg install/upgrade с -t OpkgTmp; каталог создаётся заранее и удаляется после.
+// Если создать его не вышло — opkg идёт со своим каталогом по умолчанию.
+func opkgRAM(ctx context.Context, timeout time.Duration, out io.Writer, args ...string) error {
+	if err := os.MkdirAll(OpkgTmp, 0o700); err != nil {
+		return RunOp(ctx, timeout, out, "opkg", args...)
+	}
+	defer os.RemoveAll(OpkgTmp)
+	return RunOp(ctx, timeout, out, "opkg", append([]string{"-t", OpkgTmp}, args...)...)
+}
+
 // tailer дочитывает файл вывода и отдаёт полные строки в out и в отчёт (последняя непустая строка).
 type tailer struct {
 	path    string
@@ -496,7 +513,20 @@ func (t *tailer) flush() {
 	}
 }
 
+// ansiRe — управляющие последовательности терминала (цвета, очистка строки); «[1;31m» без ESC тоже:
+// ESC иногда теряется по дороге, а остаток выглядит в Telegram мусором.
+var ansiRe = regexp.MustCompile(`\x1b\[[0-9;?]*[A-Za-z]|\x1b[()][A-Za-z0-9]|\x1b[=>]|\[[0-9;]*m`)
+
+// StripANSI убирает цвета и прочие ESC-последовательности из вывода установщиков.
+func StripANSI(s string) string {
+	if !strings.ContainsAny(s, "\x1b[") {
+		return s
+	}
+	return strings.ReplaceAll(ansiRe.ReplaceAllString(s, ""), "\x1b", "")
+}
+
 func (t *tailer) line(l string) {
+	l = StripANSI(l)
 	if t.out != nil {
 		io.WriteString(t.out, l+"\n")
 	}
@@ -614,7 +644,7 @@ func Install(ctx context.Context, root string, a App, usbMount, repoArch string,
 	}
 	if len(a.Deps) > 0 {
 		step(ctx, out, "зависимости: %s", strings.Join(a.Deps, " "))
-		if err := RunOp(ctx, 5*time.Minute, out, "opkg", append([]string{"install"}, a.Deps...)...); err != nil {
+		if err := opkgRAM(ctx, 5*time.Minute, out, append([]string{"install"}, a.Deps...)...); err != nil {
 			return fmt.Errorf("установка зависимостей: %w", err)
 		}
 	}
@@ -633,12 +663,19 @@ func Install(ctx context.Context, root string, a App, usbMount, repoArch string,
 			return fmt.Errorf("скрипт установки %s: %w", a.ID, err)
 		}
 	case a.Pkg != "":
+		if usbMount != "" && len(a.PreLink) > 0 {
+			if n, err := PreLinkToUSB(root, usbMount, a.ID, a.PreLink); err != nil {
+				fmt.Fprintf(out, "⚠️ не удалось подготовить каталоги на USB: %v\n", err)
+			} else if n > 0 {
+				fmt.Fprintf(out, "▶ каталоги данных заранее перенаправлены на USB (%s): %d\n", usbMount, n)
+			}
+		}
 		pkgs := append([]string{a.Pkg}, a.AltPkgs...)
 		var lastErr error
 		installed := false
 		for _, p := range pkgs {
 			step(ctx, out, "opkg install %s", p)
-			if err := RunOp(ctx, 5*time.Minute, out, "opkg", "install", p); err == nil {
+			if err := opkgRAM(ctx, 5*time.Minute, out, "install", p); err == nil {
 				installed = true
 				break
 			} else {
@@ -695,7 +732,7 @@ func Update(ctx context.Context, root string, a App, usbMount, repoArch string, 
 			continue
 		}
 		fmt.Fprintf(out, "▶ opkg upgrade %s\n", p)
-		if err := RunOp(ctx, 5*time.Minute, out, "opkg", "upgrade", p); err == nil {
+		if err := opkgRAM(ctx, 5*time.Minute, out, "upgrade", p); err == nil {
 			if usbMount != "" {
 				_, _ = RelocateToUSB(root, usbMount, a.ID, a.Paths)
 			}

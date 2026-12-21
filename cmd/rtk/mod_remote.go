@@ -171,7 +171,7 @@ func cmdOpen(ctx context.Context, env *core.Env, a []string) error {
 	}
 	// Туннели смотрят не на приложение, а на небольшой прокси: веб-интерфейс Keenetic отвечает 403 на
 	// 127.0.0.1 (нужен адрес домашней сети), а перед открытым в интернет интерфейсом нужен ключ доступа.
-	target, err := webproxy.FindTarget(ctx, port)
+	target, err := webproxy.FindTargetPrefer(ctx, port, app.BindHost())
 	if err != nil {
 		return err
 	}

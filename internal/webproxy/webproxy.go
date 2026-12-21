@@ -10,12 +10,14 @@
 package webproxy
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httputil"
@@ -138,6 +140,9 @@ func (p *Proxy) handler() http.Handler {
 		if p.Key != "" && !p.authorize(w, r) {
 			return
 		}
+		if !fixLength(w, r) {
+			return
+		}
 		rp.ServeHTTP(w, r)
 	})
 }
@@ -223,7 +228,16 @@ func RewriteSetCookie(c string) string {
 // интерфейсов роутера (у веб-интерфейса Keenetic 127.0.0.1 даёт 403, а адрес домашней сети — 200).
 // Ответ 403 считается «не тот адрес», но если ничего лучше нет — берётся он.
 func FindTarget(ctx context.Context, port int) (string, error) {
+	return FindTargetPrefer(ctx, port, "")
+}
+
+// FindTargetPrefer — как FindTarget, но первым пробует prefer (адрес, к которому приложение привязано,
+// например bind веб-панели z2k). 0.0.0.0/:: и пустое значение игнорируются.
+func FindTargetPrefer(ctx context.Context, port int, prefer string) (string, error) {
 	cands := []string{"127.0.0.1"}
+	if ip := net.ParseIP(prefer); ip != nil && !ip.IsUnspecified() {
+		cands = []string{ip.String(), "127.0.0.1"}
+	}
 	if as, err := net.InterfaceAddrs(); err == nil {
 		var lan, other []string
 		for _, a := range as {
@@ -260,4 +274,29 @@ func FindTarget(ctx context.Context, port int) (string, error) {
 		return fallback, nil
 	}
 	return "", errors.New("приложение не отвечает ни на 127.0.0.1, ни на адресах роутера (порт " + strconv.Itoa(port) + ")")
+}
+
+// MaxBufferedBody — предел тела запроса неизвестной длины, которое прокси соберёт целиком.
+const MaxBufferedBody = 16 << 20
+
+// fixLength: тело без Content-Length (chunked от туннеля) уходит к приложению тоже chunked, а lighttpd
+// (веб-панель z2k) на такой POST отвечает 411 Length Required. Такие тела собираем и шлём с длиной.
+func fixLength(w http.ResponseWriter, r *http.Request) bool {
+	if r.ContentLength >= 0 || r.Body == nil || r.Body == http.NoBody {
+		return true
+	}
+	b, err := io.ReadAll(io.LimitReader(r.Body, MaxBufferedBody+1))
+	r.Body.Close()
+	if err != nil {
+		http.Error(w, "не удалось прочитать тело запроса", http.StatusBadRequest)
+		return false
+	}
+	if len(b) > MaxBufferedBody {
+		http.Error(w, "слишком большое тело запроса", http.StatusRequestEntityTooLarge)
+		return false
+	}
+	r.Body = io.NopCloser(bytes.NewReader(b))
+	r.ContentLength = int64(len(b))
+	r.TransferEncoding = nil
+	return true
 }

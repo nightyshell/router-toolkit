@@ -103,9 +103,12 @@ func TestZ2KPreLinkOnlyService(t *testing.T) {
 	if len(z.PreLink) != 1 || z.PreLink[0] != "opt/zapret2" {
 		t.Fatal(z.PreLink)
 	}
+	// у пакетов opkg — только собственные каталоги данных, никаких bin/etc/общих каталогов
 	for _, a := range Catalog {
-		if a.ID != "z2k" && len(a.PreLink) > 0 {
-			t.Fatal(a.ID)
+		for _, r := range a.PreLink {
+			if a.ID != "z2k" && (!strings.Contains(r, "/share/") || !strings.HasSuffix(r, "/"+a.ID)) {
+				t.Fatal(a.ID, r)
+			}
 		}
 	}
 }

@@ -233,3 +233,41 @@ func TestZ2KPanelFetchRealShell(t *testing.T) {
 		}
 	}
 }
+
+func TestStripANSI(t *testing.T) {
+	in := "\x1b[1;37m Checking lighttpd... \x1b[m\x1b[1;31m dead. \x1b[m [1;32mok[m [1] x\x1b[K"
+	if got := StripANSI(in); got != " Checking lighttpd...  dead.  ok [1] x" {
+		t.Fatalf("%q", got)
+	}
+	var out bytes.Buffer
+	tl := newTailer("", &out, nil)
+	tl.feed([]byte("\x1b[1;31mfail\x1b[0m\n"))
+	if out.String() != "fail\n" {
+		t.Fatalf("%q", out.String())
+	}
+}
+
+func TestOpkgUsesRAMTmp(t *testing.T) {
+	old := OpkgTmp
+	OpkgTmp = filepath.Join(t.TempDir(), "opkg-tmp")
+	defer func() { OpkgTmp = old }()
+	var seen []string
+	var existed bool
+	oldR := RunOp
+	RunOp = func(_ context.Context, _ time.Duration, _ io.Writer, name string, args ...string) error {
+		seen = append([]string{name}, args...)
+		_, err := os.Stat(OpkgTmp)
+		existed = err == nil
+		return nil
+	}
+	defer func() { RunOp = oldR }()
+	if err := opkgRAM(context.Background(), time.Second, io.Discard, "install", "lighttpd"); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(seen, " ") != "opkg -t "+OpkgTmp+" install lighttpd" || !existed {
+		t.Fatal(seen, existed)
+	}
+	if _, err := os.Stat(OpkgTmp); err == nil {
+		t.Fatal("каталог не убран")
+	}
+}

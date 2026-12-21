@@ -121,14 +121,14 @@ func TestInstallUpdateUninstallMocked(t *testing.T) {
 		t.Fatal(err)
 	}
 	joined := strings.Join(cmds, " | ")
-	if !strings.Contains(joined, "opkg update") || !strings.Contains(joined, "opkg install nfqws2-keenetic") {
+	if !strings.Contains(joined, "opkg update") || !strings.Contains(joined, "opkg -t "+OpkgTmp+" install nfqws2-keenetic") {
 		t.Fatalf("install cmds: %s", joined)
 	}
 	cmds = nil
 	if err := Update(context.Background(), root, nfq, usb, "aarch64-k3.10", &buf); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(strings.Join(cmds, " | "), "opkg upgrade nfqws2-keenetic") {
+	if !strings.Contains(strings.Join(cmds, " | "), "opkg -t "+OpkgTmp+" upgrade nfqws2-keenetic") {
 		t.Fatalf("update cmds: %v", cmds)
 	}
 	cmds = nil

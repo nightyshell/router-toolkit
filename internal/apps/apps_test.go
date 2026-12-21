@@ -65,3 +65,21 @@ func TestZ2KPanelDiscovery(t *testing.T) {
 		t.Fatal(a.ActualPort(), a.Name)
 	}
 }
+
+func TestZ2KPanelBindHost(t *testing.T) {
+	d := t.TempDir()
+	old := z2kPanelFile
+	z2kPanelFile = filepath.Join(d, "port")
+	defer func() { z2kPanelFile = old }()
+	a, _ := Get("z2k")
+	if a.BindHost() != "" {
+		t.Fatal("нет файла bind — пусто")
+	}
+	os.WriteFile(filepath.Join(d, "bind"), []byte("10.9.8.7\n"), 0o644)
+	if a.BindHost() != "10.9.8.7" {
+		t.Fatal(a.BindHost())
+	}
+	if r, _ := Get("router"); r.BindHost() != "" {
+		t.Fatal("у веб-интерфейса роутера bind не задаётся")
+	}
+}

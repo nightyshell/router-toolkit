@@ -22,6 +22,7 @@ type App struct {
 	Paths    []string // бинарники, init-скрипты или каталоги конфигов (относительно root)
 	OpkgPkgs []string // имена пакетов в /opt/lib/opkg/status
 	portCfg  func() int
+	bindCfg  func() string
 }
 
 var Catalog = []App{
@@ -36,7 +37,7 @@ var Catalog = []App{
 		Paths: []string{"opt/bin/firc", "opt/etc/firc", "opt/etc/init.d/S99firc"}, OpkgPkgs: []string{"firc"}},
 	// Веб-панель z2k ставится отдельно от z2k (меню z2k → [P]); признак — её служба, порт — из её настроек.
 	{ID: "z2k", Name: "Веб-панель z2k", Port: 8088, Proto: "http", Note: "по умолчанию без пароля!",
-		Paths: []string{"opt/etc/init.d/S96z2k-webpanel"}, portCfg: z2kPanelPort},
+		Paths: []string{"opt/etc/init.d/S96z2k-webpanel"}, portCfg: z2kPanelPort, bindCfg: z2kPanelBind},
 	{ID: "nfqws-web", Name: "nfqws-keenetic-web", Port: 90, Proto: "http",
 		Paths: []string{"opt/share/www/nfqws", "opt/etc/nfqws"}, OpkgPkgs: []string{"nfqws-keenetic-web"}},
 	{ID: "nfqws2-ui", Name: "nfqws2-ui", Port: 8090, Proto: "http",
@@ -131,6 +132,23 @@ func awgPort() int {
 	}
 	json.Unmarshal(b, &s)
 	return s.Port
+}
+
+// BindHost — адрес, к которому привязан веб-сервер приложения ("" — неизвестно).
+func (a App) BindHost() string {
+	if a.bindCfg == nil {
+		return ""
+	}
+	return a.bindCfg()
+}
+
+// z2kPanelBind читает bind веб-панели z2k (файл рядом с port).
+func z2kPanelBind() string {
+	b, err := os.ReadFile(filepath.Join(filepath.Dir(z2kPanelFile), "bind"))
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(b))
 }
 
 // z2kPanelFile — файл порта веб-панели z2k (подменяется в тестах).
