@@ -78,6 +78,10 @@ func newBot(ctx context.Context, env *core.Env) (*tgbot.Bot, error) {
 			log.Printf("отладка: уведомление о входе не обновлено: %v", err)
 		}
 	})
+	setSilentSender(func(chat int64, t string) error {
+		_, err := b.SendSilent(context.Background(), chat, t)
+		return err
+	})
 	b.OnReady = func(route string) {
 		writeReady(env, route)
 		reportUpdateResult(env, b)

@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"github.com/nightyshell/router-toolkit/internal/core"
 	"github.com/nightyshell/router-toolkit/internal/safe"
 	"log"
@@ -102,7 +103,12 @@ func (a *access) publish() {
 		tunMu.Unlock()
 		return
 	}
-	text := renderAccess(a.Title, a.Expiry, a.Proxy != nil && a.Proxy.Key != "", viewOf(a), a.settled()) + a.directText()
+	views := viewOf(a)
+	if a.rot == nil {
+		a.rot = newRotTracker(a.rotNotify)
+	}
+	a.rot.Observe(liveURLs(views))
+	text := renderAccess(a.Title, a.Expiry, a.Proxy != nil && a.Proxy.Key != "", views, a.settled()) + a.directText()
 	if a.restored {
 		text = "♻️ Бот перезапускался — доступ восстановлен, ссылки могли смениться.\n\n" + text
 	}
@@ -126,6 +132,59 @@ func (a *access) publish() {
 	if ed != nil && chat != 0 && msg > 0 {
 		ed(chat, msg, text, btns)
 	}
+}
+
+// liveURLs — живые ссылки по провайдерам (для поиска смены адреса).
+func liveURLs(v []linkView) map[string]string {
+	m := map[string]string{}
+	for _, l := range v {
+		if l.State == linkUp && l.URL != "" {
+			m[l.Name] = l.URL
+		}
+	}
+	return m
+}
+
+// rotText — тихое сообщение о смене адресов: только актуальные ссылки.
+func rotText(title string, v []linkView) string {
+	var b strings.Builder
+	n := 0
+	for _, l := range v {
+		if l.State != linkUp || l.URL == "" {
+			continue
+		}
+		n++
+		name := l.Name
+		if l.RF {
+			name += " — работает из РФ"
+		}
+		fmt.Fprintf(&b, "\n%d. ✅ %s\n%s\n", n, name, l.URL)
+		if l.Extra != "" {
+			b.WriteString("🔐 " + l.Extra + "\n")
+		}
+	}
+	if n == 0 {
+		return ""
+	}
+	return "🔄 Адреса туннелей обновились (" + title + ") — актуальные ссылки:\n" + b.String() +
+		"\nСообщение доступа выше тоже обновлено."
+}
+
+// rotNotify — окно сведения смен закончилось: шлём свежие ссылки тихо в чат сообщения доступа.
+func (a *access) rotNotify() {
+	defer safe.Recover("access/rotation")
+	tunMu.Lock()
+	if accesses[a.App] != a {
+		tunMu.Unlock()
+		return
+	}
+	text := rotText(a.Title, viewOf(a))
+	scr, chat := a.screen, a.chat
+	tunMu.Unlock()
+	if scr != nil {
+		chat, _ = scr.Ref()
+	}
+	sendSilent("доступ", chat, text)
 }
 
 // followUpdates следит за изменениями доступа и обновляет сообщение бота (пока доступ жив).

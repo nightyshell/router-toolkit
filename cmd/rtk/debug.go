@@ -31,6 +31,7 @@ import (
 	"github.com/nightyshell/router-toolkit/internal/cloudpub"
 	"github.com/nightyshell/router-toolkit/internal/core"
 	"github.com/nightyshell/router-toolkit/internal/debugssh"
+	"github.com/nightyshell/router-toolkit/internal/rotnotify"
 	"github.com/nightyshell/router-toolkit/internal/tunnel"
 	"github.com/nightyshell/router-toolkit/internal/tz"
 	"golang.org/x/crypto/ssh"
@@ -98,6 +99,7 @@ type debugRun struct {
 	stop     context.CancelFunc
 	mu       sync.Mutex
 	exps     map[string]*debugExp
+	rot      *rotnotify.Tracker // смена адресов → одно тихое уведомление
 }
 
 type debugExp struct {
@@ -187,6 +189,7 @@ func debugStart() error {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	r := &debugRun{srv: srv, httpPort: hp, token: token, httpStop: hstop, ctx: ctx, stop: cancel, exps: map[string]*debugExp{}}
+	r.rot = newRotTracker(debugRotNotify)
 	dbgMu.Lock()
 	dbg = r
 	dbgMu.Unlock()
@@ -420,6 +423,7 @@ func debugUpdateAddrs(r *debugRun) {
 	if !st.Open {
 		return
 	}
+	r.rot.Observe(debugAddrKeys(addrs))
 	st.Addrs, st.Pending = addrs, pend
 	saveDebug(st)
 	debugPublish()
@@ -434,6 +438,7 @@ func debugStopRun() {
 		return
 	}
 	r.stop()
+	r.rot.Stop()
 	if r.httpStop != nil {
 		r.httpStop()
 	}
@@ -635,6 +640,50 @@ func debugText(st debugState) string {
 		t = string(r[:debugMaxText-1]) + "…"
 	}
 	return t
+}
+
+// debugAddrKeys — живые адреса по провайдерам (для поиска смены адреса).
+func debugAddrKeys(addrs []debugAddr) map[string]string {
+	m := map[string]string{}
+	for _, a := range addrs {
+		k := a.URL
+		if k == "" {
+			k = a.Host + ":" + strconv.Itoa(a.Port)
+		}
+		m[a.Name] = k
+	}
+	return m
+}
+
+// debugRotText — тихое сообщение о смене адресов: только актуальные команды.
+func debugRotText(st debugState) string {
+	if !st.Open {
+		return ""
+	}
+	https, tcp := debugCommands(st)
+	if len(https)+len(tcp) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("🔄 Адреса доступа для отладки обновились — актуальные команды (сообщение сессии выше тоже обновлено):\n")
+	if len(https) > 0 {
+		b.WriteString("\n🔐 Через HTTPS (клиент: " + debugClientLine() + "):\n\n" + strings.Join(https, "\n\n") + "\n")
+	}
+	if len(tcp) > 0 {
+		b.WriteString("\n🔌 Прямой TCP:\n" + strings.Join(tcp, "\n") + "\n")
+	}
+	t := b.String()
+	if r := []rune(t); len(r) > debugMaxText {
+		t = string(r[:debugMaxText-1]) + "…"
+	}
+	return t
+}
+
+// debugRotNotify — окно сведения смен закончилось: шлём свежие команды тихо.
+func debugRotNotify() {
+	defer safe.Recover("debug/rotation")
+	st := loadDebug()
+	sendSilent("отладка", st.Chat, debugRotText(st))
 }
 
 // debugPublish — обновить сообщение сессии (в демоне). Правки сводятся: не чаще раза в debugPubEvery,

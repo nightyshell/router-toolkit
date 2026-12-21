@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/nightyshell/router-toolkit/internal/core"
+	"github.com/nightyshell/router-toolkit/internal/rotnotify"
 	"github.com/nightyshell/router-toolkit/internal/tunnel"
 	"github.com/nightyshell/router-toolkit/internal/tz"
 	"github.com/nightyshell/router-toolkit/internal/webproxy"
@@ -77,7 +78,8 @@ type access struct {
 	msg      int64
 	target   string // адрес приложения, на который смотрит прокси (для восстановления)
 	restored bool
-	direct   *directInfo // «прямой» доступ по белому IP (remote.direct = true)
+	direct   *directInfo        // «прямой» доступ по белому IP (remote.direct = true)
+	rot      *rotnotify.Tracker // смена адресов → одно тихое уведомление
 }
 
 var (
@@ -253,6 +255,7 @@ func dropApp(app string) {
 		return
 	}
 	a.cancel()
+	a.rot.Stop()
 	for _, l := range a.Links {
 		l.S.Stop()
 	}
