@@ -5,8 +5,10 @@ package main
 import (
 	"fmt"
 	"html"
+	"log"
 	"net/url"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 
@@ -196,7 +198,7 @@ func renderAccessHTML(title string, exp time.Time, gate bool, v []linkView, fina
 		q = append(q, "", d.More)
 	}
 	if final && !rf {
-		q = append(q, "", "🇷🇺 Из России зарубежные ссылки обычно не открываются без VPN. Подключите CloudPub: «🔓 Удалённый доступ» → «🇷🇺 Подключить CloudPub».")
+		q = append(q, "", "🇷🇺 Из России зарубежные ссылки обычно не открываются без VPN. Подключите CloudPub: «🔓 Удалённый доступ» → «⚙️ Настройка доступа» → «🇷🇺 CloudPub».")
 	}
 	for len(q) > 0 && q[0] == "" {
 		q = q[1:]
@@ -213,7 +215,7 @@ func rotHTML(title string, v []linkView, d directView) string {
 	if links == "" {
 		return ""
 	}
-	return strings.TrimRight("🔄 <b>Адреса туннелей обновились</b> ("+esc(title)+")\nАктуальные ссылки (сообщение доступа выше тоже обновлено):\n\n"+links, "\n")
+	return strings.TrimRight("🔄 <b>Обновились ссылки</b> ("+esc(title)+")\n"+links, "\n")
 }
 
 // directHTML — прямой доступ по белому IP для HTML-сообщения (вызывать под tunMu).
@@ -240,4 +242,38 @@ func (a *access) directHTML() directView {
 	}
 	dv.More = more
 	return dv
+}
+
+// remoteHeaderHTML — открытые доступы (туннели) для шапки «🔓 Удалённый доступ»: каждый — как сообщение доступа.
+func remoteHeaderHTML() string {
+	tunMu.Lock()
+	var list []*access
+	for _, a := range accesses {
+		list = append(list, a)
+	}
+	sort.Slice(list, func(i, j int) bool { return list[i].App < list[j].App })
+	var parts []string
+	for _, a := range list {
+		gate := a.Proxy != nil && a.Proxy.Key != ""
+		parts = append(parts, renderAccessHTML(a.Title, a.Expiry, gate, viewOf(a), a.settled(), a.directHTML()))
+	}
+	tunMu.Unlock()
+	return strings.Join(parts, "\n\n")
+}
+
+// extendAccess продлевает открытый доступ (туннели) на d.
+func extendAccess(app string, d time.Duration) bool {
+	tunMu.Lock()
+	a := accesses[app]
+	if a != nil {
+		a.Expiry = a.Expiry.Add(d)
+		saveAccesses()
+		log.Printf("доступ %s: продлён до %s", app, a.Expiry.Format("15:04"))
+	}
+	tunMu.Unlock()
+	if a == nil {
+		return false
+	}
+	go a.publish()
+	return true
 }

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nightyshell/router-toolkit/internal/menu"
 	"github.com/nightyshell/router-toolkit/internal/textx"
 )
 
@@ -53,12 +54,19 @@ func routeParam(route string) string {
 	return p
 }
 
+// covers — экран route показывает то, о чём новость с адресом nr (раздел «Удалённый доступ» — все доступы).
+func covers(route, nr string) bool {
+	return route != "" && (nr == route || route == remoteRoute && strings.HasPrefix(nr, "access_"))
+}
+
 // routeOf — экран, который открывает нажатие с данными data.
 func routeOf(data string) string {
 	kind, rest, _ := strings.Cut(data, ":")
 	switch {
 	case kind == "nm" || kind == "home" || data == "":
 		return "menu"
+	case kind == "m" && rest == menu.Remote, kind == "rk" || kind == "rx" || kind == "rr":
+		return remoteRoute
 	case kind == "m":
 		return "m:" + rest
 	case kind == "w" && strings.HasPrefix(rest, "xg"):
@@ -110,14 +118,17 @@ func banner(user string, notes []notice, budget int) string {
 			first, _, _ := strings.Cut(stripTags(t), "\n")
 			t = html.EscapeString(textx.TruncRunes(first, budget/len(notes)))
 		}
+		if !n.at.IsZero() {
+			t = n.at.In(time.Local).Format("15:04") + " " + t
+		}
 		if l := startLink(user, routeParam(n.route), "↗️"); l != "" {
 			t = l + " " + t
 		}
 		parts = append(parts, t)
 	}
 	s := "<blockquote expandable>" + strings.Join(parts, "\n\n")
-	if l := startLink(user, clearParam, "✕"); l != "" {
-		s += " " + l
+	if l := startLink(user, clearParam, "✕ Скрыть"); l != "" {
+		s += "\n" + l // отдельной строкой: не путать с последней ссылкой
 	}
 	return s + "</blockquote>\n"
 }
@@ -158,7 +169,7 @@ func (b *Bot) renderView(ctx context.Context, chat, msg int64, route string, v v
 	if route != "" {
 		st.route = route
 		for k, n := range st.notes {
-			if n.route == route {
+			if covers(route, n.route) {
 				delete(st.notes, k)
 			}
 		}
@@ -194,7 +205,7 @@ func (b *Bot) PostNotice(ctx context.Context, chat int64, key, route, text strin
 	}
 	st := b.state(chat)
 	b.mu.Lock()
-	if route != "" && st.route == route && st.panel > 0 {
+	if covers(st.route, route) && st.panel > 0 {
 		delete(st.notes, key)
 		b.mu.Unlock()
 		return false
@@ -233,7 +244,12 @@ func (b *Bot) ShowRoute(ctx context.Context, chat int64, route, text string, asH
 	st.views[route] = v
 	// после перезапуска демона содержимое окна неизвестно — сессия занимает его (это её же сообщение)
 	p, open := st.panel, st.route == route || (!st.hasCur && st.route == "")
+	onRemote := st.route == remoteRoute && strings.HasPrefix(route, "access_")
 	b.mu.Unlock()
+	if p > 0 && onRemote && !b.isDetached(chat, p) { // доступ показан в шапке раздела — обновить его
+		b.remoteScreen(ctx, chat, p)
+		return true
+	}
 	if !open || p <= 0 || b.isDetached(chat, p) {
 		return false
 	}
@@ -247,6 +263,8 @@ func (b *Bot) goRoute(ctx context.Context, chat, msg int64, route string) {
 	v, ok := st.views[route]
 	b.mu.Unlock()
 	switch {
+	case strings.HasPrefix(route, "access_") && b.Hooks.Opens != nil || route == remoteRoute:
+		b.remoteScreen(ctx, chat, msg) // все открытые доступы — в шапке «🔓 Удалённый доступ»
 	case ok:
 		b.renderView(ctx, chat, msg, route, v)
 	case route == "debug":
@@ -313,4 +331,11 @@ func (b *Bot) hasCur(chat int64) bool {
 // InWindow — сообщение msg сейчас окно меню чата (его правят только через ShowRoute, не напрямую).
 func (b *Bot) InWindow(chat, msg int64) bool {
 	return msg > 0 && msg == b.panelOf(chat) && !b.detachedMem(chat, msg)
+}
+
+// PostNoticeAll — новость всем разрешённым пользователям (личные чаты: chat ID = user ID).
+func (b *Bot) PostNoticeAll(ctx context.Context, key, route, text string) {
+	for id := range b.Allowed {
+		b.PostNotice(ctx, id, key, route, text)
+	}
 }

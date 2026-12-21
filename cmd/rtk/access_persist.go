@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nightyshell/router-toolkit/internal/remote"
 	"github.com/nightyshell/router-toolkit/internal/webproxy"
 )
 
@@ -359,10 +360,36 @@ func closeAccessByButton(app string) bool {
 	return true
 }
 
+// closeAccessFull закрывает доступ целиком: туннели и порт на WAN (кнопка «⛔ Закрыть доступ»).
+func closeAccessFull(ctx context.Context, env *core.Env, app string) bool {
+	s := remote.Load()
+	k, had := s.Rules[:0], false
+	for _, r := range s.Rules {
+		if r.App != app {
+			k = append(k, r)
+		} else {
+			had = true
+		}
+	}
+	if had {
+		s.Rules = k
+		s.Save()
+		if err := remote.FWApply(s, wanIf(ctx, env), log.Writer()); err != nil {
+			log.Printf("remote fw: %v", err)
+		}
+	}
+	return closeAccessByButton(app) || had
+}
+
 // notifyExpired — время доступа вышло: сообщаем в его сообщении.
 func notifyExpired(a *access) {
 	text := "⌛ Время доступа «" + a.Title + "» вышло — туннели закрыты. Откройте доступ заново, если он ещё нужен."
 	btns := [][][2]string{{{"🔓 Открыть доступ", "c:remote_open"}}, {{"◀️ Назад", "m:🔓 Удалённый доступ"}}}
+	chat := a.chat
+	if a.screen != nil {
+		chat, _ = a.screen.Ref()
+	}
+	postNotice(chat, "exp:access:"+a.App, accessRoute(a.App), "⌛ Время доступа «"+esc(a.Title)+"» вышло — туннели закрыты.")
 	if a.screen != nil {
 		a.screen.Update(text, btns)
 		return

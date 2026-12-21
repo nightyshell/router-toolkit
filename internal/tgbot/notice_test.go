@@ -8,13 +8,14 @@ import (
 )
 
 func TestComposePlainEscapedWithBanner(t *testing.T) {
-	n := []notice{{key: "rot:debug", route: "debug", html: "🔄 Адреса <b>обновились</b>", at: time.Now()}}
+	at := time.Date(2026, 12, 21, 20, 19, 0, 0, time.Local)
+	n := []notice{{key: "rot:debug", route: "debug", html: "🔄 Адреса <b>обновились</b>", at: at}}
 	got, asHTML := compose("rtkbot", n, view{text: "Меню: a<b & c>", asHTML: false})
 	if !asHTML {
 		t.Fatal("с баннером экран — всегда HTML")
 	}
-	want := `<blockquote expandable><a href="https://t.me/rtkbot?start=go_debug">↗️</a> 🔄 Адреса <b>обновились</b>` +
-		` <a href="https://t.me/rtkbot?start=notif_clear">✕</a></blockquote>` + "\nМеню: a&lt;b &amp; c&gt;"
+	want := `<blockquote expandable><a href="https://t.me/rtkbot?start=go_debug">↗️</a> 20:19 🔄 Адреса <b>обновились</b>` +
+		"\n" + `<a href="https://t.me/rtkbot?start=notif_clear">✕ Скрыть</a></blockquote>` + "\nМеню: a&lt;b &amp; c&gt;"
 	if got != want {
 		t.Fatalf("got\n%s\nwant\n%s", got, want)
 	}
@@ -64,7 +65,8 @@ func TestRepeatedRotationsOneBannerNoMessages(t *testing.T) {
 	e, _ := m.last("editMessageText")
 	txt := e.Form["text"]
 	if e.Form["message_id"] != itoa(panel) || e.Form["parse_mode"] != "HTML" || !strings.Contains(e.Form["link_preview_options"], "is_disabled") ||
-		!strings.HasPrefix(txt, `<blockquote expandable><a href="https://t.me/rtkbot?start=go_access_web">↗️</a> 🔄 ссылка a3`) ||
+		!strings.HasPrefix(txt, `<blockquote expandable><a href="https://t.me/rtkbot?start=go_access_web">↗️</a> `+time.Now().Format("15:04")[:3]) ||
+		!strings.Contains(txt, "🔄 ссылка a3\n<a href=\"https://t.me/rtkbot?start=notif_clear\">✕ Скрыть</a></blockquote>") ||
 		strings.Contains(txt, "a1") || strings.Contains(txt, "a2") || strings.Count(txt, "<blockquote") != 1 {
 		t.Fatalf("баннер: %q", txt)
 	}

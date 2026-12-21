@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"github.com/nightyshell/router-toolkit/internal/safe"
-	"log"
 	"path/filepath"
 	"strconv"
 	"sync"
@@ -71,17 +70,7 @@ func newBot(ctx context.Context, env *core.Env) (*tgbot.Bot, error) {
 	})
 	setDebugBot(func(chat, msg int64, text string, btns [][][2]string) int64 {
 		return b.EditDetached(chat, msg, text, btns, true)
-	}, func(t string) map[int64]int64 {
-		ids, err := b.NotifyMsgs(context.Background(), t)
-		if err != nil {
-			log.Printf("отладка: уведомление о входе не доставлено: %v", err)
-		}
-		return ids
-	}, func(ids map[int64]int64, t string) {
-		if err := b.NotifyEdit(context.Background(), ids, t); err != nil {
-			log.Printf("отладка: уведомление о входе не обновлено: %v", err)
-		}
-	})
+	}, func(key, route, t string) { b.PostNoticeAll(context.Background(), key, route, t) })
 	SetBotEditorHTML(func(chat, msg int64, text string, btns [][][2]string) {
 		if b.InWindow(chat, msg) {
 			return

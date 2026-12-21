@@ -18,7 +18,6 @@ import (
 	"fmt"
 	"github.com/nightyshell/router-toolkit/internal/rlog"
 	"github.com/nightyshell/router-toolkit/internal/safe"
-	"html"
 	"log"
 	"net/url"
 	"os"
@@ -116,17 +115,15 @@ var (
 	dbg       *debugRun
 	dbgEnv    *core.Env
 	dbgEdit   func(chat, msg int64, text string, buttons [][][2]string) int64
-	dbgNotify func(text string) map[int64]int64
-	dbgNotEd  func(ids map[int64]int64, text string)
+	dbgNotice func(key, route, text string)  // новость-баннер всем владельцам
 	dbgLogins = map[string]*debugLoginNote{} // уведомления о входах: по ключу, на сессию
 	dbgInProc bool                           // этот процесс — демон (управляет сессией сам)
 )
 
 // setDebugBot — бот (в демоне) даёт функции правки сообщения и уведомления.
-func setDebugBot(edit func(chat, msg int64, text string, buttons [][][2]string) int64, notify func(string) map[int64]int64,
-	notifyEdit func(map[int64]int64, string)) {
+func setDebugBot(edit func(chat, msg int64, text string, buttons [][][2]string) int64, notice func(key, route, text string)) {
 	dbgMu.Lock()
-	dbgEdit, dbgNotify, dbgNotEd = edit, notify, notifyEdit
+	dbgEdit, dbgNotice = edit, notice
 	dbgMu.Unlock()
 }
 
@@ -468,10 +465,9 @@ func debugShutdown(why string) {
 	}
 }
 
-// debugLoginNote — сводное уведомление о входах одного ключа: первое — новым сообщением, следующие 30 минут
-// правят его же («вошёл N раз, последний в ЧЧ:ММ»), потом — снова новое сообщение.
+// debugLoginNote — сводка входов одного ключа за 30 минут («входов: N, последний в ЧЧ:ММ»): новость в баннере
+// над меню (тема dbg:login) обновляется на месте, новых сообщений нет.
 type debugLoginNote struct {
-	ids    map[int64]int64
 	sentAt time.Time
 	count  int
 	routes []string
@@ -495,10 +491,8 @@ func debugOnLogin(user, fp, source string) {
 	}
 	now := time.Now()
 	dbgMu.Lock()
-	send, edit := dbgNotify, dbgNotEd
 	n := dbgLogins[fp]
-	fresh := n == nil || n.ids == nil || now.Sub(n.sentAt) >= debugNoteEvery
-	if fresh {
+	if n == nil || now.Sub(n.sentAt) >= debugNoteEvery {
 		n = &debugLoginNote{sentAt: now}
 		dbgLogins[fp] = n
 	}
@@ -506,30 +500,30 @@ func debugOnLogin(user, fp, source string) {
 	if !slices.Contains(n.routes, source) && len(n.routes) < 4 {
 		n.routes = append(n.routes, source)
 	}
-	count, routes, ids, since := n.count, strings.Join(n.routes, "; "), n.ids, n.sentAt
+	count, routes, since := n.count, strings.Join(n.routes, "; "), n.sentAt
 	dbgMu.Unlock()
-	if send == nil {
-		return
-	}
+	debugLoginNotice(debugLoginText(who, source, routes, count, since, now))
+}
+
+// debugLoginText — новость о входах (HTML). Повторные входы обновляют ту же новость (тема dbg:login).
+func debugLoginText(who, source, routes string, count int, since, now time.Time) string {
 	var text string
 	if count == 1 {
-		text = fmt.Sprintf("🛠 Вход в доступ для отладки: ключ %s, %s, в %s.", htmlEsc(who), htmlEsc(source), tz.Label(now))
+		text = fmt.Sprintf("🛠 <b>Вход в доступ для отладки</b>: ключ %s, %s, в %s.", htmlEsc(who), htmlEsc(source), tz.Label(now))
 	} else {
-		text = fmt.Sprintf("🛠 Входы в доступ для отладки: ключ %s — входов: %d (с %s), последний в %s. Маршруты: %s.",
+		text = fmt.Sprintf("🛠 <b>Входы в доступ для отладки</b>: ключ %s — входов: %d (с %s), последний в %s. Маршруты: %s.",
 			htmlEsc(who), count, tz.Label(since), tz.Label(now), htmlEsc(routes))
 	}
-	text += "\nАдрес — выход туннеля, а не адрес помощника. Если это не ваш помощник — «⚙️ Управление» → «👤 Пользователи и доступ» → «🛠 Доступ для отладки» → ⛔ Закрыть."
-	if fresh || ids == nil {
-		got := send(text)
-		dbgMu.Lock()
-		if dbgLogins[fp] == n {
-			n.ids = got
-		}
-		dbgMu.Unlock()
-		return
-	}
-	if edit != nil {
-		edit(ids, text)
+	return text + "\nАдрес — выход туннеля, а не помощника. Не ваш помощник? ↗️ — закрыть доступ."
+}
+
+// debugLoginNotice — новость о входе всем владельцам (баннер над меню, без новых сообщений).
+var debugLoginNotice = func(text string) {
+	dbgMu.Lock()
+	f := dbgNotice
+	dbgMu.Unlock()
+	if f != nil {
+		f("dbg:login", "debug", text)
 	}
 }
 
@@ -666,7 +660,7 @@ func debugRotText(st debugState) string {
 		return ""
 	}
 	var b strings.Builder
-	b.WriteString("🔄 Адреса доступа для отладки обновились — актуальные команды (сообщение сессии выше тоже обновлено):\n")
+	b.WriteString("🔄 Адреса доступа для отладки обновились. Актуальные команды:\n")
 	if len(https) > 0 {
 		b.WriteString("\n🔐 Через HTTPS (клиент: " + debugClientLine() + "):\n\n" + strings.Join(https, "\n\n") + "\n")
 	}
@@ -680,13 +674,15 @@ func debugRotText(st debugState) string {
 	return t
 }
 
+const debugRotBanner = "🔄 <b>Обновились адреса отладки</b>"
+
 // debugRotNotify — окно сведения смен закончилось: свежие команды — новостью-баннером в окне меню
 // (сообщение сессии уже обновлено на месте).
 func debugRotNotify() {
 	defer safe.Recover("debug/rotation")
 	st := loadDebug()
-	if t := debugRotText(st); t != "" {
-		postNotice(st.Chat, "rot:debug", "debug", html.EscapeString(t))
+	if debugRotText(st) != "" { // команды — в сообщении сессии; в баннере — коротко, ↗️ откроет «Доступ для отладки»
+		postNotice(st.Chat, "rot:debug", "debug", debugRotBanner)
 	}
 }
 

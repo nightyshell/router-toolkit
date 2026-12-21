@@ -12,7 +12,7 @@ import (
 const (
 	cpSignUp    = "https://cloudpub.ru/auth/sign-up"
 	cpDashboard = "https://cloudpub.ru/dashboard"
-	cpBack      = "m:🔓 Удалённый доступ"
+	cpBack      = "rs:" // назад — в «⚙️ Настройка доступа»
 )
 
 // cloudpubRow — кнопка в разделе «🔓 Удалённый доступ».

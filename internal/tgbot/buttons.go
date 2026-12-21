@@ -93,6 +93,10 @@ func (b *Bot) onButton(ctx context.Context, chat, msg int64, data string) {
 	case "m": // раздел меню (старые названия разделов — через menu.Resolve)
 		rest = menu.Resolve(rest)
 		st.section = rest
+		if rest == menu.Remote && b.Hooks.Opens != nil { // экран-статус: открытое — в шапке
+			b.remoteScreen(ctx, chat, msg)
+			return
+		}
 		if k := menu.Monitor(rest); k != "" && b.Hooks.Monitor != nil {
 			b.monitorScreen(ctx, chat, msg, k, "", 0)
 			return
@@ -103,6 +107,10 @@ func (b *Bot) onButton(ctx context.Context, chat, msg int64, data string) {
 			rows = dropRows(rows, "dd:")
 		}
 		b.show(ctx, chat, msg, t, rows)
+	case "rs":
+		b.remoteSettings(ctx, chat, msg)
+	case "rk", "rx", "rr":
+		b.remoteAct(ctx, chat, msg, kind, rest)
 	case "c":
 		b.onCommandButton(ctx, chat, msg, rest)
 	case "cx": // команда с аргументами: cx:<модуль_команда> <арг>…

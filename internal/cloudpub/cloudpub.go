@@ -71,7 +71,7 @@ var TokenFunc func() string
 var (
 	ErrBadToken = errors.New("CloudPub не принял токен — проверьте, что скопировали его целиком")
 	ErrBadLogin = errors.New("CloudPub: неверный email или пароль")
-	ErrNoToken  = errors.New("CloudPub не подключён: «🔓 Удалённый доступ» → «🇷🇺 Подключить CloudPub»")
+	ErrNoToken  = errors.New("CloudPub не подключён: «🔓 Удалённый доступ» → «⚙️ Настройка доступа» → «🇷🇺 CloudPub»")
 )
 
 var mu sync.Mutex // установка клиента и правка его конфига

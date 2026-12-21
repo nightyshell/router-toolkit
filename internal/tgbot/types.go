@@ -108,6 +108,10 @@ type Hooks struct {
 	// AccessRefresh / AccessClose — кнопки «🔄 Обновить» и «⛔ Закрыть доступ» под сообщением об открытом доступе.
 	AccessRefresh func(app string) bool
 	AccessClose   func(app string) bool
+	// AccessExtend продлевает открытый доступ (туннели) на d; RemoteHeader — HTML открытых доступов для шапки
+	// «🔓 Удалённый доступ» (ссылки, сроки, подробности в свёрнутой цитате); "" — открытых туннелей нет.
+	AccessExtend func(app string, d time.Duration) bool
+	RemoteHeader func() string
 	// CloudPub — подключён ли CloudPub (и что показать: «токен ••••abcd»); CloudPubConnect проверяет и сохраняет
 	// присланный токен или «email пароль»; CloudPubOff удаляет токен.
 	CloudPub        func() (on bool, info string)

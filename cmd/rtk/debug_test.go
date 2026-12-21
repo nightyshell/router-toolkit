@@ -51,23 +51,28 @@ func TestDebugLoginNotesAggregate(t *testing.T) {
 	d := t.TempDir()
 	oldS, oldK := debugStatePath, debugKeysPath
 	debugStatePath, debugKeysPath = d+"/st.json", d+"/keys"
-	defer func() { debugStatePath, debugKeysPath = oldS, oldK; setDebugBot(nil, nil, nil) }()
-	sends, edits := 0, []string{}
-	setDebugBot(nil, func(string) map[int64]int64 { sends++; return map[int64]int64{1: 10} },
-		func(ids map[int64]int64, s string) { edits = append(edits, s) })
+	defer func() { debugStatePath, debugKeysPath = oldS, oldK; setDebugBot(nil, nil) }()
+	var got [][3]string
+	setDebugBot(nil, func(k, r, s string) { got = append(got, [3]string{k, r, s}) })
 	dbgLogins = map[string]*debugLoginNote{}
 	for i := 0; i < 3; i++ {
-		debugOnLogin("root", "SHA256:aaa", "через loca.lt (HTTPS), адрес выхода 1.2.3.4")
+		debugOnLogin("root", "SHA256:aaa", "через loca.lt (HTTPS), адрес выхода 192.0.2.4")
 	}
-	debugOnLogin("root", "SHA256:bbb", "через CloudPub (HTTPS), адрес выхода 5.6.7.8")
-	if sends != 2 || len(edits) != 2 || !strings.Contains(edits[1], "входов: 3") || !strings.Contains(edits[1], "через loca.lt") {
-		t.Fatalf("sends=%d edits=%q", sends, edits)
+	debugOnLogin("root", "SHA256:bbb", "через CloudPub (HTTPS), адрес выхода 192.0.2.8")
+	if len(got) != 4 || !strings.Contains(got[2][2], "входов: 3") || !strings.Contains(got[2][2], "через loca.lt") ||
+		!strings.Contains(got[3][2], "Вход в доступ") || !strings.Contains(got[3][2], "↗️") || strings.Contains(got[3][2], "«⚙️ Управление»") {
+		t.Fatalf("новости: %q", got)
 	}
-	// через 30 минут — новое сообщение
+	for _, g := range got {
+		if g[0] != "dbg:login" || g[1] != "debug" {
+			t.Fatalf("тема/экран: %q", g)
+		}
+	}
+	// через 30 минут — счёт заново
 	dbgLogins["SHA256:aaa"].sentAt = time.Now().Add(-31 * time.Minute)
 	debugOnLogin("root", "SHA256:aaa", "x")
-	if sends != 3 {
-		t.Fatalf("после 30 минут: sends=%d", sends)
+	if !strings.Contains(got[4][2], "Вход в доступ") {
+		t.Fatalf("после 30 минут: %q", got[4][2])
 	}
 }
 

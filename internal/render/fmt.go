@@ -880,13 +880,40 @@ func firstNonEmpty(s ...string) string {
 
 // cloneMarks — признаки неоригинального железа в модели/названии прошивки (порты KeeneticOS на чужие роутеры).
 var cloneMarks = []string{"cudy", "xiaomi", "redmi", "netis", "tp-link", "tplink", "mercusys", "asus", "tenda", "huawei",
-	"mikrotik", "openwrt", "athens", "port", "mod"}
+	"mikrotik", "openwrt", "athens", "port", "mod", "d-link", "dlink", "totolink", "gl-inet", "glinet", "bpi", "h3c", "zte"}
+
+// keeneticFamilies — названия моделей Keenetic (первое слово модели перед «(KN-xxxx)»).
+var keeneticFamilies = map[string]bool{"start": true, "lite": true, "4g": true, "omni": true, "air": true, "extra": true,
+	"city": true, "viva": true, "giga": true, "ultra": true, "peak": true, "hero": true, "speedster": true, "buddy": true,
+	"skipper": true, "runner": true, "explorer": true, "challenger": true, "orbiter": true, "voyager": true, "titan": true,
+	"sprinter": true, "hopper": true, "carrier": true, "giant": true, "roamer": true, "duo": true, "dsl": true, "launcher": true,
+	"keenetic": true}
+
+// foreignModel — первое слово модели похоже на модель чужого железа: не название Keenetic и с цифрами
+// (WBR3000UAX, N6, AX1800, WR3000, BPI-R3). Новые модели Keenetic — словами (Hopper, Sprinter), поэтому слово без
+// цифр, которого нет в списке, считаем оригиналом: меньше ложных срабатываний.
+func foreignModel(model string) bool {
+	name, _, _ := strings.Cut(model, "(")
+	f := strings.Fields(strings.ToLower(name))
+	if len(f) > 0 && f[0] == "keenetic" {
+		f = f[1:]
+	}
+	if len(f) == 0 {
+		return false
+	}
+	w := f[0]
+	if keeneticFamilies[w] || strings.HasPrefix(w, "kn-") {
+		return false
+	}
+	return strings.ContainsAny(w, "0123456789")
+}
 
 // OriginalKeenetic — роутер похож на оригинальный Keenetic (там KeenDNS работает и при сером IP). Проверка
-// осторожная: производитель (manufacturer/vendor) должен содержать «Keenetic», а модель, название прошивки
-// и sandbox — не содержать признаков порта на чужое железо. Нет данных — не оригинальный.
+// осторожная: производитель (manufacturer/vendor) должен содержать «Keenetic», модель — быть моделью Keenetic
+// (порты пишут модель чужого железа: «WBR3000UAX (KN-3811)»), а модель, название прошивки и sandbox — не
+// содержать признаков порта. Нет данных — не оригинальный. Ручная настройка router.original — выше всего.
 func (r VersionInfo) OriginalKeenetic() bool {
-	if !strings.Contains(strings.ToLower(r.Vendor), "keenetic") {
+	if !strings.Contains(strings.ToLower(r.Vendor), "keenetic") || foreignModel(r.Model) {
 		return false
 	}
 	words := strings.FieldsFunc(strings.ToLower(r.Model+" "+r.Title+" "+r.Sandbox), func(c rune) bool {
@@ -894,7 +921,7 @@ func (r VersionInfo) OriginalKeenetic() bool {
 	})
 	for _, w := range words {
 		for _, m := range cloneMarks {
-			if w == m || strings.HasPrefix(w, m) && (m == "cudy" || m == "xiaomi" || m == "redmi" || m == "tp-link" || m == "tplink" || m == "mercusys" || m == "openwrt" || m == "athens") {
+			if w == m || strings.HasPrefix(w, m) && len(m) > 3 && m != "port" {
 				return false
 			}
 		}

@@ -83,7 +83,7 @@ var Providers = []Provider{
 		URLExpr: regexp.MustCompile(`https://[a-z0-9-]+\.cloudpub\.ru`),
 		Skip:    regexp.MustCompile(`^https://(www\.)?cloudpub\.ru`),
 		Limits:  "серверы в России, бесплатно 250 ГБ в месяц",
-		Hint:    "Проверьте подключение CloudPub: «🔓 Удалённый доступ» → «🇷🇺 CloudPub».",
+		Hint:    "Проверьте подключение CloudPub: «🔓 Удалённый доступ» → «⚙️ Настройка доступа» → «🇷🇺 CloudPub».",
 	},
 	{
 		// srv.us: SSH-туннель без регистрации; адрес выводится из публичного ключа, поэтому ключ постоянный

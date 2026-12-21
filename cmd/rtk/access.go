@@ -481,7 +481,7 @@ func renderAccess(title string, exp time.Time, gate bool, v []linkView, final bo
 		b.WriteString("\nЕсли ссылка перестанет открываться, сторожок перезапустит этот туннель — актуальные адреса в «Открытые доступы».")
 	}
 	if final && !rf {
-		b.WriteString("\n\n🇷🇺 Из России эти (зарубежные) ссылки обычно не открываются без VPN. Подключите CloudPub — он работает из РФ: «🔓 Удалённый доступ» → «🇷🇺 Подключить CloudPub».")
+		b.WriteString("\n\n🇷🇺 Из России эти (зарубежные) ссылки обычно не открываются без VPN. Подключите CloudPub — он работает из РФ: «🔓 Удалённый доступ» → «⚙️ Настройка доступа» → «🇷🇺 CloudPub».")
 	}
 	return strings.TrimRight(b.String(), "\n")
 }
