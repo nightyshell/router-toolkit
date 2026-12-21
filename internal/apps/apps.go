@@ -34,8 +34,9 @@ var Catalog = []App{
 		Paths: []string{"opt/bin/magitrickle", "opt/etc/magitrickle", "opt/etc/init.d/S99magitrickle"}, OpkgPkgs: []string{"magitrickle"}},
 	{ID: "firc", Name: "firc", Port: 666, Proto: "http", Note: "запасные порты 999,1666,2666,9999",
 		Paths: []string{"opt/bin/firc", "opt/etc/firc", "opt/etc/init.d/S99firc"}, OpkgPkgs: []string{"firc"}},
-	{ID: "z2k", Name: "z2k web-панель", Port: 8088, Proto: "http", Note: "по умолчанию без пароля!",
-		Paths: []string{"opt/etc/z2k", "opt/bin/z2k", "opt/etc/init.d/S99z2k"}, OpkgPkgs: []string{"z2k"}},
+	// Веб-панель z2k ставится отдельно от z2k (меню z2k → [P]); признак — её служба, порт — из её настроек.
+	{ID: "z2k", Name: "Веб-панель z2k", Port: 8088, Proto: "http", Note: "по умолчанию без пароля!",
+		Paths: []string{"opt/etc/init.d/S96z2k-webpanel"}, portCfg: z2kPanelPort},
 	{ID: "nfqws-web", Name: "nfqws-keenetic-web", Port: 90, Proto: "http",
 		Paths: []string{"opt/share/www/nfqws", "opt/etc/nfqws"}, OpkgPkgs: []string{"nfqws-keenetic-web"}},
 	{ID: "nfqws2-ui", Name: "nfqws2-ui", Port: 8090, Proto: "http",
@@ -130,6 +131,18 @@ func awgPort() int {
 	}
 	json.Unmarshal(b, &s)
 	return s.Port
+}
+
+// z2kPanelFile — файл порта веб-панели z2k (подменяется в тестах).
+var z2kPanelFile = "/opt/zapret2/webpanel/port"
+
+func z2kPanelPort() int {
+	b, err := os.ReadFile(z2kPanelFile)
+	if err != nil {
+		return 0
+	}
+	p, _ := strconv.Atoi(strings.TrimSpace(string(b)))
+	return p
 }
 
 func dropbearPort() int {

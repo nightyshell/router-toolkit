@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -114,6 +115,10 @@ func cmdAppCatalog(ctx context.Context, env *core.Env, a []string) error {
 			core.Choice{ID: "uninstall", Label: "🗑 Удалить", Danger: true},
 		)
 	}
+	if app.ID == "z2k" && cur.Installed {
+		info.WriteString(z2kStatus("/"))
+		acts = append(z2kActs("/"), acts...)
+	}
 	if len(acts) == 0 {
 		fmt.Fprint(env.Out, info.String())
 		return nil
@@ -132,6 +137,9 @@ func cmdAppCatalog(ctx context.Context, env *core.Env, a []string) error {
 		targetUSB = usbMount
 	}
 
+	if strings.HasPrefix(act, "z2k:") {
+		return z2kAction(ctx, env, act)
+	}
 	var title string
 	switch act {
 	case "install":
@@ -293,4 +301,144 @@ func appProgress(ctx context.Context, show func(string), title string) (context.
 		once.Do(func() { close(quit); <-done })
 		return time.Since(start)
 	}
+}
+
+// lanIP — адрес роутера в домашней сети (первый частный IPv4).
+func lanIP() string {
+	as, err := net.InterfaceAddrs()
+	if err != nil {
+		return ""
+	}
+	best := ""
+	for _, a := range as {
+		ipn, ok := a.(*net.IPNet)
+		if !ok || ipn.IP.To4() == nil || ipn.IP.IsLoopback() || !ipn.IP.IsPrivate() {
+			continue
+		}
+		if ip := ipn.IP.String(); best == "" || strings.HasPrefix(ip, "192.168.") && !strings.HasPrefix(best, "192.168.") {
+			best = ip
+		}
+	}
+	return best
+}
+
+// z2kStatus — блок состояния z2k для карточки.
+func z2kStatus(root string) string {
+	var b strings.Builder
+	b.WriteString("\nСлужбы z2k:\n")
+	for _, s := range appcat.Z2KServices(root) {
+		m := "⚪"
+		if s.Running {
+			m = "🟢"
+		}
+		fmt.Fprintf(&b, "%s %s\n", m, s.Name)
+	}
+	// Без путей с «/» в начале: в Telegram они превращаются в ложные команды.
+	if t, err := os.Readlink(filepath.Join(root, "opt/zapret2")); err == nil {
+		lbl := "USB"
+		if i := strings.Index(t, "/tmp/mnt/"); i >= 0 {
+			if f := strings.SplitN(t[i+len("/tmp/mnt/"):], "/", 2); f[0] != "" {
+				lbl = "USB «" + f[0] + "»"
+			}
+		}
+		fmt.Fprintf(&b, "📍 Файлы z2k: на %s\n", lbl)
+	} else {
+		b.WriteString("📍 Файлы z2k: во встроенной памяти\n")
+	}
+	p := appcat.ReadZ2KPanel(root)
+	switch {
+	case !p.Installed:
+		b.WriteString("🌐 Веб-панель: не установлена (ставится отдельно)\n")
+	case p.Running:
+		fmt.Fprintf(&b, "🌐 Веб-панель: 🟢 %s · вход: %s\n", p.URL(lanIP()), p.Access())
+	default:
+		fmt.Fprintf(&b, "🌐 Веб-панель: ⚪ остановлена (%s)\n", p.URL(lanIP()))
+	}
+	return b.String()
+}
+
+// z2kActs — кнопки управления z2k.
+func z2kActs(root string) []core.Choice {
+	acts := []core.Choice{{ID: "z2k:restart", Label: "🔄 Перезапустить z2k"}, {ID: "z2k:geo", Label: "📥 Обновить geosite"}}
+	if appcat.ReadZ2KPanel(root).Installed {
+		return append(acts, core.Choice{ID: "z2k:wpinfo", Label: "🔑 Адрес и вход в веб-панель"},
+			core.Choice{ID: "z2k:wprestart", Label: "🔄 Перезапустить веб-панель"},
+			core.Choice{ID: "z2k:wpremove", Label: "🗑 Удалить веб-панель", Danger: true})
+	}
+	return append(acts, core.Choice{ID: "z2k:wpinstall", Label: "🌐 Установить веб-панель"})
+}
+
+var z2kRoot = "/"
+
+// z2kAction — действие с z2k: подтверждение (где нужно), занятие слота, живой ход, проверенный итог.
+func z2kAction(ctx context.Context, env *core.Env, act string) error {
+	root := z2kRoot
+	if act == "z2k:wpinfo" {
+		p := appcat.ReadZ2KPanel(root)
+		if !p.Installed {
+			return fmt.Errorf("веб-панель z2k не установлена")
+		}
+		state := "работает"
+		if !p.Running {
+			state = "остановлена"
+		}
+		// Секретов нет: панель либо без входа, либо спрашивает учётку роутера — ничего не логируется.
+		fmt.Fprintf(env.Out, "🌐 Веб-панель z2k (%s)\nАдрес в домашней сети: %s\nВход: %s\nСнаружи: «Удалённый доступ» → «Веб-панель z2k».\nВход по паролю включается в меню z2k: z2k menu → [P] → 6.\n", state, p.URL(lanIP()), p.Access())
+		return nil
+	}
+	titles := map[string]string{
+		"z2k:restart": "🔄 Перезапуск z2k", "z2k:geo": "📥 Обновление geosite",
+		"z2k:wpinstall": "🌐 Установка веб-панели z2k", "z2k:wprestart": "🔄 Перезапуск веб-панели z2k", "z2k:wpremove": "🗑 Удаление веб-панели z2k",
+	}
+	title, ok := titles[act]
+	if !ok {
+		return fmt.Errorf("неизвестное действие %q", act)
+	}
+	switch act {
+	case "z2k:wpinstall":
+		ok, err := env.UI.Confirm(ctx, "Установить веб-панель z2k? Будут установлены lighttpd и lighttpd-mod-cgi во встроенную память (≈0,6 МиБ), панель — порт 8088 в домашней сети.", "z2k-webpanel")
+		if err != nil || !ok {
+			return core.ErrCancelled
+		}
+	case "z2k:wpremove":
+		ok, err := env.UI.Confirm(ctx, "Удалить веб-панель z2k?", "z2k-webpanel")
+		if err != nil || !ok {
+			return core.ErrCancelled
+		}
+	}
+	release, err := appcat.Begin(title)
+	if err != nil {
+		return err
+	}
+	defer release()
+	pctx, stop := appProgress(ctx, env.Progress, title)
+	var buf strings.Builder
+	switch act {
+	case "z2k:restart":
+		err = appcat.Z2KRestart(pctx, root, &buf)
+	case "z2k:geo":
+		err = appcat.Z2KGeosite(pctx, root, &buf)
+	case "z2k:wpinstall":
+		err = appcat.Z2KPanelInstall(pctx, root, &buf)
+	case "z2k:wprestart":
+		err = appcat.Z2KPanelRestart(pctx, root, &buf)
+	case "z2k:wpremove":
+		err = appcat.Z2KPanelRemove(pctx, root, &buf)
+	}
+	elapsed := stop()
+	rlog.PersistEvent("apps %s — %s за %s", act, map[bool]string{true: "готово", false: "ошибка"}[err == nil], elapsed.Round(time.Second))
+	if log := strings.TrimSpace(buf.String()); log != "" {
+		r := []rune(log)
+		if len(r) > 1500 {
+			log = "…" + string(r[len(r)-1500:])
+		}
+		fmt.Fprintln(env.Out, log)
+	}
+	if err == nil {
+		fmt.Fprintf(env.Out, "\n✅ Готово за %d с.\n", int(elapsed.Seconds()))
+	} else {
+		fmt.Fprintf(env.Out, "\n❌ Не удалось за %d с.\n", int(elapsed.Seconds()))
+	}
+	fmt.Fprint(env.Out, z2kStatus(root))
+	return err
 }
