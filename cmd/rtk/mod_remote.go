@@ -43,6 +43,7 @@ func (remoteMod) Commands() []core.Command {
 		{Name: "access-test", Help: "access-test <приложение|порт> [секунд]: открыть доступ как кнопка «Открыть доступ» (все туннели сразу), показать ссылки и память, закрыть", Run: cmdAccessTest},
 		{Name: "web-test", Help: "web-test <приложение|порт> <провайдер> [секунд]: открыть веб-интерфейс через прокси и туннель на время проверки", Run: cmdWebTest},
 		{Name: "cloudpub", Help: "cloudpub [status|connect|disconnect]: CloudPub (работает из России); connect читает токен или «email пароль» со стандартного ввода", Run: cmdCloudPub},
+		{Name: "cloudflare", Label: "Резервный Cloudflare", Help: "cloudflare [status|on|off|remove]: резервный туннель Cloudflare (по умолчанию выключен; ~25 МБ места, ~35 МБ памяти)", TG: true, Menu: menu.Remote, Admin: true, Run: cmdCloudflare},
 		{Name: "fw-apply", Help: "восстановить правила (вызывается ndm-хуком netfilter.d)", Run: cmdFWApply},
 	}
 }
@@ -205,7 +206,14 @@ func cmdOpen(ctx context.Context, env *core.Env, a []string) error {
 		acc.publish()
 		return nil
 	}
-	fmt.Fprintln(env.Out, text)
+	tunMu.Lock()
+	up := upCount(viewOf(acc))
+	tunMu.Unlock()
+	note, _ := cfOffer(env, up)
+	if note != "" {
+		note += " Команда: cloudflare on"
+	}
+	fmt.Fprintln(env.Out, text+note)
 	return nil
 }
 
@@ -239,7 +247,7 @@ func tunnelOrder(env *core.Env) []string {
 			r = append(r, id)
 		}
 	}
-	return r
+	return withoutCF(env, r)
 }
 
 func ipAddrFromCfg(ctx context.Context, env *core.Env) netip.Addr {

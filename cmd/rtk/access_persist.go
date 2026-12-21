@@ -127,8 +127,18 @@ func (a *access) publish() {
 		htext = "♻️ Бот перезапускался — доступ восстановлен, ссылки могли смениться.\n\n" + htext
 	}
 	scr, chat, msg := a.screen, a.chat, a.msg
+	env := a.env
 	tunMu.Unlock()
 	btns := accessButtons(a.App)
+	if final {
+		if note, row := cfOffer(env, upCount(views)); note != "" {
+			text += note
+			htext += esc(note)
+			if row != nil {
+				btns = append([][][2]string{row}, btns...)
+			}
+		}
+	}
 	hbtns := btns // ссылки — в тексте, кнопки — только управление
 	if scr != nil {
 		if hs, ok := scr.(htmlScreen); ok {
@@ -400,4 +410,14 @@ func notifyExpired(a *access) {
 	if ed != nil && a.chat != 0 && a.msg > 0 {
 		ed(a.chat, a.msg, text, btns)
 	}
+}
+
+func upCount(v []linkView) int {
+	n := 0
+	for _, l := range v {
+		if l.State == linkUp {
+			n++
+		}
+	}
+	return n
 }

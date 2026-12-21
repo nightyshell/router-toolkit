@@ -222,7 +222,7 @@ func debugProviders() []string {
 		p = append(p, "https-cloudpub")
 	}
 	p = append(p, "https-loca.lt", "https-pinggy", "https-localhost.run")
-	cf := tunnel.HaveBinary("cloudflared")
+	cf := cfEnabled(env) && tunnel.HaveBinary("cloudflared") // по умолчанию выключен
 	if cf {
 		p = append(p, "https-cloudflared")
 	}
