@@ -39,9 +39,7 @@ func isTunnel(o OpenAccess) bool { return strings.HasPrefix(o.Kind, "тунне�
 
 // remoteCrumb — путь к разделу (как в обычных разделах), HTML.
 func (b *Bot) remoteCrumb() string {
-	t, _ := b.sectionScreen(menu.Remote)
-	first, _, _ := strings.Cut(t, "\n")
-	return "<b>" + html.EscapeString(first) + "</b>"
+	return html.EscapeString(menu.Breadcrumb(menu.Remote)) // ссылки на разделы ставит renderView (crumbify)
 }
 
 // localServices — «Веб-интерфейс роутера (:80), SSH (:222)»; open — уже открытые (не показываем).
@@ -58,12 +56,25 @@ func (b *Bot) localServices(open map[string]bool) []AppInfo {
 	return out
 }
 
-func servicesLine(list []AppInfo) string {
+// serviceName — короткое понятное имя сервиса: «Web-интерфейс», «SSH», остальные — без пояснений в скобках.
+func serviceName(a AppInfo) string {
+	switch a.ID {
+	case "keenetic":
+		return "Web-интерфейс"
+	case "ssh":
+		return "SSH"
+	}
+	n, _, _ := strings.Cut(a.Name, " (")
+	return strings.TrimSpace(n)
+}
+
+// servicesList — «• Web-интерфейс <code>:80</code>» по строке на сервис (HTML).
+func servicesList(list []AppInfo) string {
 	var p []string
 	for _, a := range list {
-		p = append(p, fmt.Sprintf("%s (:%d)", html.EscapeString(a.Name), a.Port))
+		p = append(p, fmt.Sprintf("• %s <code>:%d</code>", html.EscapeString(serviceName(a)), a.Port))
 	}
-	return strings.Join(p, ", ")
+	return strings.Join(p, "\n")
 }
 
 // remoteView — экран раздела.
@@ -73,8 +84,8 @@ func (b *Bot) remoteView(ctx context.Context) view {
 	sb.WriteString(b.remoteCrumb() + "\n\n")
 	if len(opens) == 0 {
 		sb.WriteString("🔒 <b>Из интернета сейчас всё закрыто</b>")
-		if l := servicesLine(b.localServices(nil)); l != "" {
-			sb.WriteString("\nЛокальные сервисы: " + l)
+		if l := servicesList(b.localServices(nil)); l != "" {
+			sb.WriteString("\n\nЛокальные сервисы:\n" + l)
 		}
 		return view{sb.String(), true, [][]button{{{"🔓 Открыть доступ", "c:remote_open"}},
 			{{"⚙️ Настройка доступа", "rs:"}}, remoteBackRow()}}
@@ -102,7 +113,7 @@ func (b *Bot) remoteScreen(ctx context.Context, chat, msg int64) {
 func (b *Bot) remoteSettings(ctx context.Context, chat, msg int64) {
 	opens := b.opens()
 	var rows [][]button
-	text := b.remoteCrumb() + " › <b>⚙️ Настройка доступа</b>"
+	text := b.remoteCrumb() + " › ⚙️ Настройка доступа"
 	open := map[string]bool{}
 	tunnels := 0
 	for _, o := range opens {

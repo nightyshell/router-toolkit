@@ -20,8 +20,8 @@ func remoteBot(t *testing.T, m *mockTG, f *remoteFake) *Bot {
 	b := newTestBot(t, m)
 	b.Hooks.Opens = func() []OpenAccess { return append([]OpenAccess(nil), f.opens...) }
 	b.Hooks.Apps = func() []AppInfo {
-		return []AppInfo{{ID: "web", Name: "Веб-интерфейс роутера", Port: 80, Running: true, HTTP: true},
-			{ID: "ssh", Name: "SSH", Port: 222, Running: true}, {ID: "tr", Name: "Transmission", Port: 9091}}
+		return []AppInfo{{ID: "keenetic", Name: "Веб-интерфейс роутера (NDMS)", Port: 80, Running: true, HTTP: true},
+			{ID: "ssh", Name: "SSH Entware (dropbear)", Port: 222, Running: true}, {ID: "adg", Name: "AdGuard Home", Port: 3000, Running: true}, {ID: "tr", Name: "Transmission", Port: 9091}}
 	}
 	b.Hooks.RemoteHeader = func() string {
 		if len(f.opens) == 0 {
@@ -53,7 +53,8 @@ func TestRemoteClosedScreen(t *testing.T) {
 	e, _ := m.last("editMessageText")
 	txt, kb := e.Form["text"], labels(e)
 	if e.Form["parse_mode"] != "HTML" || !strings.Contains(txt, "🔒 <b>Из интернета сейчас всё закрыто</b>") ||
-		!strings.Contains(txt, "Локальные сервисы: Веб-интерфейс роутера (:80), SSH (:222)") || strings.Contains(txt, "Transmission") ||
+		!strings.Contains(txt, "\n\nЛокальные сервисы:\n• Web-интерфейс <code>:80</code>\n• SSH <code>:222</code>\n• AdGuard Home <code>:3000</code>") ||
+		strings.Contains(txt, "NDMS") || strings.Contains(txt, "dropbear") || strings.Contains(txt, "Transmission") ||
 		strings.Contains(txt, "▶") {
 		t.Fatalf("текст: %q", txt)
 	}

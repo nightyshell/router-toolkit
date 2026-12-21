@@ -103,3 +103,21 @@ func Resolve(sec string) string {
 	}
 	return sec
 }
+
+// IDs — короткие латинские имена разделов (для ссылок /start go_m_<id> в «хлебных крошках»).
+var IDs = map[string]string{
+	Status: "status", Net: "net", Home: "home", Rules: "rules", Control: "control", Entware: "extra",
+	SysMon: "sysmon", TrafMon: "trafmon", WifiMon: "wifimon", Filters: "filters", Firewall: "firewall",
+	PortFwd: "portfwd", Routing: "routing", Domain: "domain", WifiACL: "wifiacl", Remote: "remote",
+	Storage: "storage", Access: "access", Diag: "diag", Apps: "apps",
+}
+
+// ByID — раздел по короткому имени ("" — нет такого).
+func ByID(id string) string {
+	for sec, i := range IDs {
+		if i == id {
+			return sec
+		}
+	}
+	return ""
+}

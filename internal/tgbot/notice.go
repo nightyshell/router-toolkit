@@ -187,9 +187,10 @@ func (b *Bot) renderView(ctx context.Context, chat, msg int64, route string, v v
 		notes = nil // баннер выключен: экран не меняет высоту, о новом — счётчик на кнопке
 	}
 	user := ""
-	if len(notes) > 0 {
+	if len(notes) > 0 || hasCrumb(v.text) {
 		user = b.username(ctx)
 	}
+	v.text, v.asHTML = crumbify(user, v.text, v.asHTML)
 	text, asHTML := compose(user, notes, v)
 	return b.showRaw(ctx, chat, msg, text, v.rows, asHTML, orig)
 }
@@ -275,7 +276,16 @@ func (b *Bot) goRoute(ctx context.Context, chat, msg int64, route string) {
 	b.mu.Lock()
 	v, ok := st.views[route]
 	b.mu.Unlock()
+	if sec := menu.ByID(strings.TrimPrefix(route, "m_")); strings.HasPrefix(route, "m_") && sec != "" {
+		b.onButton(ctx, chat, msg, "m:"+sec) // «хлебная крошка»: раздел в том же окне
+		return
+	}
 	switch {
+	case route == "nc":
+		b.noticeCenter(ctx, chat, msg, "")
+	case route == "menu":
+		b.setRoute(chat, "menu")
+		b.mainMenu(ctx, chat, msg)
 	case strings.HasPrefix(route, "access_") && b.Hooks.Opens != nil || route == remoteRoute:
 		b.remoteScreen(ctx, chat, msg) // все открытые доступы — в шапке «🔓 Удалённый доступ»
 	case ok:
@@ -481,4 +491,66 @@ func (b *Bot) noticeCenter(ctx context.Context, chat, msg int64, act string) {
 	}
 	rows = append(rows, []button{{"◀️ Назад", "nm:"}, {"🏠 Меню", "nm:"}})
 	b.renderView(ctx, chat, msg, "nc", view{sb.String(), true, rows})
+}
+
+// ---------- «хлебные крошки» ----------
+
+const ncTitle = "🔔 Уведомления"
+
+// crumbRoute — адрес для ссылки на сегмент пути ("" — сегмент не раздел).
+func crumbRoute(seg string) string {
+	if seg == ncTitle {
+		return "nc"
+	}
+	if id := menu.IDs[seg]; id != "" {
+		return "m_" + id
+	}
+	return ""
+}
+
+// splitCrumb — путь «A › B › C» из первой строки экрана (теги <b> не мешают); nil — строка не путь.
+func splitCrumb(text string) (segs []string, rest string) {
+	first, rest, _ := strings.Cut(text, "\n")
+	plain := html.UnescapeString(tagRe.ReplaceAllString(first, ""))
+	segs = strings.Split(plain, " › ")
+	if crumbRoute(strings.TrimSpace(segs[0])) == "" || len(segs) == 1 && strings.TrimSpace(segs[0]) == ncTitle {
+		return nil, ""
+	}
+	for i := range segs {
+		segs[i] = strings.TrimSpace(segs[i])
+	}
+	return segs, rest
+}
+
+func hasCrumb(text string) bool { s, _ := splitCrumb(text); return s != nil }
+
+// crumbify превращает первую строку-путь в HTML: родители — ссылки /start go_<адрес> (без имени бота — простым
+// текстом), текущий раздел — жирным. Простой текст ниже экранируется (итог — HTML), HTML — не трогается.
+func crumbify(user, text string, asHTML bool) (string, bool) {
+	segs, rest := splitCrumb(text)
+	if segs == nil {
+		return text, asHTML
+	}
+	if !asHTML {
+		rest = html.EscapeString(rest)
+	}
+	parts := make([]string, len(segs))
+	for i, sg := range segs {
+		e := html.EscapeString(sg)
+		switch {
+		case i == len(segs)-1:
+			parts[i] = "<b>" + e + "</b>"
+		default:
+			if l := startLink(user, routeParam(crumbRoute(sg)), e); l != "" {
+				parts[i] = l
+			} else {
+				parts[i] = e
+			}
+		}
+	}
+	out := strings.Join(parts, " › ")
+	if strings.Contains(text, "\n") {
+		out += "\n" + rest
+	}
+	return out, true
 }
