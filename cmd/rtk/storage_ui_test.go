@@ -53,9 +53,9 @@ func flat(rows [][][2]string) string {
 func TestStorageOverviewAndEmpty(t *testing.T) {
 	fakeStorage(t, testInv())
 	h, rows := storageView("")
-	for _, w := range []string{"⚙️ Управление › 💾 Накопители и USB\n\n💾 <b>Встроенное хранилище</b> · UBIFS\n└─ 60.0 MiB / 66.0 MiB (свободно 6.0 MiB) · 🧩 Entware\n⚠️ Мало места",
-		"💽 <b>sda</b> · Stick · 8.0 GiB\n├─ <code>sda1</code> «APPS» · ext4 · 512.0 MiB / 1.0 GiB · 🧩 Entware\n└─ <code>sda2</code> «SWAP» · swap · 256.0 MiB · ⚡ Swap (активен)",
-		"💽 <b>sdb</b> · Acme SSD · 29.8 GiB · USB 3.0\n├─ <code>sdb1</code> «DATA» · ext4 · 5.0 GiB / 20.0 GiB · 📂 Данные\n└─ <code>sdb2</code> «BACKUP» · ext4 · 2.0 GiB · 🛡 Бэкапы · не подключён"} {
+	for _, w := range []string{"⚙️ Управление › 💾 Накопители и USB\n\n💾 <b>Встроенное хранилище</b> · UBIFS\n└─ ▰▰▰▰▰▰▰▰▰▱ 90% · 60.0 MiB / 66.0 MiB (свободно 6.0 MiB) · 🧩 Entware\n⚠️ Мало места",
+		"💽 <b>sda</b> · Stick · 8.0 GiB\n   🟦🟩⬜⬜⬜⬜⬜⬜⬜⬜\n├─ 🟦 <code>sda1</code> «APPS» · ext4 · 🧩 Entware\n│  ▰▰▰▰▰▱▱▱▱▱ 50% · 512.0 MiB / 1.0 GiB\n├─ 🟩 <code>sda2</code> «SWAP» · swap · 256.0 MiB · ⚡ Swap (активен)\n└─ ⬜ Неразмечено · 6.8 GiB",
+		"💽 <b>sdb</b> · Acme SSD · 29.8 GiB · USB 3.0\n   🟦🟦🟦🟦🟦🟦🟦🟩⬜⬜\n├─ 🟦 <code>sdb1</code> «DATA» · ext4 · 📂 Данные\n│  ▰▰▰▱▱▱▱▱▱▱ 25% · 5.0 GiB / 20.0 GiB\n├─ 🟩 <code>sdb2</code> «BACKUP» · ext4 · 2.0 GiB · 🛡 Бэкапы · не подключён\n└─ ⬜ Неразмечено · 7.8 GiB"} {
 		if !strings.Contains(h, w) {
 			t.Fatalf("нет %q:\n%s", w, h)
 		}
@@ -93,7 +93,7 @@ func TestStorageDiskAndPartitionGuards(t *testing.T) {
 	h, rows = storageView("d:sdb")
 	f = flat(rows)
 	if !strings.Contains(f, "🛠 Разметить диск=sv:w:sdb") || !strings.Contains(f, "⏏️ Безопасно извлечь=sv:ej:sdb") ||
-		!strings.Contains(h, "<code>/tmp/mnt/DATA</code> · свободно 15.0 GiB из 20.0 GiB") || !strings.Contains(h, "⏏️ не подключён") {
+		!strings.Contains(h, "🟦🟦🟦🟦🟦🟦🟦🟩⬜⬜\n\n🟦 <b>sdb1 «DATA»</b>") || !strings.Contains(h, "▰▰▰▱▱▱▱▱▱▱ 25% · занято 5.0 GiB из 20.0 GiB · свободно 15.0 GiB") || !strings.Contains(h, "⬜ Неразмечено · 7.8 GiB") || !strings.Contains(h, "⏏️ не подключён") {
 		t.Fatalf("sdb: %s\n%s", h, f)
 	}
 	_, rows = storageView("p:sdb1")
@@ -205,26 +205,87 @@ func TestStorageNoBarePaths(t *testing.T) {
 // Роли — по факту: Entware только там, где смонтирован /opt; каталоги rtk-backup/rtk-apps; swap с состоянием.
 func TestStorageTreeRoles(t *testing.T) {
 	m := func(dir string) *storage.Mount { return &storage.Mount{Dir: dir, Total: 4 << 30, Free: 3 << 30} }
-	inv := []storage.DiskView{{Name: "sdc", Model: "Flash", Size: 4 << 30, USB: "USB 2.0", Parts: []storage.PartView{
-		{Name: "sdc1", Label: "ENTWARE", FS: "ext4", Mount: m("/tmp/mnt/E"), Use: storage.UseApps},
-		{Name: "sdc2", Label: "OPKG", FS: "ext4", Mount: m("/opt"), IsOpt: true},
-		{Name: "sdc3", Label: "SWAP", FS: "swap", Use: storage.UseSwap},
-		{Name: "sdc4", Label: "WIN", FS: "exfat", Mount: m("/tmp/mnt/W")},
-		{Name: "sdc5", Label: "X", FS: "ext4", Mount: m("/tmp/mnt/X")}}}}
+	inv := []storage.DiskView{{Name: "sdc", Model: "Flash", Size: 20 << 30, USB: "USB 2.0", Parts: []storage.PartView{
+		{Name: "sdc1", Label: "ENTWARE", FS: "ext4", Size: 4 << 30, Mount: m("/tmp/mnt/E"), Use: storage.UseApps},
+		{Name: "sdc2", Label: "OPKG", FS: "ext4", Size: 4 << 30, Mount: m("/opt"), IsOpt: true},
+		{Name: "sdc3", Label: "SWAP", FS: "swap", Size: 256 << 20, Use: storage.UseSwap},
+		{Name: "sdc4", Label: "WIN", FS: "exfat", Size: 4 << 30, Mount: m("/tmp/mnt/W")},
+		{Name: "sdc5", Label: "X", FS: "ext4", Size: 7808 << 20, Mount: m("/tmp/mnt/X")}}}}
 	fakeStorage(t, inv)
 	stOpt = func() (storage.FSUsage, bool) { return storage.FSUsage{Dev: "/dev/sdc2", FS: "ext4"}, true }
 	stHasDir = func(p string) bool { return p == "/tmp/mnt/X/rtk-backup" || p == "/tmp/mnt/X/rtk-apps" }
 	h, _ := storageView("")
-	want := "💽 <b>sdc</b> · Flash · 4.0 GiB · USB 2.0\n" +
-		"├─ <code>sdc1</code> «ENTWARE» · ext4 · 1.0 GiB / 4.0 GiB · 📦 Приложения\n" +
-		"├─ <code>sdc2</code> «OPKG» · ext4 · 1.0 GiB / 4.0 GiB · 🧩 Entware\n" +
-		"├─ <code>sdc3</code> «SWAP» · swap · 0 B · ⚡ Swap (выкл)\n" +
-		"├─ <code>sdc4</code> «WIN» · exFAT · 1.0 GiB / 4.0 GiB · 📂 Данные\n" +
-		"└─ <code>sdc5</code> «X» · ext4 · 1.0 GiB / 4.0 GiB · 📦 Приложения · 🛡 Бэкапы"
+	want := "💽 <b>sdc</b> · Flash · 20.0 GiB · USB 2.0\n   🟦🟦🟩🟩🟨🟪🟪🟧🟧🟧\n" +
+		"├─ 🟦 <code>sdc1</code> «ENTWARE» · ext4 · 📦 Приложения\n│  ▰▰▰▱▱▱▱▱▱▱ 25% · 1.0 GiB / 4.0 GiB\n" +
+		"├─ 🟩 <code>sdc2</code> «OPKG» · ext4 · 🧩 Entware\n│  ▰▰▰▱▱▱▱▱▱▱ 25% · 1.0 GiB / 4.0 GiB\n" +
+		"├─ 🟨 <code>sdc3</code> «SWAP» · swap · 256.0 MiB · ⚡ Swap (выкл)\n" +
+		"├─ 🟪 <code>sdc4</code> «WIN» · exFAT · 📂 Данные\n│  ▰▰▰▱▱▱▱▱▱▱ 25% · 1.0 GiB / 4.0 GiB\n" +
+		"└─ 🟧 <code>sdc5</code> «X» · ext4 · 📦 Приложения · 🛡 Бэкапы\n   ▰▰▰▱▱▱▱▱▱▱ 25% · 1.0 GiB / 4.0 GiB"
 	if !strings.Contains(h, want) || strings.Contains(h, "Встроенное хранилище") || strings.Count(h, "🧩 Entware") != 1 {
 		t.Fatalf("дерево:\n%s", h)
 	}
 	if m := bareCommand(h); m != "" {
 		t.Fatalf("голый путь %q", m)
 	}
+}
+
+func TestDiskMapMath(t *testing.T) {
+	const g = uint64(1 << 30)
+	count := func(m string) int { return len([]rune(m)) }
+	for _, c := range []struct {
+		sizes []uint64
+		disk  uint64
+		want  string
+	}{
+		{nil, 8 * g, "⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜"},
+		{[]uint64{0, 0}, 8 * g, "⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜"},
+		{[]uint64{8 * g}, 8 * g, "🟦🟦🟦🟦🟦🟦🟦🟦🟦🟦"},
+		{[]uint64{8*g - 10<<20}, 8 * g, "🟦🟦🟦🟦🟦🟦🟦🟦🟦🟦"},                      // хвост < 16 МиБ — не показываем
+		{[]uint64{2 * g, 256 << 20, 29 * g}, 31*g + 256<<20, "🟦🟩🟨🟨🟨🟨🟨🟨🟨🟨"}, // маленький swap — 1 квадрат
+		{[]uint64{1 * g}, 8 * g, "🟦⬜⬜⬜⬜⬜⬜⬜⬜⬜"},
+		{[]uint64{1, 1, 1, 1, 1, 1, 1, 1}, 8, "🟦🟦🟩🟩🟨🟪🟧🟥🟫🟦"}, // цвета по кругу
+	} {
+		if m := diskMap(c.sizes, c.disk); m != c.want || count(m) != 10 {
+			t.Fatalf("%v/%d: %s", c.sizes, c.disk, m)
+		}
+	}
+	many := make([]uint64, 12)
+	for i := range many {
+		many[i] = g
+	}
+	if count(diskMap(many, 12*g)) != 10 {
+		t.Fatal("больше 10 разделов — всё равно 10 квадратов")
+	}
+}
+
+func TestFillBar(t *testing.T) {
+	for _, c := range []struct {
+		u, t uint64
+		want string
+	}{{0, 100, "▱▱▱▱▱▱▱▱▱▱ 0%"}, {50, 100, "▰▰▰▰▰▱▱▱▱▱ 50%"}, {82, 100, "▰▰▰▰▰▰▰▰▱▱ 82%"}, {100, 100, "▰▰▰▰▰▰▰▰▰▰ 100%"},
+		{5, 100, "▰▱▱▱▱▱▱▱▱▱ 5%"}, {24 << 10, 3686 << 20, "▱▱▱▱▱▱▱▱▱▱ 0%"}, {5, 0, "▱▱▱▱▱▱▱▱▱▱ 0%"}, {300, 100, "▰▰▰▰▰▰▰▰▰▰ 100%"}} {
+		if g := fillBar(c.u, c.t); g != c.want {
+			t.Fatalf("%d/%d: %q", c.u, c.t, g)
+		}
+	}
+}
+
+func TestPartitionCardAndWizardMaps(t *testing.T) {
+	inv := testInv()
+	inv[0].Parts[1].SwapTotal, inv[0].Parts[1].SwapUsed = 256<<20, 64<<20
+	fakeStorage(t, inv)
+	h, _ := storageView("p:sdb1")
+	if !strings.Contains(h, "▰▰▰▱▱▱▱▱▱▱ 25% · занято 5.0 GiB из 20.0 GiB · свободно 15.0 GiB") || bareCommand(h) != "" {
+		t.Fatal(h)
+	}
+	if h, _ := storageView(""); !strings.Contains(h, "├─ 🟩 <code>sda2</code> «SWAP» · swap · ⚡ Swap (активен)\n│  ▰▰▰▱▱▱▱▱▱▱ 25% · 64.0 MiB / 256.0 MiB") {
+		t.Fatal(h)
+	}
+	h, _ = storageView("wp:sdb:asd")
+	if !strings.Contains(h, "\n🟦🟩🟨🟨🟨🟨🟨🟨🟨🟨\n🟦 1 · 📦 <b>APPS</b>") || !strings.Contains(h, "🟩 2 · ⚡ <b>SWAP</b>") || !strings.Contains(h, "🟨 3 · 📂 <b>DATA</b>") || bareCommand(h) != "" {
+		t.Fatal(h)
+	}
+	t.Log("\n" + h)
+	h, _ = storageView("")
+	t.Log("\n" + h)
 }

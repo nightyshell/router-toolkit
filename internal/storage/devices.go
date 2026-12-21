@@ -3,6 +3,7 @@ package storage
 import (
 	"bytes"
 	"encoding/binary"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -24,15 +25,16 @@ const (
 
 // PartView — раздел USB-диска.
 type PartView struct {
-	Dev, Name string // /dev/sda1, sda1
-	Num       int
-	Label, FS string // FS: ext4 | ext3 | ext2 | exfat | vfat | ntfs | swap | ""
-	Size      uint64
-	Mount     *Mount
-	Swap      bool // активен как swap (/proc/swaps)
-	IsOpt     bool // здесь Entware (/opt) — форматировать/отключать нельзя
-	System    bool // смонтирован как / или /storage
-	Use       string
+	Dev, Name           string // /dev/sda1, sda1
+	Num                 int
+	Label, FS           string // FS: ext4 | ext3 | ext2 | exfat | vfat | ntfs | swap | ""
+	Size                uint64
+	Mount               *Mount
+	Swap                bool   // активен как swap (/proc/swaps)
+	SwapTotal, SwapUsed uint64 // байт, из /proc/swaps
+	IsOpt               bool   // здесь Entware (/opt) — форматировать/отключать нельзя
+	System              bool   // смонтирован как / или /storage
+	Use                 string
 }
 
 // DiskView — USB-диск с разделами.
@@ -102,6 +104,7 @@ func FindDisk(name string) (DiskView, bool) {
 }
 
 func buildInventory(disks []Disk, ms []Mount, swaps map[string]bool, optDev string, probe func(string) (string, string)) []DiskView {
+	swapUse := swapUsage(procSwaps)
 	var out []DiskView
 	for _, d := range disks {
 		dv := DiskView{Name: d.Name, Dev: devPrefix + d.Name, Model: d.Model, Size: d.SizeBytes, Removable: d.Removable}
@@ -117,6 +120,9 @@ func buildInventory(disks []Disk, ms []Mount, swaps map[string]bool, optDev stri
 				continue
 			}
 			p := PartView{Dev: devPrefix + pn, Name: pn, Swap: swaps[devPrefix+pn]}
+			if u, ok := swapUse[p.Dev]; ok {
+				p.SwapTotal, p.SwapUsed = u[0], u[1]
+			}
 			for _, c := range m[2] {
 				p.Num = p.Num*10 + int(c-'0')
 			}
@@ -302,4 +308,21 @@ func FSName(fs string) string {
 // USBVersion — «USB 2.0» по скорости порта в Мбит/с ("" — неизвестно).
 func USBVersion(mbit string) string {
 	return map[string]string{"1.5": "USB 1.0", "12": "USB 1.1", "480": "USB 2.0", "5000": "USB 3.0", "10000": "USB 3.1", "20000": "USB 3.2"}[mbit]
+}
+
+// swapUsage — размер и занятость swap-разделов из /proc/swaps (байт).
+func swapUsage(path string) map[string][2]uint64 {
+	out := map[string][2]uint64{}
+	b, _ := os.ReadFile(path)
+	for i, l := range strings.Split(string(b), "\n") {
+		f := strings.Fields(l)
+		if i == 0 || len(f) < 4 {
+			continue
+		}
+		var size, used uint64
+		fmt.Sscan(f[2], &size)
+		fmt.Sscan(f[3], &used)
+		out[f[0]] = [2]uint64{size << 10, used << 10}
+	}
+	return out
 }

@@ -142,8 +142,8 @@ func stOverview() (string, [][][2]string) {
 		if fs == "" {
 			fs = "UBIFS"
 		}
-		fmt.Fprintf(&sb, "\n💾 <b>Встроенное хранилище</b> · %s\n└─ %s / %s (свободно %s) · 🧩 Entware",
-			html.EscapeString(fs), storage.Human(u.Used), storage.Human(u.Total), storage.Human(u.Avail))
+		fmt.Fprintf(&sb, "\n💾 <b>Встроенное хранилище</b> · %s\n└─ %s · %s / %s (свободно %s) · 🧩 Entware",
+			html.EscapeString(fs), fillBar(u.Used, u.Total), storage.Human(u.Used), storage.Human(u.Total), storage.Human(u.Avail))
 		if storage.LowSpace(u) {
 			sb.WriteString("\n⚠️ Мало места — перенесите приложения и бэкапы на USB-накопитель.")
 		}
@@ -159,16 +159,21 @@ func stOverview() (string, [][][2]string) {
 		}
 	}
 	for _, d := range inv {
-		sb.WriteString("\n" + stDiskHead(d))
-		if len(d.Parts) == 0 {
-			sb.WriteString("\n└─ не размечен — разметьте мастером")
-		}
+		sb.WriteString("\n" + stDiskHead(d) + "\n   " + diskMap(diskSizes(d), d.Size))
+		un := diskUnalloc(d)
 		for i, p := range d.Parts {
-			br := "├─ "
-			if i == len(d.Parts)-1 {
-				br = "└─ "
+			last := i == len(d.Parts)-1 && un == 0
+			br, cont := "├─ ", "│  "
+			if last {
+				br, cont = "└─ ", "   "
 			}
-			sb.WriteString("\n" + br + stTreeLine(p))
+			sb.WriteString("\n" + br + partColor(i) + " " + stTreeLine(p))
+			if u, t, ok := partUsage(p); ok {
+				sb.WriteString("\n" + cont + fillBar(u, t) + " · " + storage.Human(u) + " / " + storage.Human(t))
+			}
+		}
+		if un > 0 {
+			sb.WriteString("\n└─ " + mapFree + " Неразмечено · " + storage.Human(un))
 		}
 		sb.WriteString("\n")
 		rows = append(rows, []btn{{"💽 " + d.Name + " · " + storage.Human(d.Size), "sv:d:" + d.Name}})
@@ -200,9 +205,7 @@ func stTreeLine(p storage.PartView) string {
 		t += " «" + html.EscapeString(p.Label) + "»"
 	}
 	t += " · " + html.EscapeString(storage.FSName(p.FS))
-	if p.Mounted() {
-		t += " · " + storage.Human(p.Mount.Total-p.Mount.Free) + " / " + storage.Human(p.Mount.Total)
-	} else {
+	if _, _, ok := partUsage(p); !ok {
 		t += " · " + storage.Human(p.Size)
 	}
 	if r := stRoles(p); r != "" {
@@ -267,7 +270,7 @@ func stPartLine(p storage.PartView) string {
 	case p.Swap:
 		b.WriteString("\n   ⚡ swap включён")
 	case p.Mounted():
-		fmt.Fprintf(&b, "\n   📁 <code>%s</code> · свободно %s из %s", html.EscapeString(p.Mount.Dir), storage.Human(p.Mount.Avail), storage.Human(p.Mount.Total))
+		fmt.Fprintf(&b, "\n   📁 <code>%s</code>", html.EscapeString(p.Mount.Dir))
 	case p.FS == "swap":
 		b.WriteString("\n   ⚡ swap выключен")
 	default:
@@ -280,6 +283,13 @@ func stPartLine(p storage.PartView) string {
 	}
 	if r := stRoles(p); r != "" && p.FS != "swap" && !p.IsOpt {
 		b.WriteString(" · " + r)
+	}
+	if u, t, ok := partUsage(p); ok {
+		free := t - u
+		if p.Mounted() {
+			free = p.Mount.Avail
+		}
+		fmt.Fprintf(&b, "\n   %s · занято %s из %s · свободно %s", fillBar(u, t), storage.Human(u), storage.Human(t), storage.Human(free))
 	}
 	return b.String()
 }
@@ -305,14 +315,19 @@ func stDisk(d storage.DiskView) (string, [][][2]string) {
 		sb.WriteString("\n\nРазделов нет — разметьте диск мастером.")
 	}
 	var rows [][][2]string
-	for _, p := range d.Parts {
-		sb.WriteString("\n\n" + stPartLine(p))
+	sb.WriteString("\n\n" + diskMap(diskSizes(d), d.Size))
+	for i, p := range d.Parts {
+		sb.WriteString("\n\n" + partColor(i) + " " + stPartLine(p))
 		lbl := p.Name
 		if p.Label != "" {
 			lbl += " «" + p.Label + "»"
 		}
 		rows = append(rows, []btn{{"🗂 " + lbl + " · " + storage.Human(p.Size), "sv:p:" + p.Name}})
 	}
+	if un := diskUnalloc(d); un > 0 && len(d.Parts) > 0 {
+		sb.WriteString("\n\n" + mapFree + " Неразмечено · " + storage.Human(un))
+	}
+
 	var act []btn
 	if !d.Protected() {
 		act = append(act, btn{"🛠 Разметить диск", "sv:w:" + d.Name})
@@ -453,9 +468,14 @@ func stUseIcon(role string) string {
 }
 
 // PlanHTML — таблица разделов плана.
-func stPlanHTML(plan []storage.PartPlan) string {
+func stPlanHTML(plan []storage.PartPlan, disk uint64) string {
 	var b strings.Builder
-	for _, p := range plan {
+	sizes := make([]uint64, len(plan))
+	for i, p := range plan {
+		sizes[i] = p.SizeBytes
+	}
+	b.WriteString("\n" + diskMap(sizes, disk))
+	for i, p := range plan {
 		fs := storage.FSName(p.FS)
 		switch {
 		case p.FS == "linux-swap":
@@ -465,7 +485,7 @@ func stPlanHTML(plan []storage.PartPlan) string {
 		case p.FS == "ext4":
 			fs = "ext4 (без журнала)"
 		}
-		fmt.Fprintf(&b, "\n%d · %s <b>%s</b> · %s · %s", p.Num, stUseIcon(p.Role), p.Label, fs, storage.Human(p.SizeBytes))
+		fmt.Fprintf(&b, "\n%s %d · %s <b>%s</b> · %s · %s", partColor(i), p.Num, stUseIcon(p.Role), p.Label, fs, storage.Human(p.SizeBytes))
 		if p.Note != "" && strings.HasPrefix(p.Note, "⚠️") {
 			b.WriteString(" " + html.EscapeString(p.Note))
 		}
@@ -485,7 +505,7 @@ func stWizardPreview(d storage.DiskView, preset string, final bool) (string, [][
 		sb.WriteString("🔒 На этом диске Entware или системные разделы — размечать нельзя.")
 		return sb.String(), [][][2]string{stToDisk(d.Name)}
 	}
-	fmt.Fprintf(&sb, "<b>%s</b> на <code>%s</code> (%s):\n%s\n\nТаблица GPT, выравнивание 4 МиБ, монтирование с noatime.", pr.Title, d.Dev, storage.Human(d.Size), stPlanHTML(plan))
+	fmt.Fprintf(&sb, "<b>%s</b> на <code>%s</code> (%s):\n%s\n\nТаблица GPT, выравнивание 4 МиБ, монтирование с noatime.", pr.Title, d.Dev, storage.Human(d.Size), stPlanHTML(plan, d.Size))
 	if miss := stMissing(plan...); len(miss) > 0 {
 		var pk []string
 		for _, m := range miss {
