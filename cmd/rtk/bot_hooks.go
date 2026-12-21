@@ -3,6 +3,7 @@
 package main
 
 import (
+	"context"
 	"github.com/nightyshell/router-toolkit/internal/core"
 	"github.com/nightyshell/router-toolkit/internal/setup"
 	"github.com/nightyshell/router-toolkit/internal/tgbot"
@@ -19,6 +20,8 @@ func botHooks(env *core.Env, route func() string) tgbot.Hooks {
 			return env.Cfg.Update(map[string]string{"router.name": name})
 		},
 	}
+	h.IPStatus = func(ctx context.Context) string { return ipStatusLine(ctx, env) }
+	fillDDNSHooks(&h, env)
 	fillRemoteHooks(&h, env)
 	fillDebugHooks(&h, env)
 	fillUIHooks(&h, env, route)

@@ -53,9 +53,10 @@ func (netrulesMod) Commands() []core.Command {
 			Input: &core.Input{Prompt: "Введите: <имя-списка> <интерфейс> [gw=IP] [auto] [exclusive]"}, Run: cmdNRDNSRouteAdd},
 		{Name: "dns_rt_del", Label: "Удалить маршрут DNS", Help: "удалить правило маршрута DNS", TG: true, Admin: true, Menu: menu.Routing, Run: cmdNRDNSRouteDel},
 
-		// 5. Доменное имя (Белый / серый IP + DDNS; «Удалённый доступ» — подраздел)
-		{Name: "ip", Label: "Белый / серый IP", Help: "проверка WAN IP (публичный или CGNAT/NAT) и внешнего IP", TG: true, Menu: menu.Domain, Run: cmdNRDomainIP},
-		{Name: "ddns", Label: "DDNS-сервисы", Help: "настроенные профили DDNS (без паролей) и вкл/выкл", TG: true, Menu: menu.Domain, Run: cmdNRDDNS},
+		// 5. Доменное имя и доступ (DDNS; «Удалённый доступ» — подраздел). Белый/серый IP — строкой в тексте
+		// раздела (Hooks.IPStatus), отдельной кнопки нет; команда осталась для CLI.
+		{Name: "ip", Label: "Белый / серый IP", Help: "проверка WAN IP (публичный или CGNAT/NAT) и внешнего IP", TG: false, Menu: menu.Domain, Run: cmdNRDomainIP},
+		{Name: "ddns", Label: "DDNS-сервисы", Help: "настроенные профили DDNS (без паролей); в боте — экран управления «🌐 DDNS-сервисы»", TG: false, Menu: menu.Domain, Run: cmdNRDDNS},
 
 		// 6. Контроль доступа Wi-Fi
 		{Name: "wifi_acl", Label: "Списки доступа Wi-Fi", Help: "режим (белый/чёрный список) и MAC по сегментам", TG: true, Menu: menu.WifiACL, Run: cmdNRWifiACL},
@@ -584,7 +585,7 @@ func cmdNRDNSRouteDel(ctx context.Context, env *core.Env, _ []string) error {
 	return applyNdmc(ctx, env, "dns_rt_del", cmds)
 }
 
-// --- 5. Доменное имя (Белый / серый IP + DDNS) ---
+// --- 5. Доменное имя и доступ (Белый / серый IP + DDNS) ---
 
 func cmdNRDomainIP(ctx context.Context, env *core.Env, _ []string) error {
 	var wan netip.Addr

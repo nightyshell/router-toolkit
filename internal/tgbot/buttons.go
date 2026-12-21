@@ -90,6 +90,7 @@ func (b *Bot) onButton(ctx context.Context, chat, msg int64, data string) {
 			return
 		}
 		t, rows := b.sectionScreen(rest)
+		t = b.sectionHeader(ctx, rest, t)
 		b.show(ctx, chat, msg, t, rows)
 	case "c":
 		b.onCommandButton(ctx, chat, msg, rest)
@@ -130,6 +131,8 @@ func (b *Bot) onButton(ctx context.Context, chat, msg int64, data string) {
 		b.wifiScreen(ctx, chat, msg)
 	case "w":
 		b.wizardButton(ctx, chat, msg, rest)
+	case "dd":
+		b.ddnsButton(ctx, chat, msg, rest)
 	}
 }
 
@@ -208,6 +211,9 @@ func (b *Bot) onAwaited(ctx context.Context, chat, msgID int64, await, text stri
 	case "cpk":
 		b.deleteMsg(ctx, chat, msgID) // в сообщении токен CloudPub — удаляем сразу, до проверки
 		b.cloudpubSecret(ctx, chat, panel, text)
+	case "ddn":
+		b.deleteMsg(ctx, chat, msgID) // в сообщении пароль/токен DDNS — удаляем сразу
+		b.ddnsSecret(ctx, chat, panel, arg, text)
 	case "wpw":
 		b.deleteMsg(ctx, chat, msgID) // в сообщении пароль — не оставляем в чате
 		b.wifiPassword(ctx, chat, panel, arg, text)

@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/nightyshell/router-toolkit/internal/core"
 	"github.com/nightyshell/router-toolkit/internal/textx"
@@ -284,6 +285,10 @@ func (b *Bot) extraRows(sec string) [][]button {
 	rows := b.preRows(sec)
 	h := b.Hooks
 	switch sec {
+	case menu.Domain:
+		if h.DDNSList != nil {
+			rows = append(rows, []button{{"🌐 DDNS-сервисы", "dd:"}})
+		}
 	case menu.Remote:
 		if r := b.cloudpubRow(); r != nil {
 			rows = append(rows, r)
@@ -338,6 +343,72 @@ func (b *Bot) sectionScreen(sec string) (string, [][]button) {
 	}
 	title := menu.Breadcrumb(sec)
 	return title, rows
+}
+
+// ipStatusWait — сколько раздел ждёт строку статуса IP (дальше — без неё, меню не должно тормозить).
+var ipStatusWait = 3 * time.Second
+
+// sectionHeader — текст раздела со строками состояния: для «🌍 Доменное имя и доступ» — белый/серый IP и
+// краткая сводка DDNS. Обе проверки идут параллельно и ждутся не дольше ipStatusWait.
+func (b *Bot) sectionHeader(ctx context.Context, sec, title string) string {
+	if sec != menu.Domain || (b.Hooks.IPStatus == nil && b.Hooks.DDNSList == nil) {
+		return title
+	}
+	ipc, ddc := make(chan string, 1), make(chan string, 1)
+	run := func(ch chan string, f func() string) {
+		go func() {
+			defer func() {
+				if recover() != nil {
+					ch <- ""
+				}
+			}()
+			ch <- f()
+		}()
+	}
+	if b.Hooks.IPStatus != nil {
+		run(ipc, func() string { return b.Hooks.IPStatus(ctx) })
+	} else {
+		ipc <- ""
+	}
+	if b.Hooks.DDNSList != nil {
+		run(ddc, func() string {
+			l, err := b.Hooks.DDNSList(ctx)
+			if err != nil {
+				return "DDNS: не удалось прочитать настройки"
+			}
+			return ddnsSummary(l)
+		})
+	} else {
+		ddc <- ""
+	}
+	timeout := time.After(ipStatusWait)
+	var ip, dd string
+	gotIP, gotDD := false, false
+	for !(gotIP && gotDD) {
+		select {
+		case ip = <-ipc:
+			gotIP = true
+		case dd = <-ddc:
+			gotDD = true
+		case <-timeout:
+			if !gotIP {
+				ip = "⏳ Тип IP ещё проверяется — откройте раздел снова через несколько секунд."
+			}
+			gotIP, gotDD = true, true
+		case <-ctx.Done():
+			gotIP, gotDD = true, true
+		}
+	}
+	var lines []string
+	for _, l := range []string{ip, dd} {
+		if strings.TrimSpace(l) != "" {
+			lines = append(lines, l)
+		}
+	}
+	if len(lines) == 0 {
+		return title
+	}
+	return title + "\n\n" + strings.Join(lines, "\n")
 }
 
 // ---- страницы ----

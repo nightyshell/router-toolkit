@@ -112,17 +112,164 @@ func scrubURLCreds(u string) string {
 	return u
 }
 
-// ToggleDDNSCmds включает или выключает профиль DDNS через ndmc.
-func ToggleDDNSCmds(profile string, enable bool) ([]string, error) {
-	p := sanitizeToken(profile)
-	if p == "" {
+// DDNSTypes — типы сервисов `dyndns profile … type` (справочник команд KeeneticOS, 3.23.4).
+var DDNSTypes = []string{"noip", "dyndns", "duckdns", "desec", "dnsomatic", "opendns", "anydns", "dnshome", "dyndnsfree", "custom"}
+
+// DDNSNew — новый профиль. Пароль/токен уходит только в ndmc и нигде не сохраняется и не выводится.
+type DDNSNew struct {
+	Name, Type, Domain, Username, Password, URL string
+}
+
+func validDDNSType(t string) bool {
+	for _, x := range DDNSTypes {
+		if x == t {
+			return true
+		}
+	}
+	return false
+}
+
+// cliValue — значение для CLI: непустое, без пробелов и управляющих символов (иначе ndmc поймёт иначе).
+func cliValue(s string, max int) bool {
+	if s == "" || len(s) > max {
+		return false
+	}
+	for _, r := range s {
+		if r <= ' ' || r == 0x7f || r == ';' || r == '"' || r == '\\' {
+			return false
+		}
+	}
+	return true
+}
+
+// DDNSProfileName — имя профиля из домена: латиница, цифры, «-» и «_», не длиннее 32.
+func DDNSProfileName(domain string) string {
+	var b strings.Builder
+	for _, r := range strings.ToLower(domain) {
+		switch {
+		case r >= 'a' && r <= 'z', r >= '0' && r <= '9', r == '-', r == '_':
+			b.WriteRune(r)
+		case r == '.':
+			b.WriteRune('_')
+		}
+		if b.Len() >= 32 {
+			break
+		}
+	}
+	n := strings.Trim(b.String(), "_-")
+	if n == "" {
+		n = "rtk"
+	}
+	return n
+}
+
+// AddDDNSCmds — создать профиль (dyndns profile: type, domain, username, password, url) и, если известен
+// WAN-интерфейс, привязать к нему (interface … dyndns profile) — так профиль начинает работать. Затем сохранить.
+func AddDDNSCmds(n DDNSNew, wanIface string) ([]string, error) {
+	n.Name = sanitizeToken(n.Name)
+	switch {
+	case !cliValue(n.Name, 64) || n.Name == "_WEBADMIN":
+		return nil, errors.New("некорректное имя профиля")
+	case !validDDNSType(n.Type):
+		return nil, errors.New("неизвестный тип сервиса DDNS")
+	case !cliValue(n.Domain, 254) || !strings.Contains(n.Domain, "."):
+		return nil, errors.New("укажите домен, например myhost.example.com")
+	case n.Username != "" && !cliValue(n.Username, 64):
+		return nil, errors.New("логин: до 64 символов, без пробелов")
+	case !cliValue(n.Password, 64):
+		return nil, errors.New("пароль/токен: до 64 символов, без пробелов")
+	case n.Type == "custom" && (!cliValue(n.URL, 512) || !(strings.HasPrefix(n.URL, "http://") || strings.HasPrefix(n.URL, "https://"))):
+		return nil, errors.New("для custom нужен URL обновления (http:// или https://)")
+	case wanIface != "" && !cliValue(wanIface, 64):
+		return nil, errors.New("некорректный интерфейс WAN")
+	}
+	cmds := []string{"dyndns profile " + n.Name, "type " + n.Type, "domain " + n.Domain}
+	if n.Username != "" {
+		cmds = append(cmds, "username "+n.Username)
+	}
+	cmds = append(cmds, "password "+n.Password)
+	if n.Type == "custom" {
+		cmds = append(cmds, "url "+n.URL)
+	}
+	cmds = append(cmds, "exit")
+	if wanIface != "" {
+		cmds = append(cmds, "interface "+wanIface, "dyndns profile "+n.Name, "exit")
+	}
+	return append(cmds, "system configuration save"), nil
+}
+
+// BindDDNSCmds — включить (привязать к интерфейсу) или выключить (отвязать) профиль: в KeeneticOS профиль
+// работает, только когда назначен интерфейсу (interface … dyndns profile ‹имя›, справочник 3.29.59).
+func BindDDNSCmds(profile, iface string, on bool) ([]string, error) {
+	p, i := sanitizeToken(profile), sanitizeToken(iface)
+	if !cliValue(p, 64) {
 		return nil, errors.New("не указано имя профиля DDNS")
 	}
-	act := "enable"
-	if !enable {
-		act = "no enable"
+	if !cliValue(i, 64) {
+		return nil, errors.New("не определён интерфейс WAN для профиля DDNS")
 	}
-	return []string{"dyndns profile " + p, act, "exit", "system configuration save"}, nil
+	act := "dyndns profile " + p
+	if !on {
+		act = "no dyndns profile"
+	}
+	return []string{"interface " + i, act, "exit", "system configuration save"}, nil
+}
+
+// UpdateDDNSCmds — обновить адрес сейчас (interface … dyndns update, справочник 3.29.60). Настройки не меняются.
+func UpdateDDNSCmds(iface string, force bool) ([]string, error) {
+	i := sanitizeToken(iface)
+	if !cliValue(i, 64) {
+		return nil, errors.New("профиль не привязан к интерфейсу — сначала включите его")
+	}
+	c := "dyndns update"
+	if force {
+		c += " force"
+	}
+	return []string{"interface " + i, c, "exit"}, nil
+}
+
+// DeleteDDNSCmds — отвязать профиль от интерфейсов и удалить (no dyndns profile ‹имя›), затем сохранить.
+func DeleteDDNSCmds(profile string, ifaces []string) ([]string, error) {
+	p := sanitizeToken(profile)
+	if !cliValue(p, 64) || p == "_WEBADMIN" {
+		return nil, errors.New("некорректное имя профиля DDNS")
+	}
+	var cmds []string
+	for _, i := range ifaces {
+		if i = sanitizeToken(i); cliValue(i, 64) {
+			cmds = append(cmds, "interface "+i, "no dyndns profile", "exit")
+		}
+	}
+	return append(cmds, "no dyndns profile "+p, "system configuration save"), nil
+}
+
+// ApplyDDNSBindings — к каким интерфейсам привязан профиль (строки `dyndns profile ‹имя›` в блоках interface);
+// привязанный профиль — активный, непривязанный — выключен.
+func ApplyDDNSBindings(list []DDNSConfig, cfg string) []DDNSConfig {
+	bound := map[string][]string{}
+	iface := ""
+	for _, raw := range strings.Split(cfg, "\n") {
+		trim := strings.TrimSpace(raw)
+		if trim == "" {
+			continue
+		}
+		f := strings.Fields(trim)
+		if raw[0] != ' ' && raw[0] != '\t' {
+			iface = ""
+			if len(f) >= 2 && f[0] == "interface" {
+				iface = f[1]
+			}
+			continue
+		}
+		if iface != "" && len(f) == 3 && f[0] == "dyndns" && f[1] == "profile" {
+			bound[f[2]] = append(bound[f[2]], iface)
+		}
+	}
+	for i := range list {
+		list[i].Interfaces = bound[list[i].Name]
+		list[i].Enabled = len(list[i].Interfaces) > 0
+	}
+	return list
 }
 
 // MergeDDNSStatus подмешивает живой статус из GET /rci/show/dyndns (секреты не читаются).

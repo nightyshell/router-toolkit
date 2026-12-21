@@ -93,7 +93,16 @@ type UpdateInfo struct {
 type Hooks struct {
 	Apps   func() []AppInfo
 	IPKind func(ctx context.Context) (white bool, text string)
-	Opens  func() []OpenAccess
+	// IPStatus — короткая строка «белый/серый IP» для текста раздела «🌍 Доменное имя и доступ». Должна
+	// отвечать быстро (кеш, короткий тайм-аут); "" — строку не показывать.
+	IPStatus func(ctx context.Context) string
+	// DDNS — управление профилями DDNS (раздел «🌍 Доменное имя и доступ»). Секреты в DDNSProfile не попадают.
+	DDNSList   func(ctx context.Context) ([]DDNSProfile, error)
+	DDNSToggle func(ctx context.Context, name string, on bool) error
+	DDNSUpdate func(ctx context.Context, name string) error
+	DDNSDelete func(ctx context.Context, name string) error
+	DDNSAdd    func(ctx context.Context, p DDNSNew) (string, error) // возвращает имя профиля
+	Opens      func() []OpenAccess
 	// AccessRefresh / AccessClose — кнопки «🔄 Обновить» и «⛔ Закрыть доступ» под сообщением об открытом доступе.
 	AccessRefresh func(app string) bool
 	AccessClose   func(app string) bool
@@ -158,4 +167,16 @@ type Hooks struct {
 	NotifySet   func(id string, on bool) error
 	NotifyQuiet func() string // "" | "23:00-07:00"
 	SetQuiet    func(spec string) error
+}
+
+// DDNSProfile — профиль DDNS для экрана управления (без логина и пароля).
+type DDNSProfile struct {
+	Name, Provider, Domain, Status string
+	Enabled                        bool
+	Ifaces                         []string
+}
+
+// DDNSNew — новый профиль из мастера. Password живёт только до вызова Hooks.DDNSAdd.
+type DDNSNew struct {
+	Type, Domain, Username, Password, URL string
 }
