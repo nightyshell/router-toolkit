@@ -38,7 +38,7 @@ func TestRWTestWithProgress(t *testing.T) {
 		}
 		return e
 	}
-	if !saw[1] || !saw[2] || !saw[3] || end(1).Done != 2<<20 || end(3).Done != 2<<20 || end(3).Total != 2<<20 || end(1).Stage != "Запись" {
+	if !saw[1] || !saw[2] || !saw[3] || end(1).Done != 2<<20 || end(3).Done != 2<<20 || end(3).Total != 2<<20 || end(1).Stage != "Запись (в кэш ОС)" {
 		t.Fatalf("итог: %+v %+v", end(1), end(3))
 	}
 	ctx, cancel := context.WithCancel(context.Background())

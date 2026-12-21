@@ -19,9 +19,11 @@ import (
 const storageLogMax = 1200 // рун журнала действия на экране результата
 
 var (
-	progTick  = time.Second     // как часто проверять, не пора ли обновить экран хода
-	progEvery = 2 * time.Second // не чаще одной правки сообщения за это время
-	progStage = time.Second     // смена этапа показывается сразу, если с прошлой правки прошло столько
+	progTick      = time.Second     // как часто проверять, не пора ли обновить экран хода
+	progEvery     = 2 * time.Second // не чаще одной правки сообщения за это время
+	progStage     = time.Second     // смена этапа показывается сразу, если с прошлой правки прошло столько
+	storageActMax = 30 * time.Minute
+	progClock     = time.Now // часы экрана хода (подменяются в тестах)
 )
 
 // storageScreen показывает экран path; note — HTML строки результата над ним.
@@ -91,11 +93,19 @@ type progressLive struct {
 	wg      sync.WaitGroup
 }
 
-func (b *Bot) startProgress(ctx context.Context, chat, msg int64, title string) (*progressLive, func(ActProgress)) {
+// startProgress сразу рисует экран с заголовком (msg ≤ 0 — новым сообщением) и возвращает id окна.
+// Фоновый тикер каждые progEvery перерисовывает последнее состояние с новым «Прошло», даже если
+// действие надолго заблокировано без обратных вызовов (например, fsync после быстрой записи в кэш).
+func (b *Bot) startProgress(ctx context.Context, chat, msg int64, title string) (*progressLive, func(ActProgress), int64) {
 	pl := &progressLive{cur: ActProgress{Title: title}, done: make(chan struct{})}
-	start := time.Now()
+	start := progClock()
 	var last time.Time
 	lastText := ""
+	stage := "Подготовка…"
+	if title == "" {
+		title = "Выполняю"
+	}
+	pl.cur.Stage = stage
 	draw := func(force bool) {
 		pl.mu.Lock()
 		p := pl.cur
@@ -106,7 +116,7 @@ func (b *Bot) startProgress(ctx context.Context, chat, msg int64, title string) 
 		if !force && since < progEvery && !(stageChanged && since >= progStage) {
 			return
 		}
-		t := progressText(p, time.Since(start))
+		t := progressText(p, progClock().Sub(start))
 		if t == lastText {
 			return
 		}
@@ -119,9 +129,12 @@ func (b *Bot) startProgress(ctx context.Context, chat, msg int64, title string) 
 		pl.stepKey = key
 		pl.mu.Unlock()
 		lastText, last = t, time.Now()
-		b.renderView(ctx, chat, msg, "sa:", view{t, true, nil}) // ошибки правки (не изменилось, лимит) не важны
+		if id := b.renderView(ctx, chat, msg, "sa:", view{t, true, nil}); id > 0 { // ошибки правки не важны
+			msg = id
+		}
 	}
 	draw(true)
+	first := msg
 	pl.wg.Add(1)
 	go func() {
 		defer pl.wg.Done()
@@ -145,7 +158,7 @@ func (b *Bot) startProgress(ctx context.Context, chat, msg int64, title string) 
 		}
 		pl.cur = p
 		pl.mu.Unlock()
-	}
+	}, first
 }
 
 func (pl *progressLive) stop() {
@@ -166,13 +179,20 @@ func (b *Bot) storageAct(ctx context.Context, chat, msg int64, act string) {
 		b.storageScreen(ctx, chat, msg, "", "🔒 Управлять накопителями может только владелец бота.")
 		return
 	}
-	crumb := html.EscapeString(menu.Breadcrumb(menu.Storage))
-	id := b.renderView(ctx, chat, msg, "sa:", view{crumb + "\n\n⏳ Начинаю…", true, nil})
+	title := ""
+	if b.Hooks.StorageTitle != nil {
+		title = b.Hooks.StorageTitle(act)
+	}
+	// Контекст обработчика обновления отменяется сразу после возврата из dispatch — фоновое действие,
+	// его экран хода и итог должны его пережить, иначе правки и само действие обрываются.
+	bctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), storageActMax)
+	pl, prog, id := b.startProgress(bctx, chat, msg, title) // первый экран — уже с названием действия
 	if id > 0 {
 		msg = id
 	}
 	go func() {
-		pl, prog := b.startProgress(ctx, chat, msg, "")
+		ctx := bctx
+		defer cancel()
 		defer func() {
 			if r := recover(); r != nil {
 				pl.stop()

@@ -2,8 +2,10 @@ package tgbot
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -78,5 +80,102 @@ func TestStorageProgressLiveAndCleanStop(t *testing.T) {
 	}
 	if m.count("sendMessage") != sends {
 		t.Fatal("ход — в том же окне")
+	}
+}
+
+// Быстрая запись в кэш, затем долгий блокирующий fsync без обратных вызовов: экран всё равно
+// показывает этап fsync и растущее «Прошло» (тикер), первый экран уже с названием, контекст
+// обработчика отменяется сразу (как в dispatchGuarded), а после итога правок хода нет.
+func TestStorageProgressBlockingStage(t *testing.T) {
+	ot, oe, os, oc := progTick, progEvery, progStage, progClock
+	progTick, progEvery, progStage = 5*time.Millisecond, 30*time.Millisecond, 10*time.Millisecond
+	var ticks atomic.Int64
+	base := time.Unix(0, 0)
+	progClock = func() time.Time { return base.Add(time.Duration(ticks.Add(1)) * time.Second) }
+	defer func() { progTick, progEvery, progStage, progClock = ot, oe, os, oc }()
+	m := newMock(t)
+	b := newTestBot(t, m)
+	b.Hooks.DebugAllowed = func(int64) bool { return true }
+	b.Hooks.StorageView = func(_ context.Context, path string) (string, [][][2]string) {
+		return "💾 итог[" + path + "]", nil
+	}
+	b.Hooks.StorageTitle = func(act string) string { return "⚡ Тест скорости sdb1 (16 МБ)" }
+	release := make(chan struct{})
+	finished := make(chan struct{})
+	b.Hooks.StorageAct = func(ctx context.Context, act string, out io.Writer, prog func(ActProgress)) (string, error) {
+		for i := 0; i <= 16; i++ { // «запись» в кэш — мгновенно
+			prog(ActProgress{Step: 1, Steps: 3, Stage: "Запись", Done: uint64(i) << 20, Total: 16 << 20})
+		}
+		prog(ActProgress{Step: 2, Steps: 3, Stage: "Сброс кэша на диск (fsync)"})
+		<-release // fsync блокирует, обратных вызовов нет
+		if ctx.Err() != nil {
+			t.Error("действие получило отменённый контекст обработчика")
+		}
+		close(finished)
+		return "p:sdb1", nil
+	}
+	b.liveMenu(context.Background(), 1, "")
+	hctx, hcancel := context.WithCancel(context.Background())
+	b.onButton(hctx, 1, b.panelOf(1), "sa:rw:sdb1")
+	hcancel() // обработчик обновления вернулся
+	edits := func() []string {
+		var r []string
+		for _, c := range m.all() {
+			if c.Method == "editMessageText" {
+				r = append(r, c.Form["text"])
+			}
+		}
+		return r
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		n := 0
+		for _, x := range edits() {
+			if strings.Contains(x, "Этап 2/3 · Сброс кэша на диск (fsync)") {
+				n++
+			}
+		}
+		if n >= 3 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("тикер не обновляет экран во время fsync: %q", edits())
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	close(release)
+	<-finished
+	waitText(t, m, "итог[p:sdb1]")
+	time.Sleep(60 * time.Millisecond)
+	texts := edits()
+	var first string
+	for _, x := range texts {
+		if strings.Contains(x, "⏳") {
+			first = x
+			break
+		}
+	}
+	if !strings.Contains(first, "⏳ <b>⚡ Тест скорости sdb1 (16 МБ)</b>\nПодготовка…\n⏱ Прошло: ") {
+		t.Fatalf("первый экран без названия: %q", first)
+	}
+	for _, x := range texts {
+		if strings.Contains(x, "Начинаю") || strings.Contains(x, "<b>Выполняю</b>") {
+			t.Fatalf("экран без названия действия: %q", x)
+		}
+	}
+	prev := -1
+	for _, x := range texts {
+		if !strings.Contains(x, "Сброс кэша") {
+			continue
+		}
+		i := strings.Index(x, "Прошло: ")
+		var sec int
+		if _, err := fmt.Sscanf(x[i+len("Прошло: "):], "%d", &sec); err != nil || sec <= prev {
+			t.Fatalf("«Прошло» не растёт: %d после %d", sec, prev)
+		}
+		prev = sec
+	}
+	if l := texts[len(texts)-1]; !strings.Contains(l, "итог[p:sdb1]") || !strings.Contains(l, "✅ Готово.") {
+		t.Fatalf("последняя правка — не итог: %q", l)
 	}
 }

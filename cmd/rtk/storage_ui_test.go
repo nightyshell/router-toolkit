@@ -53,7 +53,7 @@ func flat(rows [][][2]string) string {
 func TestStorageOverviewAndEmpty(t *testing.T) {
 	fakeStorage(t, testInv())
 	h, rows := storageView("")
-	for _, w := range []string{"⚙️ Управление › 💾 Накопители и USB\n\n💾 <b>Встроенное хранилище</b> · UBIFS\n└─ ▰▰▰▰▰▰▰▰▰▱ 90% · 60.0 MiB / 66.0 MiB (свободно 6.0 MiB) · 🧩 Entware\n⚠️ Мало места",
+	for _, w := range []string{"⚙️ Управление › 💾 Накопители и USB\n\n💾 <b>Встроенное хранилище</b> · UBIFS\n   🟦🟦🟦🟦🟦🟦🟦🟦🟦🟦\n└─ 🟦 ▰▰▰▰▰▰▰▰▰▱ 90% · 60.0 MiB / 66.0 MiB (свободно 6.0 MiB) · 🧩 Entware\n⚠️ Мало места",
 		"💽 <b>sda</b> · Stick · 8.0 GiB\n   🟦🟩⬜⬜⬜⬜⬜⬜⬜⬜\n├─ 🟦 <code>sda1</code> «APPS» · ext4 · 🧩 Entware\n│  ▰▰▰▰▰▱▱▱▱▱ 50% · 512.0 MiB / 1.0 GiB\n├─ 🟩 <code>sda2</code> «SWAP» · swap · 256.0 MiB · ⚡ Swap (активен)\n└─ ⬜ Неразмечено · 6.8 GiB",
 		"💽 <b>sdb</b> · Acme SSD · 29.8 GiB · USB 3.0\n   🟦🟦🟦🟦🟦🟦🟦🟩⬜⬜\n├─ 🟦 <code>sdb1</code> «DATA» · ext4 · 📂 Данные\n│  ▰▰▰▱▱▱▱▱▱▱ 25% · 5.0 GiB / 20.0 GiB\n├─ 🟩 <code>sdb2</code> «BACKUP» · ext4 · 2.0 GiB · 🛡 Бэкапы · не подключён\n└─ ⬜ Неразмечено · 7.8 GiB"} {
 		if !strings.Contains(h, w) {

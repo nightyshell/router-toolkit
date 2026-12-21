@@ -182,6 +182,8 @@ type Hooks struct {
 	StorageView func(ctx context.Context, path string) (html string, rows [][][2]string)
 	// prog — ход действия (можно звать часто: бот сам ограничивает правки сообщения).
 	StorageAct func(ctx context.Context, act string, out io.Writer, prog func(ActProgress)) (back string, err error)
+	// StorageTitle — заголовок действия для первого же экрана хода (например «⚡ Тест скорости sda1 (16 МБ)»).
+	StorageTitle func(act string) string
 }
 
 // ActProgress — ход долгого действия для живого экрана: Title — что делаем, этап Step/Steps (0 — без номера),

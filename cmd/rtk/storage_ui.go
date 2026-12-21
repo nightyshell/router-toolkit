@@ -37,6 +37,7 @@ var (
 func fillStorageHooks(h *tgbot.Hooks) {
 	h.StorageView = func(ctx context.Context, path string) (string, [][][2]string) { return storageView(path) }
 	h.StorageAct = storageActProg
+	h.StorageTitle = stActTitle
 }
 
 type btn = [2]string
@@ -142,8 +143,8 @@ func stOverview() (string, [][][2]string) {
 		if fs == "" {
 			fs = "UBIFS"
 		}
-		fmt.Fprintf(&sb, "\n💾 <b>Встроенное хранилище</b> · %s\n└─ %s · %s / %s (свободно %s) · 🧩 Entware",
-			html.EscapeString(fs), fillBar(u.Used, u.Total), storage.Human(u.Used), storage.Human(u.Total), storage.Human(u.Avail))
+		fmt.Fprintf(&sb, "\n💾 <b>Встроенное хранилище</b> · %s\n   %s\n└─ %s %s · %s / %s (свободно %s) · 🧩 Entware",
+			html.EscapeString(fs), diskMap([]uint64{u.Total}, u.Total), partColor(0), fillBar(u.Used, u.Total), storage.Human(u.Used), storage.Human(u.Total), storage.Human(u.Avail))
 		if storage.LowSpace(u) {
 			sb.WriteString("\n⚠️ Мало места — перенесите приложения и бэкапы на USB-накопитель.")
 		}

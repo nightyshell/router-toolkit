@@ -73,7 +73,7 @@ func RWTestWithProgress(ctx context.Context, dir string, mb int, fn ProgressFunc
 		}
 		return 0
 	}
-	fn(Progress{Step: 1, Steps: 3, Stage: "Запись", Total: total})
+	fn(Progress{Step: 1, Steps: 3, Stage: "Запись (в кэш ОС)", Total: total})
 	for done := uint64(0); done < total; {
 		if ctx.Err() != nil {
 			f.Close()
@@ -88,7 +88,7 @@ func RWTestWithProgress(ctx context.Context, dir string, mb int, fn ProgressFunc
 			return r
 		}
 		done += rwChunk
-		fn(Progress{Step: 1, Steps: 3, Stage: "Запись", Done: done, Total: total, Rate: rate(done, start)})
+		fn(Progress{Step: 1, Steps: 3, Stage: "Запись (в кэш ОС)", Done: done, Total: total, Rate: rate(done, start)})
 	}
 	fn(Progress{Step: 2, Steps: 3, Stage: "Сброс кэша на диск (fsync)"})
 	if err := f.Sync(); err != nil {
