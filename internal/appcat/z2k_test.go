@@ -5,6 +5,7 @@ import (
 	"context"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -20,7 +21,9 @@ func z2kRootFixture(t *testing.T, panel bool) string {
 		os.WriteFile(filepath.Join(init, s), []byte("#!/bin/sh\n"), 0o755)
 	}
 	os.MkdirAll(filepath.Join(root, "opt/zapret2/lib"), 0o755)
-	os.WriteFile(filepath.Join(root, "opt/zapret2/lib/webpanel.sh"), nil, 0o644)
+	for _, f := range []string{"lib/webpanel.sh", "lib/utils.sh", "lib/auto_update.sh", "z2k.sh", ".z2k-installed-tag"} {
+		os.WriteFile(filepath.Join(root, "opt/zapret2", f), nil, 0o644)
+	}
 	os.WriteFile(filepath.Join(root, "opt/zapret2/z2k-geosite.sh"), nil, 0o755)
 	if panel {
 		os.WriteFile(filepath.Join(init, "S96z2k-webpanel"), []byte("#!/bin/sh\n"), 0o755)
@@ -117,6 +120,11 @@ func TestZ2KPanelInstallRemove(t *testing.T) {
 		t.Fatal(err, *calls)
 	}
 	Z2KFreeOpt = func(string) uint64 { return 15 << 20 }
+	if err := Z2KPanelInstall(context.Background(), root, &out); err == nil || !strings.Contains(err.Error(), "install.sh") {
+		t.Fatal("без install.sh после загрузки — ошибка, установщик не запускается", err, *calls)
+	}
+	*calls = nil
+	os.WriteFile(filepath.Join(work, "install.sh"), nil, 0o644)
 	if err := Z2KPanelInstall(context.Background(), root, &out); err == nil || !strings.Contains(err.Error(), "S96z2k-webpanel") {
 		t.Fatal("без службы после установщика — ошибка", err)
 	}
@@ -147,6 +155,7 @@ func TestInstallZ2KAutoPanel(t *testing.T) {
 	os.MkdirAll(filepath.Join(root, "opt/etc/opkg"), 0o755)
 	oldW, oldF := z2kWorkPanel, Z2KFreeOpt
 	z2kWorkPanel = t.TempDir()
+	os.WriteFile(filepath.Join(z2kWorkPanel, "install.sh"), nil, 0o644)
 	defer func() { z2kWorkPanel, Z2KFreeOpt = oldW, oldF }()
 	a, _ := Find("z2k")
 	for _, free := range []uint64{1 << 20, 15 << 20} {
@@ -162,6 +171,65 @@ func TestInstallZ2KAutoPanel(t *testing.T) {
 		}
 		if (free > Z2KPanelMinFree) != strings.Contains(j, "install.sh") {
 			t.Fatal(free, j)
+		}
+	}
+}
+
+func TestZ2KNeedsFiles(t *testing.T) {
+	root := z2kRootFixture(t, false)
+	os.Remove(filepath.Join(root, "opt/zapret2/lib/utils.sh"))
+	calls := fakeRun(t)
+	old := Z2KFreeOpt
+	Z2KFreeOpt = func(string) uint64 { return 15 << 20 }
+	defer func() { Z2KFreeOpt = old }()
+	if err := Z2KPanelInstall(context.Background(), root, io.Discard); err == nil || !strings.Contains(err.Error(), "lib/utils.sh") || len(*calls) != 0 {
+		t.Fatal(err, *calls)
+	}
+	os.Remove(filepath.Join(root, "opt/zapret2/z2k-geosite.sh"))
+	if err := Z2KGeosite(context.Background(), root, io.Discard); err == nil || len(*calls) != 0 {
+		t.Fatal(err, *calls)
+	}
+}
+
+// Настоящий запуск сгенерированной команды в /bin/sh — и напрямую, и через обёртку, которая, как /bin/sh
+// на Keenetic, отбрасывает всё после «-c скрипт».
+func TestZ2KPanelFetchRealShell(t *testing.T) {
+	if _, err := os.Stat("/bin/sh"); err != nil {
+		t.Skip("нет /bin/sh")
+	}
+	root := t.TempDir()
+	zd := filepath.Join(root, "opt/zapret2 dir'q") // пробел и кавычка — проверка экранирования
+	os.MkdirAll(filepath.Join(zd, "lib"), 0o755)
+	log := filepath.Join(root, "log")
+	os.WriteFile(filepath.Join(zd, "lib/utils.sh"), []byte("echo \"utils $ZAPRET2_DIR\" >> \"$LOG\"\n"), 0o644)
+	os.WriteFile(filepath.Join(zd, "lib/auto_update.sh"), []byte("echo auto >> \"$LOG\"\n"), 0o644)
+	os.WriteFile(filepath.Join(zd, "lib/webpanel.sh"), []byte("webpanel_refresh_source() { echo \"refresh $1 $(_z2k_manifest_sha x) $WORK_DIR\" >> \"$LOG\"; touch \"$1/install.sh\"; }\n"), 0o644)
+	os.WriteFile(filepath.Join(zd, "z2k.sh"), []byte("#!/bin/sh\nfoo=1\n_z2k_manifest_sha() {\n    echo SHA-$1\n}\nbar=2\n"), 0o644)
+	oldW := z2kWorkPanel
+	z2kWorkPanel = filepath.Join(root, "work panel")
+	defer func() { z2kWorkPanel = oldW }()
+	// z2kDir относителен root: подменяем root так, чтобы filepath.Join(root, z2kDir) == zd
+	base := filepath.Join(root, "r")
+	os.MkdirAll(filepath.Join(base, "opt"), 0o755)
+	os.Symlink(zd, filepath.Join(base, "opt/zapret2"))
+	a := z2kPanelFetch(base)
+	want := "utils " + filepath.Join(base, "opt/zapret2") + "\nauto\nrefresh " + z2kWorkPanel + " SHA-x /tmp/z2k\n"
+	wrap := filepath.Join(root, "keenetic-sh")
+	os.WriteFile(wrap, []byte("#!/bin/sh\n# как /bin/sh Keenetic: аргументы после скрипта теряются\nexec /bin/sh -c \"$2\"\n"), 0o755)
+	for _, sh := range []string{"/bin/sh", wrap} {
+		os.Remove(log)
+		os.RemoveAll(z2kWorkPanel)
+		cmd := exec.Command(sh, a[1:]...)
+		cmd.Env = append(os.Environ(), "LOG="+log, "ZAPRET2_DIR=")
+		if b, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("%s: %v\n%s", sh, err, b)
+		}
+		got, _ := os.ReadFile(log)
+		if string(got) != want {
+			t.Fatalf("%s:\n%q\nwant\n%q", sh, got, want)
+		}
+		if _, err := os.Stat(filepath.Join(z2kWorkPanel, "install.sh")); err != nil {
+			t.Fatal(err)
 		}
 	}
 }

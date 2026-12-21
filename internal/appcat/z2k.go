@@ -190,11 +190,14 @@ func Z2KRestart(ctx context.Context, root string, out io.Writer) error {
 // (так написано в z2k-geosite.sh, сам он службу не перезапускает).
 func Z2KGeosite(ctx context.Context, root string, out io.Writer) error {
 	script := filepath.Join(root, z2kDir, "z2k-geosite.sh")
-	if _, err := os.Stat(script); err != nil {
-		return fmt.Errorf("нет z2k-geosite.sh — z2k установлен не полностью")
+	if err := z2kNeed(filepath.Join(root, z2kDir), "z2k-geosite.sh"); err != nil {
+		return err
+	}
+	if err := z2kNeed(root, "opt/etc/init.d/S99zapret2"); err != nil {
+		return err
 	}
 	step(ctx, out, "загрузка списков geosite")
-	if err := RunOp(ctx, 10*time.Minute, out, "/bin/sh", script, "fetch"); err != nil {
+	if err := RunOp(ctx, 10*time.Minute, out, z2kShell(root), script, "fetch"); err != nil {
 		return fmt.Errorf("обновление geosite: %w", err)
 	}
 	step(ctx, out, "перезапуск zapret2 (nfqws2 перечитает списки)")
@@ -208,12 +211,33 @@ func Z2KGeosite(ctx context.Context, root string, out io.Writer) error {
 // (webpanel_refresh_source сверяет SHA256 по манифесту выпуска). Нужна, если /tmp/z2k очищен перезагрузкой.
 func z2kPanelFetch(root string) []string {
 	zd := filepath.Join(root, z2kDir)
-	sh := `set -e; ZAPRET2_DIR="$1"; WORK_DIR=/tmp/z2k; Z2K_NONINTERACTIVE=1; export ZAPRET2_DIR WORK_DIR Z2K_NONINTERACTIVE
-for m in utils auto_update webpanel; do . "$ZAPRET2_DIR/lib/$m.sh"; done
-eval "$(sed -n '/^_z2k_manifest_sha()/,/^}/p' "$ZAPRET2_DIR/z2k.sh")"
-mkdir -p "` + z2kWorkPanel + `"
-webpanel_refresh_source "` + z2kWorkPanel + `"`
-	return []string{"/bin/sh", "-c", sh, "z2k-panel", zd}
+	// Пути вшиты в сам скрипт: /bin/sh на Keenetic — обёртка над /opt/bin/sh, которая при «sh -c скрипт a b»
+	// теряет позиционные аргументы ($1 пуст), из-за чего ZAPRET2_DIR становился пустым.
+	q, w := shellQuote(zd), shellQuote(z2kWorkPanel)
+	sh := `set -e; ZAPRET2_DIR=` + q + `; WORK_DIR=/tmp/z2k; Z2K_NONINTERACTIVE=1; export ZAPRET2_DIR WORK_DIR Z2K_NONINTERACTIVE
+for m in utils auto_update webpanel; do . ` + q + `/lib/$m.sh; done
+eval "$(sed -n '/^_z2k_manifest_sha()/,/^}/p' ` + q + `/z2k.sh)"
+mkdir -p ` + w + `
+webpanel_refresh_source ` + w
+	return []string{z2kShell(root), "-c", sh}
+}
+
+// z2kShell — настоящий sh: /opt/bin/sh, если есть (обёртка /bin/sh Keenetic теряет аргументы после -c).
+func z2kShell(root string) string {
+	if fi, err := os.Stat(filepath.Join(root, "opt/bin/sh")); err == nil && !fi.IsDir() {
+		return "/opt/bin/sh"
+	}
+	return "/bin/sh"
+}
+
+// z2kNeed проверяет, что нужные файлы z2k на месте, до запуска любых его скриптов.
+func z2kNeed(base string, rels ...string) error {
+	for _, r := range rels {
+		if fi, err := os.Stat(filepath.Join(base, r)); err != nil || fi.IsDir() {
+			return fmt.Errorf("нет файла z2k %s — z2k установлен не полностью", r)
+		}
+	}
+	return nil
 }
 
 // Z2KFreeOpt — свободно в /opt (подменяется в тестах).
@@ -227,8 +251,8 @@ var Z2KFreeOpt = func(root string) uint64 {
 
 // Z2KPanelInstall ставит веб-панель z2k (как меню z2k → [P] → 1).
 func Z2KPanelInstall(ctx context.Context, root string, out io.Writer) error {
-	if _, err := os.Stat(filepath.Join(root, z2kDir, "lib/webpanel.sh")); err != nil {
-		return fmt.Errorf("z2k не установлен или без модуля веб-панели")
+	if err := z2kNeed(filepath.Join(root, z2kDir), "lib/utils.sh", "lib/auto_update.sh", "lib/webpanel.sh", "z2k.sh", ".z2k-installed-tag"); err != nil {
+		return err
 	}
 	if f := Z2KFreeOpt(root); f < Z2KPanelMinFree {
 		return fmt.Errorf("мало места во встроенной памяти /opt: свободно %.1f МиБ, нужно ≥ %d МиБ под lighttpd", float64(f)/(1<<20), Z2KPanelMinFree>>20)
@@ -238,8 +262,11 @@ func Z2KPanelInstall(ctx context.Context, root string, out io.Writer) error {
 	if err := RunOp(ctx, 5*time.Minute, out, a[0], a[1:]...); err != nil {
 		return fmt.Errorf("файлы веб-панели не загрузились: %w", err)
 	}
+	if err := z2kNeed(z2kWorkPanel, "install.sh"); err != nil {
+		return fmt.Errorf("файлы веб-панели загружены не полностью: %w", err)
+	}
 	step(ctx, out, "установка веб-панели (lighttpd + lighttpd-mod-cgi)")
-	if err := RunOp(ctx, 10*time.Minute, out, "/bin/sh", z2kWorkPanel+"/install.sh"); err != nil {
+	if err := RunOp(ctx, 10*time.Minute, out, z2kShell(root), z2kWorkPanel+"/install.sh"); err != nil {
 		return fmt.Errorf("установщик веб-панели: %w", err)
 	}
 	if !ReadZ2KPanel(root).Installed {
@@ -262,12 +289,14 @@ func Z2KPanelRemove(ctx context.Context, root string, out io.Writer) error {
 	un := z2kWorkPanel + "/uninstall.sh"
 	if _, err := os.Stat(un); err != nil {
 		step(ctx, out, "загрузка файлов веб-панели")
-		a := z2kPanelFetch(root)
-		_ = RunOp(ctx, 5*time.Minute, out, a[0], a[1:]...)
+		if z2kNeed(filepath.Join(root, z2kDir), "lib/utils.sh", "lib/auto_update.sh", "lib/webpanel.sh", "z2k.sh") == nil {
+			a := z2kPanelFetch(root)
+			_ = RunOp(ctx, 5*time.Minute, out, a[0], a[1:]...)
+		}
 	}
 	if _, err := os.Stat(un); err == nil {
 		step(ctx, out, "удаление веб-панели")
-		return RunOp(ctx, 5*time.Minute, out, "/bin/sh", un)
+		return RunOp(ctx, 5*time.Minute, out, z2kShell(root), un)
 	}
 	// как в меню z2k без исходников: остановить службу и убрать файлы панели
 	step(ctx, out, "остановка и удаление файлов панели")
