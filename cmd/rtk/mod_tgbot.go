@@ -78,8 +78,16 @@ func newBot(ctx context.Context, env *core.Env) (*tgbot.Bot, error) {
 			log.Printf("отладка: уведомление о входе не обновлено: %v", err)
 		}
 	})
-	setSilentSender(func(chat int64, t string) error {
-		_, err := b.SendSilent(context.Background(), chat, t)
+	SetBotEditorHTML(func(chat, msg int64, text string, btns [][][2]string) {
+		b.EditDetachedHTML(chat, msg, text, btns, false)
+	})
+	setSilentSender(func(chat int64, t string, btns [][][2]string, asHTML bool) error {
+		var err error
+		if asHTML {
+			_, err = b.SendSilentHTML(context.Background(), chat, t, btns)
+		} else {
+			_, err = b.SendSilent(context.Background(), chat, t)
+		}
 		return err
 	})
 	b.OnReady = func(route string) {

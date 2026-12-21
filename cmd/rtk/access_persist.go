@@ -5,7 +5,6 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"github.com/nightyshell/router-toolkit/internal/core"
 	"github.com/nightyshell/router-toolkit/internal/safe"
 	"log"
@@ -79,7 +78,16 @@ func loadSavedAccesses() []savedAccess {
 var (
 	botMu   sync.Mutex
 	botEdit func(chat, msg int64, text string, buttons [][][2]string)
+	// botEditHTML — то же, но текст в HTML (parse_mode=HTML).
+	botEditHTML func(chat, msg int64, text string, buttons [][][2]string)
 )
+
+// SetBotEditorHTML — бот сообщает, как править его сообщения HTML-текстом.
+func SetBotEditorHTML(f func(chat, msg int64, text string, buttons [][][2]string)) {
+	botMu.Lock()
+	botEditHTML = f
+	botMu.Unlock()
+}
 
 // SetBotEditor — бот сообщает, как править его сообщения (вызывается при старте бота).
 func SetBotEditor(f func(chat, msg int64, text string, buttons [][][2]string)) {
@@ -108,15 +116,26 @@ func (a *access) publish() {
 		a.rot = newRotTracker(a.rotNotify)
 	}
 	a.rot.Observe(liveURLs(views))
-	text := renderAccess(a.Title, a.Expiry, a.Proxy != nil && a.Proxy.Key != "", views, a.settled()) + a.directText()
+	gate := a.Proxy != nil && a.Proxy.Key != ""
+	final := a.settled()
+	text := renderAccess(a.Title, a.Expiry, gate, views, final) + a.directText()
+	dv := a.directHTML()
+	htext := renderAccessHTML(a.Title, a.Expiry, gate, views, final, dv)
 	if a.restored {
 		text = "♻️ Бот перезапускался — доступ восстановлен, ссылки могли смениться.\n\n" + text
+		htext = "♻️ Бот перезапускался — доступ восстановлен, ссылки могли смениться.\n\n" + htext
 	}
 	scr, chat, msg := a.screen, a.chat, a.msg
+	links := accessLinkRows(views, dv.URL)
 	tunMu.Unlock()
 	btns := accessButtons(a.App)
+	hbtns := append(links, btns...)
 	if scr != nil {
-		scr.Update(text, btns)
+		if hs, ok := scr.(htmlScreen); ok {
+			hs.UpdateHTML(htext, hbtns)
+		} else {
+			scr.Update(text, btns)
+		}
 		c, m := scr.Ref()
 		tunMu.Lock()
 		if c != a.chat || m != a.msg {
@@ -127,9 +146,14 @@ func (a *access) publish() {
 		return
 	}
 	botMu.Lock()
-	ed := botEdit
+	ed, edh := botEdit, botEditHTML
 	botMu.Unlock()
-	if ed != nil && chat != 0 && msg > 0 {
+	if chat == 0 || msg <= 0 {
+		return
+	}
+	if edh != nil {
+		edh(chat, msg, htext, hbtns)
+	} else if ed != nil {
 		ed(chat, msg, text, btns)
 	}
 }
@@ -145,31 +169,6 @@ func liveURLs(v []linkView) map[string]string {
 	return m
 }
 
-// rotText — тихое сообщение о смене адресов: только актуальные ссылки.
-func rotText(title string, v []linkView) string {
-	var b strings.Builder
-	n := 0
-	for _, l := range v {
-		if l.State != linkUp || l.URL == "" {
-			continue
-		}
-		n++
-		name := l.Name
-		if l.RF {
-			name += " — работает из РФ"
-		}
-		fmt.Fprintf(&b, "\n%d. ✅ %s\n%s\n", n, name, l.URL)
-		if l.Extra != "" {
-			b.WriteString("🔐 " + l.Extra + "\n")
-		}
-	}
-	if n == 0 {
-		return ""
-	}
-	return "🔄 Адреса туннелей обновились (" + title + ") — актуальные ссылки:\n" + b.String() +
-		"\nСообщение доступа выше тоже обновлено."
-}
-
 // rotNotify — окно сведения смен закончилось: шлём свежие ссылки тихо в чат сообщения доступа.
 func (a *access) rotNotify() {
 	defer safe.Recover("access/rotation")
@@ -178,13 +177,15 @@ func (a *access) rotNotify() {
 		tunMu.Unlock()
 		return
 	}
-	text := rotText(a.Title, viewOf(a))
+	v := viewOf(a)
+	text := rotHTML(a.Title, v, directView{})
+	rows := accessLinkRows(v, "")
 	scr, chat := a.screen, a.chat
 	tunMu.Unlock()
 	if scr != nil {
 		chat, _ = scr.Ref()
 	}
-	sendSilent("доступ", chat, text)
+	sendSilent("доступ", chat, text, rows, true)
 }
 
 // followUpdates следит за изменениями доступа и обновляет сообщение бота (пока доступ жив).

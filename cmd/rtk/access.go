@@ -504,7 +504,13 @@ func waitOpen(ctx context.Context, env *core.Env, a *access, gate bool) string {
 		if done {
 			return show(true)
 		}
-		if env.Screen != nil {
+		if hs, ok := env.Screen.(htmlScreen); ok {
+			tunMu.Lock()
+			v := viewOf(a)
+			dv := a.directHTML()
+			tunMu.Unlock()
+			hs.UpdateHTML(renderAccessHTML(a.Title, a.Expiry, gate, v, false, dv), append(accessLinkRows(v, dv.URL), accessButtons(a.App)...))
+		} else if env.Screen != nil {
 			env.Screen.Update(show(false), accessButtons(a.App))
 		} else if env.Progress != nil {
 			env.Progress(show(false))

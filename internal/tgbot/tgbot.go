@@ -593,23 +593,35 @@ type tgScreen struct {
 	ui   *tgUI
 }
 
-func (s *tgScreen) Update(text string, buttons [][][2]string) {
-	var rows [][]button
-	for _, r := range buttons {
-		var row []button
-		for _, b := range r {
-			row = append(row, button{b[0], b[1]})
-		}
-		rows = append(rows, row)
-	}
+func (s *tgScreen) Update(text string, buttons [][][2]string) { s.update(text, buttons, false) }
+
+// UpdateHTML — как Update, но текст в HTML (parse_mode=HTML; значения должны быть экранированы).
+// Если Telegram не принял разметку — уходит тот же текст без тегов.
+func (s *tgScreen) UpdateHTML(text string, buttons [][][2]string) { s.update(text, buttons, true) }
+
+func (s *tgScreen) update(text string, buttons [][][2]string, asHTML bool) {
+	rows := toRows(buttons)
 	s.b.mu.Lock()
 	msg := s.ui.msg
 	s.b.mu.Unlock()
-	if id := s.b.show(context.Background(), s.chat, msg, text, rows); id > 0 {
+	if id := s.b.showMode(context.Background(), s.chat, msg, text, rows, asHTML); id > 0 {
 		s.b.mu.Lock()
 		s.ui.msg = id
 		s.b.mu.Unlock()
 	}
+}
+
+// toRows — ряды {подпись, callback} → кнопки. callback "url:<адрес>" — кнопка-ссылка.
+func toRows(buttons [][][2]string) [][]button {
+	var rows [][]button
+	for _, r := range buttons {
+		var row []button
+		for _, x := range r {
+			row = append(row, button{x[0], x[1]})
+		}
+		rows = append(rows, row)
+	}
+	return rows
 }
 
 func (s *tgScreen) Ref() (int64, int64) {
@@ -622,20 +634,30 @@ func (s *tgScreen) Ref() (int64, int64) {
 // «живым» меню и не шлёт копию при ошибке. Если сообщения больше нет (удалено, слишком старое для правки) и
 // resend=true — отправляет одно новое и возвращает его id (вызывающий обязан запомнить id). Иначе возвращает msg.
 func (b *Bot) EditDetached(chat, msg int64, text string, buttons [][][2]string, resend bool) int64 {
+	return b.editDetached(chat, msg, text, buttons, resend, false)
+}
+
+// EditDetachedHTML — как EditDetached, но текст в HTML (parse_mode=HTML; при ошибке разметки — без тегов).
+func (b *Bot) EditDetachedHTML(chat, msg int64, text string, buttons [][][2]string, resend bool) int64 {
+	return b.editDetached(chat, msg, text, buttons, resend, true)
+}
+
+func (b *Bot) editDetached(chat, msg int64, text string, buttons [][][2]string, resend, asHTML bool) int64 {
 	b.markDetached(chat, msg)
-	var rows [][]button
-	for _, r := range buttons {
-		var row []button
-		for _, x := range r {
-			row = append(row, button{x[0], x[1]})
-		}
-		rows = append(rows, row)
-	}
+	rows := toRows(buttons)
 	ctx := context.Background()
 	if msg > 0 {
 		v := url.Values{"chat_id": {strconv.FormatInt(chat, 10)}, "message_id": {strconv.FormatInt(msg, 10)},
 			"text": {prepText(text)}, "reply_markup": {markup(rows)}}
+		if asHTML {
+			v.Set("parse_mode", "HTML")
+		}
 		err := b.api(ctx, "editMessageText", v, nil)
+		if err != nil && asHTML && isParseErr(err) {
+			v.Del("parse_mode")
+			v.Set("text", prepText(stripTags(text)))
+			err = b.api(ctx, "editMessageText", v, nil)
+		}
 		if err == nil || strings.Contains(err.Error(), "not modified") {
 			return msg
 		}
@@ -648,7 +670,7 @@ func (b *Bot) EditDetached(chat, msg int64, text string, buttons [][][2]string, 
 	if !resend {
 		return msg
 	}
-	if id := b.sendNew(ctx, chat, text, rows); id > 0 {
+	if id := b.sendNewMode(ctx, chat, text, rows, asHTML); id > 0 {
 		b.markDetached(chat, id)
 		return id
 	}

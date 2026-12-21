@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -26,5 +27,57 @@ func TestSendSilentDisablesNotification(t *testing.T) {
 	}
 	if !b.isDetached(42, 7) {
 		t.Fatal("silent message should be detached from the live menu")
+	}
+}
+
+func TestURLButtonJSON(t *testing.T) {
+	got := markup(toRows([][][2]string{{{"🌐 pinggy", "url:https://a.example.com/?k=x&y=1"}, {"Меню", "nm:"}}}))
+	want := `{"inline_keyboard":[[{"text":"🌐 pinggy","url":"https://a.example.com/?k=x\u0026y=1"},{"text":"Меню","callback_data":"nm:"}]]}`
+	if got != want {
+		t.Fatalf("got  %s\nwant %s", got, want)
+	}
+}
+
+type formRec struct{ forms []map[string]string }
+
+func (f *formRec) server(t *testing.T) *httptest.Server {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		m := map[string]string{"path": r.URL.Path}
+		for k := range r.Form {
+			m[k] = r.FormValue(k)
+		}
+		f.forms = append(f.forms, m)
+		_, _ = w.Write([]byte(`{"ok":true,"result":{"message_id":9}}`))
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func TestHTMLSendAndEdit(t *testing.T) {
+	rec := &formRec{}
+	srv := rec.server(t)
+	b := &Bot{APIBase: srv.URL, Token: "tok", hc: srv.Client()}
+	btns := [][][2]string{{{"🌐 srv.us", "url:https://b.example.com/"}}}
+	if id := b.EditDetachedHTML(1, 5, "<b>x</b>", btns, true); id != 5 {
+		t.Fatalf("id=%d", id)
+	}
+	if _, err := b.SendSilentHTML(context.Background(), 1, "<b>y</b>", btns); err != nil {
+		t.Fatal(err)
+	}
+	b.EditDetached(1, 5, "plain <x>", nil, false)
+	if len(rec.forms) != 3 {
+		t.Fatalf("calls: %v", rec.forms)
+	}
+	e, s, p := rec.forms[0], rec.forms[1], rec.forms[2]
+	if e["path"] != "/bottok/editMessageText" || e["parse_mode"] != "HTML" || !strings.Contains(e["reply_markup"], `"url":"https://b.example.com/"`) ||
+		strings.Contains(e["reply_markup"], "callback_data") {
+		t.Fatalf("edit: %v", e)
+	}
+	if s["parse_mode"] != "HTML" || s["disable_notification"] != "true" || !strings.Contains(s["reply_markup"], `"callback_data":"nm:"`) {
+		t.Fatalf("silent: %v", s)
+	}
+	if _, ok := p["parse_mode"]; ok {
+		t.Fatalf("plain edit must not set parse_mode: %v", p)
 	}
 }

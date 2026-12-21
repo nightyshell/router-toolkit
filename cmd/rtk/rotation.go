@@ -17,25 +17,26 @@ var (
 	rotGrace  = 2 * time.Minute // старт сессии: первые адреса — не смена
 
 	silentMu   sync.Mutex
-	silentSend func(chat int64, text string) error
+	silentSend func(chat int64, text string, buttons [][][2]string, asHTML bool) error
 )
 
 // setSilentSender — бот (в демоне) даёт функцию тихой отправки.
-func setSilentSender(f func(chat int64, text string) error) {
+func setSilentSender(f func(chat int64, text string, buttons [][][2]string, asHTML bool) error) {
 	silentMu.Lock()
 	silentSend = f
 	silentMu.Unlock()
 }
 
-// sendSilent — тихое сообщение в чат сессии; без бота (CLI) — ничего.
-func sendSilent(what string, chat int64, text string) {
+// sendSilent — тихое сообщение в чат сессии (buttons — кнопки над «🏠 Меню»; asHTML — текст в HTML);
+// без бота (CLI) — ничего.
+func sendSilent(what string, chat int64, text string, buttons [][][2]string, asHTML bool) {
 	silentMu.Lock()
 	f := silentSend
 	silentMu.Unlock()
 	if f == nil || chat == 0 || text == "" {
 		return
 	}
-	if err := f(chat, text); err != nil {
+	if err := f(chat, text, buttons, asHTML); err != nil {
 		log.Printf("%s: тихое уведомление о новых адресах не доставлено: %v", what, err)
 	}
 }

@@ -13,11 +13,13 @@ type silentRec struct {
 	mu    sync.Mutex
 	chats []int64
 	texts []string
+	btns  [][][][2]string
+	html  []bool
 }
 
-func (s *silentRec) send(chat int64, t string) error {
+func (s *silentRec) send(chat int64, t string, b [][][2]string, h bool) error {
 	s.mu.Lock()
-	s.chats, s.texts = append(s.chats, chat), append(s.texts, t)
+	s.chats, s.texts, s.btns, s.html = append(s.chats, chat), append(s.texts, t), append(s.btns, b), append(s.html, h)
 	s.mu.Unlock()
 	return nil
 }
@@ -39,7 +41,9 @@ func up(name, u string) linkView { return linkView{Name: name, URL: u, State: li
 func TestAccessRotationOneSilentMessage(t *testing.T) {
 	rec := withRot(t)
 	var cur []linkView
-	tr := newRotTracker(func() { sendSilent("доступ", 42, rotText("Веб-интерфейс", cur)) })
+	tr := newRotTracker(func() {
+		sendSilent("доступ", 42, rotHTML("Веб <интерфейс>", cur, directView{}), accessLinkRows(cur, ""), true)
+	})
 	defer tr.Stop()
 
 	cur = []linkView{up("pinggy", "https://a1.example.com/?k=x"), up("localhost.run", "https://b1.example.com/?k=x")}
@@ -58,9 +62,13 @@ func TestAccessRotationOneSilentMessage(t *testing.T) {
 		t.Fatalf("want 1 silent message, got %d: %v", rec.count(), rec.texts)
 	}
 	txt := rec.texts[0]
-	if rec.chats[0] != 42 || !strings.HasPrefix(txt, "🔄 Адреса туннелей обновились") ||
-		!strings.Contains(txt, "a2.example.com") || !strings.Contains(txt, "b2.example.com") || strings.Contains(txt, "a1.example.com") {
+	if rec.chats[0] != 42 || !rec.html[0] || !strings.HasPrefix(txt, "🔄 <b>Адреса туннелей обновились</b> (Веб &lt;интерфейс&gt;)") ||
+		strings.Contains(txt, "example.com") {
 		t.Fatalf("bad text: %q", txt)
+	}
+	b := rec.btns[0]
+	if len(b) != 1 || len(b[0]) != 2 || b[0][0][1] != "url:https://a2.example.com/?k=x" || b[0][1][1] != "url:https://b2.example.com/?k=x" {
+		t.Fatalf("bad buttons: %v", b)
 	}
 }
 

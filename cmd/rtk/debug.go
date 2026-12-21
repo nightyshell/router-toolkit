@@ -683,7 +683,7 @@ func debugRotText(st debugState) string {
 func debugRotNotify() {
 	defer safe.Recover("debug/rotation")
 	st := loadDebug()
-	sendSilent("отладка", st.Chat, debugRotText(st))
+	sendSilent("отладка", st.Chat, debugRotText(st), nil, false)
 }
 
 // debugPublish — обновить сообщение сессии (в демоне). Правки сводятся: не чаще раза в debugPubEvery,
