@@ -81,6 +81,17 @@ const stFSHint = "<blockquote expandable>💡 <b>Какую ФС выбрать 
 	"• <b>exFAT</b> — для переносной флешки под Windows/Mac без лимита 4 ГБ; чуть выше нагрузка на CPU, без журнала.\n" +
 	"• <b>NTFS</b> — для внешнего HDD/SSD под прямое подключение к Windows (есть журнал), но заметно сильнее грузит CPU роутера.</blockquote>"
 
+const stJournalHint = "<blockquote expandable>💡 <b>Зачем нужен журнал ext4</b>\n" +
+	"• <b>Вкл</b> (по умолчанию) — защищает приложения и бэкапы при внезапном отключении питания; нагрузка на запись небольшая (пишут редко).\n" +
+	"• <b>Выкл</b> — меньше записей и износа для старых или бюджетных USB-флешек (режим для «устающих» флешек), но после сбоя питания может понадобиться проверка ФС (e2fsck).</blockquote>"
+
+func stOnOff(v bool) string {
+	if v {
+		return "вкл"
+	}
+	return "выкл"
+}
+
 // stCtorApply — операция над черновиком. Возвращает индекс раздела для экрана правки (-1 — главный экран).
 func stCtorApply(dr *storage.Draft, op string, a []string) int {
 	idx := func() int {
@@ -106,6 +117,9 @@ func stCtorApply(dr *storage.Draft, op string, a []string) int {
 		if len(a) == 1 {
 			dr.WholeDisk(map[string]string{"e4": "ext4", "ex": "exfat", "nt": "ntfs"}[a[0]])
 		}
+	case "j":
+		dr.ToggleJournal()
+		return idx()
 	case "e":
 		return idx()
 	case "g":
@@ -173,6 +187,9 @@ func stCtor(d storage.DiskView, op string, a []string) (string, [][][2]string) {
 		return stCtorEdit(&sb, d, dr, sel, cb)
 	}
 	sb.WriteString("\n\nНажмите раздел, чтобы изменить размер или ФС. Место на диске не растёт: что добавили одному разделу — убавится у других.")
+	if dr.HasJournaled() {
+		sb.WriteString("\n📓 Журнал APPS/BACKUP: <b>" + stOnOff(dr.ServiceJournal) + "</b>\n" + stJournalHint)
+	}
 	if dr.Has(storage.RoleSwap) {
 		sb.WriteString("\n⚡ Swap ускоряет износ флешки; при достаточной ОЗУ обычно не нужен.")
 	}
@@ -194,8 +211,15 @@ func stCtor(d storage.DiskView, op string, a []string) (string, [][][2]string) {
 	if len(r) > 0 {
 		rows = append(rows, r)
 	}
+	var r2 []btn
 	if dr.DataCount() < storage.DraftMaxData {
-		rows = append(rows, []btn{{"➕ Добавить DATA", cb("a")}})
+		r2 = append(r2, btn{"➕ Добавить DATA", cb("a")})
+	}
+	if dr.HasJournaled() {
+		r2 = append(r2, btn{"📓 Журнал APPS/BACKUP: " + stOnOff(dr.ServiceJournal), cb("j")})
+	}
+	if len(r2) > 0 {
+		rows = append(rows, r2)
 	}
 	rows = append(rows, []btn{{"1️⃣ Весь диск ext4", cb("p:e4")}, {"🪟 Весь диск exFAT", cb("p:ex")}},
 		[]btn{{"➡️ Продолжить", "sv:wk:" + d.Name}},
@@ -219,11 +243,16 @@ func stCtorEdit(sb *strings.Builder, d storage.DiskView, dr *storage.Draft, i in
 		fmt.Fprintf(sb, "\nФС: <b>%s</b>\n%s", stFSLabel(p.FS, false), stFSHint)
 		rows = append(rows, []btn{{"ФС: " + stFSLabel(p.FS, false) + " → " + stFSLabel(storage.DataFSNext(p.FS), false), cb("f:" + is)}})
 	} else {
-		fs := "ext4 с журналом (оптимальная, не меняется)"
 		if p.Role == storage.RoleSwap {
-			fs = "swap (не меняется) · 128 МиБ – 1 ГиБ"
+			sb.WriteString("\nФС: swap (не меняется) · 128 МиБ – 1 ГиБ")
+		} else {
+			j := "с журналом"
+			if !dr.ServiceJournal {
+				j = "без журнала"
+			}
+			sb.WriteString("\nФС: ext4 " + j + " (оптимальная, тип ФС не меняется)\n" + stJournalHint)
+			rows = append(rows, []btn{{"📓 Журнал: " + stOnOff(dr.ServiceJournal) + " → " + stOnOff(!dr.ServiceJournal), cb("j:" + is)}})
 		}
-		sb.WriteString("\nФС: " + fs)
 	}
 	fmt.Fprintf(sb, "\nМинимум %s · шаг %s", storage.Human(storage.DraftMinMiB(p.Role)<<20), stShort(step))
 	if len(dr.Parts) > 1 {

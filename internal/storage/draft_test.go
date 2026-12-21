@@ -208,3 +208,30 @@ func TestDraftNTFS(t *testing.T) {
 		t.Fatal()
 	}
 }
+
+func TestDraftServiceJournal(t *testing.T) {
+	d := NewDraft(16 << 30)
+	d.Toggle(RoleBackup)
+	if !d.ServiceJournal || !d.Plan()[0].Journal || !d.Plan()[1].Journal {
+		t.Fatal("по умолчанию журнал включён")
+	}
+	d.ToggleJournal()
+	p := d.Plan()
+	if d.ServiceJournal || p[0].Journal || p[1].Journal || p[2].Journal || p[0].Note != "ext4 без журнала, noatime" {
+		t.Fatalf("%+v", p)
+	}
+	st := PrepareSteps("sdx", p, true)
+	for _, s := range st[len(st)-3 : len(st)-1] { // APPS, BACKUP
+		if !strings.Contains(strings.Join(s, " "), "^has_journal") {
+			t.Fatalf("%v", s)
+		}
+	}
+	if got := Plan(PlanOptions{DiskBytes: 16 << 30, Custom: p}); got[0].Journal || got[1].Journal {
+		t.Fatal("Custom теряет журнал")
+	}
+	d.ToggleJournal()
+	st = PrepareSteps("sdx", d.Plan(), true)
+	if strings.Contains(strings.Join(st[len(st)-3], " "), "^has_journal") || !strings.Contains(strings.Join(st[len(st)-1], " "), "^has_journal") {
+		t.Fatalf("%v", st)
+	}
+}

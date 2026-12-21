@@ -82,7 +82,7 @@ func TestStorageConstructorFlow(t *testing.T) {
 	}
 	// служебный раздел: ФС не меняется
 	h, rows = storageView("wz:sdb:e:0")
-	if !strings.Contains(h, "ext4 с журналом (оптимальная, не меняется)") || strings.Contains(flat(rows), "ФС:") || strings.Contains(h, "Какую ФС выбрать") {
+	if !strings.Contains(h, "ext4 с журналом (оптимальная, тип ФС не меняется)") || strings.Contains(flat(rows), "ФС: ") || strings.Contains(h, "Какую ФС выбрать") {
 		t.Fatal(h)
 	}
 	// подтверждение
@@ -126,5 +126,39 @@ func TestStorageConstructorFlow(t *testing.T) {
 func TestStorageNTFSDeps(t *testing.T) {
 	if storage.FormatTools(storage.FmtNTFS)[0] != "mkntfs" || strings.Join(storage.FormatArgs("/dev/sdx1", storage.FmtNTFS, "DATA"), " ") != "mkntfs -Q -F -L DATA /dev/sdx1" {
 		t.Fatal("ntfs")
+	}
+}
+
+func TestStorageConstructorJournal(t *testing.T) {
+	fakeStorage(t, testInv())
+	h, rows := storageView("w:sdb")
+	ctorCheck(t, h, rows)
+	if !strings.Contains(h, "📓 Журнал APPS/BACKUP: <b>вкл</b>\n<blockquote expandable>💡 <b>Зачем нужен журнал ext4</b>") || !strings.Contains(h, "(e2fsck)") {
+		t.Fatal(h)
+	}
+	h, rows = storageView(cbOf(t, rows, "📓 Журнал APPS/BACKUP: вкл"))
+	ctorCheck(t, h, rows)
+	if !strings.Contains(h, "🟦 1 · 📦 <b>APPS</b> · ext4 (без журнала)") || !strings.Contains(flat(rows), "📓 Журнал APPS/BACKUP: выкл") {
+		t.Fatal(h)
+	}
+	h, rows = storageView("wz:sdb:e:0")
+	ctorCheck(t, h, rows)
+	if !strings.Contains(h, "ФС: ext4 без журнала") || !strings.Contains(h, "Зачем нужен журнал ext4") {
+		t.Fatal(h)
+	}
+	t.Log("\n" + h + "\n" + flat(rows))
+	h, rows = storageView(cbOf(t, rows, "📓 Журнал: выкл → вкл"))
+	if !strings.Contains(h, "ФС: ext4 с журналом") || !strings.Contains(h, "◀️") {
+		t.Fatal(h)
+	}
+	// без APPS/BACKUP переключателя нет
+	h, rows = storageView("wz:sdb:p:e4")
+	if strings.Contains(h, "Журнал APPS") || strings.Contains(flat(rows), "📓") {
+		t.Fatal(h)
+	}
+	h, rows = storageView("wz:sdb:p:e4") // APPS выкл → вкл
+	h, rows = storageView("wz:sdb:t:a")
+	if !strings.Contains(flat(rows), "📓 Журнал APPS/BACKUP") {
+		t.Fatal(flat(rows))
 	}
 }

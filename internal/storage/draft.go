@@ -23,6 +23,8 @@ type DraftPart struct {
 type Draft struct {
 	DiskBytes uint64
 	Parts     []DraftPart
+	// ServiceJournal — журнал ext4 у APPS и BACKUP (вместе); DATA всегда без журнала, SWAP — swap.
+	ServiceJournal bool
 }
 
 var draftOrder = map[string]int{RoleApps: 0, RoleBackup: 1, RoleSwap: 2, RoleData: 3}
@@ -119,7 +121,7 @@ func roleFS(role string) string {
 
 // NewDraft — APPS (по умолчанию) + DATA ext4 на весь остаток. nil — диск слишком мал.
 func NewDraft(diskBytes uint64) *Draft {
-	d := &Draft{DiskBytes: diskBytes}
+	d := &Draft{DiskBytes: diskBytes, ServiceJournal: true}
 	if d.UsableMiB() < DraftMinMiB(RoleApps)+DraftMinMiB(RoleData) {
 		return nil
 	}
@@ -149,6 +151,12 @@ func (d *Draft) WholeDisk(fs string) {
 	}
 	d.Parts = []DraftPart{{Role: RoleData, FS: fs, MiB: align4(d.UsableMiB())}}
 }
+
+// ToggleJournal включает/выключает журнал ext4 у APPS и BACKUP сразу.
+func (d *Draft) ToggleJournal() { d.ServiceJournal = !d.ServiceJournal }
+
+// HasJournaled — есть ли APPS или BACKUP (к ним относится переключатель журнала).
+func (d *Draft) HasJournaled() bool { return d.Has(RoleApps) || d.Has(RoleBackup) }
 
 // Has — есть ли раздел роли.
 func (d *Draft) Has(role string) bool { return d.index(role) >= 0 }
@@ -365,8 +373,10 @@ func (d *Draft) Plan() []PartPlan {
 			pp.Note = "NTFS: для Windows, заметно грузит CPU роутера"
 		case p.Role == RoleData:
 			pp.Note = "ext4 без журнала, noatime"
-		default:
+		case d.ServiceJournal:
 			pp.Journal, pp.Note = true, "ext4 с журналом, noatime"
+		default:
+			pp.Note = "ext4 без журнала, noatime"
 		}
 		out = append(out, pp)
 		start += p.MiB
