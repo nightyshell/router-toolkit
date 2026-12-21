@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strings"
 	"unicode"
+	"unicode/utf16"
 	"unicode/utf8"
 )
 
@@ -154,4 +155,15 @@ func CleanCLI(s string) string {
 	s = strayRe.ReplaceAllString(s, "")
 	s = strings.ReplaceAll(s, "\r", "")
 	return strings.TrimSpace(StripControls(s))
+}
+
+// CopyTextMax — лимит Telegram на copy_text.text (1–256 символов).
+const CopyTextMax = 256
+
+// CopyTextSafe — s, если годится для кнопки copy_text (1–256 символов, считаем и в рунах, и в UTF-16); иначе "".
+func CopyTextSafe(s string) string {
+	if s == "" || len(utf16.Encode([]rune(s))) > CopyTextMax || utf8.RuneCountInString(s) > CopyTextMax {
+		return ""
+	}
+	return s
 }

@@ -73,7 +73,7 @@ func routeOf(data string) string {
 		return remoteRoute
 	case kind == "m":
 		return "m:" + rest
-	case kind == "w" && strings.HasPrefix(rest, "xg"):
+	case kind == "w" && strings.HasPrefix(rest, "xg"), kind == "dr" || kind == "dx" || kind == "dc":
 		return "debug"
 	case kind == "ar" || kind == "ac":
 		return "access_" + rest

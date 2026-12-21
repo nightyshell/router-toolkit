@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -21,7 +22,8 @@ import (
 const defaultKBNoticeDelay = 3 * time.Second
 
 type stateFile struct {
-	Panels map[string]int64 `json:"panels"`
+	Panels map[string]int64   `json:"panels"`
+	Olds   map[string][]int64 `json:"olds,omitempty"` // прежние меню, которые не удалось удалить (уберём при старте)
 }
 
 func (b *Bot) loadState() {
@@ -35,6 +37,14 @@ func (b *Bot) loadState() {
 	var sf stateFile
 	if json.Unmarshal(data, &sf) != nil {
 		return
+	}
+	for k, ids := range sf.Olds {
+		if chat, err := strconv.ParseInt(k, 10, 64); err == nil {
+			st := b.state(chat)
+			b.mu.Lock()
+			st.olds = append(st.olds, ids...)
+			b.mu.Unlock()
+		}
 	}
 	for k, id := range sf.Panels {
 		if chat, err := strconv.ParseInt(k, 10, 64); err == nil && id > 0 {
@@ -52,11 +62,14 @@ func (b *Bot) saveState() {
 	if b.StatePath == "" {
 		return
 	}
-	sf := stateFile{Panels: map[string]int64{}}
+	sf := stateFile{Panels: map[string]int64{}, Olds: map[string][]int64{}}
 	b.mu.Lock()
 	for chat, st := range b.chats {
 		if st.panel > 0 {
 			sf.Panels[strconv.FormatInt(chat, 10)] = st.panel
+		}
+		if len(st.olds) > 0 {
+			sf.Olds[strconv.FormatInt(chat, 10)] = append([]int64(nil), st.olds...)
 		}
 	}
 	b.mu.Unlock()
@@ -118,6 +131,9 @@ func (b *Bot) setPanel(chat, id int64) {
 	st := b.state(chat)
 	b.mu.Lock()
 	changed := st.panel != id
+	if changed && st.panel > 0 && id > 0 && !b.detached[[2]int64{chat, st.panel}] && !slices.Contains(st.olds, st.panel) && len(st.olds) < 20 {
+		st.olds = append(st.olds, st.panel) // прежнее меню: удалим (сразу или при старте), чтобы в чате было одно
+	}
 	st.panel = id
 	b.mu.Unlock()
 	if changed && id > 0 {
@@ -140,6 +156,58 @@ func (b *Bot) deleteMsg(ctx context.Context, chat, id int64) {
 	_ = b.api(ctx, "deleteMessage", url.Values{
 		"chat_id": {strconv.FormatInt(chat, 10)}, "message_id": {strconv.FormatInt(id, 10)},
 	}, nil)
+	b.forgetOld(chat, id)
+}
+
+// forgetOld убирает id из прежних меню (файл пишется, только если список изменился).
+func (b *Bot) forgetOld(chat, id int64) {
+	st := b.state(chat)
+	b.mu.Lock()
+	i := slices.Index(st.olds, id)
+	if i >= 0 {
+		st.olds = slices.Delete(st.olds, i, i+1)
+	}
+	b.mu.Unlock()
+	if i >= 0 {
+		b.saveState()
+	}
+}
+
+// cleanupOld удаляет все запомненные прежние меню чата (ошибки — старше 48 ч, уже удалено — не важны).
+// all=true — и текущее окно (перед новым меню по /start).
+func (b *Bot) cleanupOld(ctx context.Context, chat int64, all bool) {
+	st := b.state(chat)
+	b.mu.Lock()
+	ids := append([]int64(nil), st.olds...)
+	st.olds = nil
+	p := st.panel
+	if all && p > 0 && !b.detached[[2]int64{chat, p}] {
+		ids = append(ids, p)
+		st.panel, st.hasCur = 0, false
+	}
+	b.mu.Unlock()
+	for _, id := range ids {
+		_ = b.api(ctx, "deleteMessage", url.Values{
+			"chat_id": {strconv.FormatInt(chat, 10)}, "message_id": {strconv.FormatInt(id, 10)}}, nil)
+	}
+	if len(ids) > 0 {
+		b.saveState()
+	}
+}
+
+// cleanupAllOld — при старте демона: в каждом чате остаётся не больше одного меню (последнее — окно).
+func (b *Bot) cleanupAllOld(ctx context.Context) {
+	b.mu.Lock()
+	var chats []int64
+	for c, st := range b.chats {
+		if len(st.olds) > 0 {
+			chats = append(chats, c)
+		}
+	}
+	b.mu.Unlock()
+	for _, c := range chats {
+		b.cleanupOld(ctx, c, false)
+	}
 }
 
 // liveMenu присылает ОДНО новое главное меню и удаляет прежнее. hint — подсказка внутри меню.
@@ -211,6 +279,7 @@ func (b *Bot) kbRemoved(chat int64) bool {
 // initTelegram: один раз после выбора маршрута. Снимаем webhook (он блокирует getUpdates, ошибка 409),
 // задаём команды и кнопку меню. Любые ошибки некритичны.
 func (b *Bot) initTelegram(ctx context.Context) {
+	b.cleanupAllOld(ctx)
 	var wh struct {
 		URL string `json:"url"`
 	}
@@ -223,7 +292,6 @@ func (b *Bot) initTelegram(ctx context.Context) {
 	// /start в список не включаем: он делает то же, что /menu (обработчик /start остаётся).
 	cmds, _ := json.Marshal([]map[string]string{
 		{"command": "menu", "description": "Показать меню"},
-		{"command": "status", "description": "Статус роутера"},
 	})
 	if err := b.api(ctx, "setMyCommands", url.Values{"commands": {string(cmds)}}, nil); err != nil {
 		log.Printf("tg setMyCommands: %v", err)
@@ -411,6 +479,7 @@ func (b *Bot) onText(ctx context.Context, chat, msgID int64, text string) {
 			b.onStartParam(ctx, chat, f[1])
 			return
 		}
+		b.cleanupOld(ctx, chat, true) // все прежние меню — долой: в чате останется одно свежее
 		b.liveMenu(ctx, chat, "")
 		return
 	case "status":

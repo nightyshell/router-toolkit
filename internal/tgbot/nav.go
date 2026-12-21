@@ -38,6 +38,7 @@ type chatState struct {
 	extra    [][]button
 	kbGone   bool // старая reply-клавиатура уже убрана в этом запуске
 
+	olds   []int64           // прежние меню, ещё не удалённые (пишутся в файл состояния только при изменении)
 	route  string            // открытый в окне экран: menu, m:<раздел>, debug, access_<app>…
 	cur    view              // его содержимое (без баннера) — для перерисовки на месте
 	hasCur bool              //

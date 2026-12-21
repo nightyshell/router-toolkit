@@ -68,8 +68,8 @@ func newBot(ctx context.Context, env *core.Env) (*tgbot.Bot, error) {
 			b.EditDetached(chat, msg, text, btns, false)
 		}
 	})
-	setDebugBot(func(chat, msg int64, text string, btns [][][2]string) int64 {
-		return b.EditDetached(chat, msg, text, btns, true)
+	setDebugBot(func(chat int64, h string, btns [][][2]string) {
+		b.ShowRoute(context.Background(), chat, "debug", h, true, btns) // окно меню, только если открыт этот экран
 	}, func(key, route, t string) { b.PostNoticeAll(context.Background(), key, route, t) })
 	SetBotEditorHTML(func(chat, msg int64, text string, btns [][][2]string) {
 		if b.InWindow(chat, msg) {

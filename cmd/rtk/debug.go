@@ -31,7 +31,9 @@ import (
 	"github.com/nightyshell/router-toolkit/internal/cloudpub"
 	"github.com/nightyshell/router-toolkit/internal/core"
 	"github.com/nightyshell/router-toolkit/internal/debugssh"
+	"github.com/nightyshell/router-toolkit/internal/menu"
 	"github.com/nightyshell/router-toolkit/internal/rotnotify"
+	"github.com/nightyshell/router-toolkit/internal/textx"
 	"github.com/nightyshell/router-toolkit/internal/tunnel"
 	"github.com/nightyshell/router-toolkit/internal/tz"
 	"golang.org/x/crypto/ssh"
@@ -114,16 +116,16 @@ var (
 	dbgMu     sync.Mutex
 	dbg       *debugRun
 	dbgEnv    *core.Env
-	dbgEdit   func(chat, msg int64, text string, buttons [][][2]string) int64
-	dbgNotice func(key, route, text string)  // новость-баннер всем владельцам
-	dbgLogins = map[string]*debugLoginNote{} // уведомления о входах: по ключу, на сессию
-	dbgInProc bool                           // этот процесс — демон (управляет сессией сам)
+	dbgShow   func(chat int64, html string, buttons [][][2]string) // экран «debug» в окне меню
+	dbgNotice func(key, route, text string)                        // новость-баннер всем владельцам
+	dbgLogins = map[string]*debugLoginNote{}                       // уведомления о входах: по ключу, на сессию
+	dbgInProc bool                                                 // этот процесс — демон (управляет сессией сам)
 )
 
 // setDebugBot — бот (в демоне) даёт функции правки сообщения и уведомления.
-func setDebugBot(edit func(chat, msg int64, text string, buttons [][][2]string) int64, notice func(key, route, text string)) {
+func setDebugBot(show func(chat int64, html string, buttons [][][2]string), notice func(key, route, text string)) {
 	dbgMu.Lock()
-	dbgEdit, dbgNotice = edit, notice
+	dbgShow, dbgNotice = show, notice
 	dbgMu.Unlock()
 }
 
@@ -131,7 +133,7 @@ func debugButtons() [][][2]string {
 	return [][][2]string{
 		{{"🔄 Обновить", "dr:"}, {"⏳ Продлить на 1 ч", "dx:"}},
 		{{"⛔ Закрыть доступ для отладки", "dc:"}},
-		{{"🏠 Меню", "nm:"}}, // новое сообщение-меню; само сообщение сессии остаётся как есть
+		{{"◀️ Назад", "m:" + menu.Access}, {"🏠 Меню", "nm:"}},
 	}
 }
 
@@ -706,7 +708,7 @@ func debugPublish() {
 		dbgMu.Unlock()
 		st := loadDebug()
 		if st.Open {
-			debugPublishState(st, debugText(st))
+			debugPublishState(st, "")
 		}
 	})
 	dbgMu.Unlock()
@@ -719,27 +721,26 @@ var (
 	dbgPubMu      sync.Mutex // одна правка за раз
 )
 
+// debugPublishState — экран «🛠 Доступ для отладки» в окне меню (через бота: правит окно, только если этот экран
+// открыт; иначе запоминает для перехода по ссылке). text — простой текст состояния ("" — экран открытой сессии).
 func debugPublishState(st debugState, text string) {
 	dbgMu.Lock()
-	ed := dbgEdit
+	show := dbgShow
 	dbgMu.Unlock()
-	if ed == nil || st.Chat == 0 || st.Msg <= 0 {
+	if show == nil || st.Chat == 0 {
 		return
 	}
-	btns := debugButtons()
-	if !st.Open {
-		btns = [][][2]string{{{"🛠 Открыть снова", "w:xg:"}}, {{"🏠 Меню", "nm:"}}}
+	var h string
+	var btns [][][2]string
+	if text == "" && st.Open {
+		h, btns = debugHTML(st), debugButtonsFor(st)
+	} else {
+		h = debugCrumb + "\n\n" + htmlEsc(text)
+		btns = [][][2]string{{{"🛠 Открыть снова", "w:xg:"}}, {{"◀️ Назад", "m:" + menu.Access}, {"🏠 Меню", "nm:"}}}
 	}
 	dbgPubMu.Lock()
 	defer dbgPubMu.Unlock()
-	if id := ed(st.Chat, st.Msg, text, btns); id > 0 && id != st.Msg {
-		// старого сообщения нет — отправлено одно новое; запоминаем, чтобы дальше править его
-		cur := loadDebug()
-		if cur.Chat == st.Chat && cur.Msg == st.Msg {
-			cur.Msg = id
-			saveDebug(cur)
-		}
-	}
+	show(st.Chat, h, btns)
 }
 
 // ---------- действия (бот и CLI) ----------
@@ -822,6 +823,7 @@ func (debugMod) Start(ctx context.Context, env *core.Env) error {
 	dbgMu.Unlock()
 	if st := loadDebug(); st.Open {
 		log.Printf("отладка: демон перезапущен — восстанавливаю сессию")
+		safe.Go("debug/restore", func() { debugRestoredNotice(ctx, st.Chat) })
 	}
 	t := time.NewTicker(5 * time.Second)
 	defer t.Stop()
@@ -966,4 +968,140 @@ func debugConnect(args []string) int {
 	}
 	debugssh.Pipe(c, os.Stdin, os.Stdout)
 	return 0
+}
+
+// ---------- компактный экран сессии ----------
+
+var debugCrumb = htmlEsc(menu.Breadcrumb(menu.Access)) + " › 🛠 Доступ для отладки"
+
+// debugRestoredNotice — после перезапуска демона: новость «восстановлен» (без отдельного сообщения в чат).
+// Бот поднимается чуть позже модуля — ждём его до минуты.
+func debugRestoredNotice(ctx context.Context, chat int64) {
+	for i := 0; i < 60 && ctx.Err() == nil; i++ {
+		dbgMu.Lock()
+		f := dbgNotice
+		dbgMu.Unlock()
+		if f != nil {
+			if chat != 0 {
+				f("dbg:restore", "debug", "🔄 Восстановлен доступ для отладки")
+			}
+			debugPublish()
+			return
+		}
+		time.Sleep(time.Second)
+	}
+}
+
+// debugHTML — экран открытой сессии: статус, ключ хоста, по строке на туннель; полная инструкция для помощника —
+// в свёрнутой цитате блоком <pre> (касание копирует его целиком).
+func debugHTML(st debugState) string {
+	var b strings.Builder
+	b.WriteString(debugCrumb + "\n\n")
+	until := "до закрытия вручную"
+	if !st.Expiry.IsZero() {
+		until = "до " + tz.Label(st.Expiry)
+	}
+	b.WriteString("🛠 <b>Доступ для отладки открыт</b> — " + htmlEsc(until) + "\n")
+	if st.HostFP != "" {
+		b.WriteString("Ключ хоста: <code>" + htmlEsc(st.HostFP) + "</code>\n")
+	}
+	b.WriteString("\n")
+	for _, a := range st.Addrs {
+		kind := "TCP"
+		if a.URL != "" {
+			kind = "HTTPS"
+		}
+		lbl := debugLabel(a.Name)
+		if !strings.Contains(lbl, "(") {
+			lbl += " (" + kind + ")"
+		}
+		b.WriteString("✅ " + htmlEsc(lbl) + "\n")
+	}
+	var bad, wait []string
+	for _, p := range st.Pending {
+		name, _, _ := strings.Cut(strings.TrimSpace(p[strings.Index(p, " ")+1:]), ": ")
+		if strings.HasPrefix(p, "❌") {
+			bad = append(bad, name)
+		} else {
+			wait = append(wait, name)
+		}
+	}
+	if len(st.Addrs) == 0 {
+		b.WriteString("⏳ Поднимаю внешние адреса…\n")
+	}
+	b.WriteString("\n<blockquote expandable>")
+	b.WriteString("Для помощника (коснитесь блока — скопируется целиком):\n<pre>" + htmlEsc(debugAgentText(st)) + "</pre>")
+	if len(wait) > 0 {
+		b.WriteString("\n⏳ Поднимаются: " + htmlEsc(strings.Join(wait, ", ")))
+	}
+	if len(bad) > 0 {
+		b.WriteString("\n❌ Не поднялись (повторяю): " + htmlEsc(strings.Join(bad, ", ")))
+	}
+	b.WriteString("</blockquote>")
+	return b.String()
+}
+
+// debugAgentText — всё, что нужно помощнику, одним текстом: клиент, команды, правила.
+func debugAgentText(st debugState) string {
+	var b strings.Builder
+	b.WriteString("Доступ для отладки к роутеру. Пользователь root, вход только по ключу.\n")
+	if st.HostFP != "" {
+		b.WriteString("Ключ хоста: " + st.HostFP + "\n")
+	}
+	https, tcp := debugCommands(st)
+	if len(https) > 0 {
+		b.WriteString("\n1) клиент (HTTPS_PROXY учитывается):\n" + debugClientLine() + "\n2) любой адрес:\n\n" + strings.Join(https, "\n\n") + "\n")
+	}
+	if len(tcp) > 0 {
+		b.WriteString("\nПрямой TCP:\n" + strings.Join(tcp, "\n") + "\n")
+	}
+	b.WriteString("\nПравила: AGENTS.md в github.com/nightyshell/router-toolkit. Нельзя: /rci/parse и запись конфигурации через RCI, " +
+		"перезагрузка и операции с накопителем без согласия владельца, вывод rtk.conf и токенов, остановка туннеля, через который вы подключены.")
+	t := b.String()
+	if r := []rune(t); len(r) > 2600 { // с шапкой и баннером — в пределах 4096
+		t = string(r[:2599]) + "…"
+	}
+	return t
+}
+
+// debugCopyCmd — одна команда для кнопки «📋 Скопировать команду»: CloudPub (HTTPS), иначе первая HTTPS, иначе TCP.
+func debugCopyCmd(st debugState) string {
+	alias := debugHostAlias(st.HostFP)
+	cmd := func(a debugAddr) string {
+		if a.URL != "" {
+			return fmt.Sprintf("ssh -o ProxyCommand='/tmp/rtk debug connect %s' -o HostKeyAlias=%s -o StrictHostKeyChecking=accept-new root@rtk", a.URL, alias)
+		}
+		if a.Port > 0 {
+			return fmt.Sprintf("ssh -p %d root@%s", a.Port, a.Host)
+		}
+		return ""
+	}
+	var pick []debugAddr
+	for _, a := range st.Addrs {
+		if a.URL != "" && strings.Contains(a.Name, "cloudpub") {
+			pick = append(pick, a)
+		}
+	}
+	for _, a := range st.Addrs {
+		if a.URL != "" {
+			pick = append(pick, a)
+		}
+	}
+	pick = append(pick, st.Addrs...)
+	for _, a := range pick {
+		if c := textx.CopyTextSafe(cmd(a)); c != "" {
+			return c
+		}
+	}
+	return ""
+}
+
+// debugButtonsFor — кнопки экрана открытой сессии.
+func debugButtonsFor(st debugState) [][][2]string {
+	var rows [][][2]string
+	if c := debugCopyCmd(st); c != "" {
+		rows = append(rows, [][2]string{{"📋 Скопировать команду", "copy:" + c}})
+	}
+	rows = append(rows, debugButtons()...)
+	return rows
 }

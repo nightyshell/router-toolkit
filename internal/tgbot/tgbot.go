@@ -30,6 +30,7 @@ import (
 
 	"github.com/nightyshell/router-toolkit/internal/core"
 	"github.com/nightyshell/router-toolkit/internal/netx"
+	"github.com/nightyshell/router-toolkit/internal/textx"
 	"github.com/nightyshell/router-toolkit/internal/tgapi"
 	"github.com/nightyshell/router-toolkit/internal/tgcheck"
 )
@@ -105,8 +106,22 @@ type button struct {
 	Data string `json:"callback_data"` // "url:<адрес>" — кнопка-ссылка (открывает страницу, боту не приходит)
 }
 
-// MarshalJSON: кнопка-ссылка уходит в Telegram полем url вместо callback_data.
+// CopyTextButton — кнопка Telegram «скопировать текст» (copy_text, 1–256 символов).
+type CopyTextButton struct {
+	Text string `json:"text"`
+}
+
+// CopyTextSafe — текст годится для copy_text (1–256 символов), иначе "" (кнопку не показываем).
+func CopyTextSafe(s string) string { return textx.CopyTextSafe(s) }
+
+// MarshalJSON: кнопка-ссылка уходит в Telegram полем url вместо callback_data; "copy:<текст>" — полем copy_text.
 func (bt button) MarshalJSON() ([]byte, error) {
+	if t, ok := strings.CutPrefix(bt.Data, "copy:"); ok {
+		return json.Marshal(struct {
+			Text     string          `json:"text"`
+			CopyText *CopyTextButton `json:"copy_text,omitempty"`
+		}{bt.Text, &CopyTextButton{t}})
+	}
 	if u, ok := strings.CutPrefix(bt.Data, "url:"); ok {
 		return json.Marshal(struct {
 			Text string `json:"text"`
@@ -644,9 +659,14 @@ func toRows(buttons [][][2]string) [][]button {
 	for _, r := range buttons {
 		var row []button
 		for _, x := range r {
+			if t, ok := strings.CutPrefix(x[1], "copy:"); ok && CopyTextSafe(t) == "" {
+				continue // длиннее 256 символов — Telegram отклонит всё сообщение (COPY_TEXT_TOO_LONG)
+			}
 			row = append(row, button{x[0], x[1]})
 		}
-		rows = append(rows, row)
+		if len(row) > 0 {
+			rows = append(rows, row)
+		}
 	}
 	return rows
 }

@@ -43,10 +43,19 @@ func (b *Bot) debugStep(ctx context.Context, chat, msg int64, step, arg string) 
 	}
 	switch step {
 	case "xg":
-		if on, _ := h.DebugState(); on {
-			b.show(ctx, chat, msg, "🛠 Доступ для отладки сейчас ОТКРЫТ. Адреса и кнопки управления — в отдельном сообщении сессии.",
-				[][]button{{{"📨 Прислать адреса заново", "w:xgs:"}}, {{"⛔ Закрыть доступ для отладки", "w:xgc:"}},
-					{{"🔑 Ключи для отладки", "w:xk:"}}, menuBack(dbgSec)})
+		if on, _ := h.DebugState(); on { // сессия — прямо в окне меню
+			st := b.state(chat)
+			b.mu.Lock()
+			v, ok := st.views["debug"]
+			b.mu.Unlock()
+			if ok {
+				b.renderView(ctx, chat, msg, "debug", v)
+				return
+			}
+			b.renderView(ctx, chat, msg, "debug", view{"⏳ Загружаю состояние доступа для отладки…", false, nil})
+			if h.DebugAct != nil {
+				h.DebugAct(chat, 0, "refresh")
+			}
 			return
 		}
 		if len(h.DebugKeys()) == 0 {
@@ -62,20 +71,14 @@ func (b *Bot) debugStep(ctx context.Context, chat, msg int64, step, arg string) 
 		if err != nil || (hours != 0 && hours != 1 && hours != 3) {
 			return
 		}
-		// Сессия живёт в отдельном сообщении: его можно переслать помощнику, а меню остаётся меню.
-		id := b.sendNew(ctx, chat, "⏳ Открываю доступ для отладки…", nil)
-		b.markDetached(chat, id)
-		if err := h.DebugOpen(chat, id, hours); err != nil {
+		// Сессия — в том же окне: экран обновится сам, когда поднимутся адреса.
+		b.renderView(ctx, chat, msg, "debug", view{"⏳ Открываю доступ для отладки — адреса появятся через несколько секунд…", false, nil})
+		if err := h.DebugOpen(chat, 0, hours); err != nil {
 			b.show(ctx, chat, msg, "❌ "+err.Error(), [][]button{{{"🔑 Ключи для отладки", "w:xk:"}}, menuBack(dbgSec)})
-			return
 		}
-		b.show(ctx, chat, msg, "✅ Доступ для отладки открывается — адреса появятся в сообщении выше через несколько секунд. Перешлите его помощнику.",
-			[][]button{{{"🛠 Доступ для отладки", "w:xg:"}}, menuBack(dbgSec)})
 	case "xgs":
 		if on, _ := h.DebugState(); on {
-			id := b.sendNew(ctx, chat, "⏳ …", nil)
-			b.markDetached(chat, id)
-			h.DebugAct(chat, id, "refresh")
+			h.DebugAct(chat, 0, "refresh")
 		}
 		b.debugStep(ctx, chat, msg, "xg", "")
 	case "xgc":
@@ -161,7 +164,9 @@ func (b *Bot) debugButton(ctx context.Context, chat, msg int64, kind string) {
 	}
 	act := map[string]string{"dr": "refresh", "dx": "extend", "dc": "close"}[kind]
 	if act != "" {
-		b.markDetached(chat, msg)
-		b.Hooks.DebugAct(chat, msg, act)
+		if !b.isDetached(chat, msg) {
+			b.setRoute(chat, "debug") // кнопки экрана сессии в окне: обновлять это окно
+		}
+		b.Hooks.DebugAct(chat, 0, act)
 	}
 }
