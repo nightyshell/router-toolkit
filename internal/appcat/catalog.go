@@ -666,6 +666,16 @@ func Install(ctx context.Context, root string, a App, usbMount, repoArch string,
 			}
 		}
 	}
+	if a.ID == "z2k" {
+		// У z2k.sh нет флага «сразу с веб-панелью» (панель ставится отдельно, меню [P]) — ставим её сами.
+		// Сбой панели не отменяет уже готовую установку z2k.
+		step(ctx, out, "веб-панель z2k")
+		if err := Z2KPanelInstall(ctx, root, out); err != nil {
+			fmt.Fprintf(out, "⚠️ z2k установлен, но веб-панель не установлена: %v\nЕё можно поставить позже кнопкой в карточке z2k.\n", err)
+		} else {
+			fmt.Fprintln(out, "▶ веб-панель z2k установлена")
+		}
+	}
 	return nil
 }
 

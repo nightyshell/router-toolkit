@@ -141,3 +141,27 @@ func TestZ2KPanelInstallRemove(t *testing.T) {
 		t.Fatal(err, *calls)
 	}
 }
+
+func TestInstallZ2KAutoPanel(t *testing.T) {
+	root := z2kRootFixture(t, false)
+	os.MkdirAll(filepath.Join(root, "opt/etc/opkg"), 0o755)
+	oldW, oldF := z2kWorkPanel, Z2KFreeOpt
+	z2kWorkPanel = t.TempDir()
+	defer func() { z2kWorkPanel, Z2KFreeOpt = oldW, oldF }()
+	a, _ := Find("z2k")
+	for _, free := range []uint64{1 << 20, 15 << 20} {
+		Z2KFreeOpt = func(string) uint64 { return free }
+		calls := fakeRun(t)
+		var out bytes.Buffer
+		if err := Install(context.Background(), root, a, "", "aarch64-k3.10", &out); err != nil {
+			t.Fatal("сбой панели не должен ронять установку z2k:", err)
+		}
+		j := strings.Join(*calls, "|")
+		if !strings.Contains(out.String(), "⚠️ z2k установлен, но веб-панель не установлена") {
+			t.Fatal(out.String())
+		}
+		if (free > Z2KPanelMinFree) != strings.Contains(j, "install.sh") {
+			t.Fatal(free, j)
+		}
+	}
+}
