@@ -4,7 +4,6 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 )
 
 func TestWatchdogHelpers(t *testing.T) {
@@ -23,8 +22,4 @@ func TestWatchdogHelpers(t *testing.T) {
 	}
 	// демон ни разу не регистрировался — сторожу нечего запускать, паники нет
 	daemonPidFile = filepath.Join(d, "none")
-	var starts []time.Time
-	if got := watchdogStep(0, &starts); got != 0 || len(starts) != 0 {
-		t.Fatal(got)
-	}
 }

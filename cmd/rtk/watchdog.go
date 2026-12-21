@@ -11,14 +11,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime/debug"
 	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
 	"github.com/nightyshell/router-toolkit/internal/core"
-	"github.com/nightyshell/router-toolkit/internal/rlog"
 	"github.com/nightyshell/router-toolkit/internal/safe"
 )
 
@@ -109,99 +107,153 @@ func startSupervision(ctx context.Context, env *core.Env) {
 			}
 		}
 	})
+	_ = os.Remove(stoppedFile) // демон запущен — сторож снова в деле
+	safe.Go("сторож: штатная остановка", func() {
+		<-ctx.Done() // ctx отменяется только SIGTERM/SIGINT (S99rtk stop, killall rtk)
+		markStopped()
+	})
 	if !env.Cfg.Bool("watchdog.enabled", true) {
 		return
 	}
-	if pid, _ := readPidFile(watchdogPid); procMatches(pid, "watchdog") {
+	spawnWtchdg()
+}
+
+// markStopped: rtk остановили намеренно — сторож не должен его поднимать. Флаг в tmpfs, сторожу — SIGTERM.
+func markStopped() {
+	_ = os.WriteFile(stoppedFile, nil, 0o644)
+	if pid, _ := readPidFile(watchdogPid); pid > 1 && (procComm(pid) == wdName || procMatches(pid, "watchdog")) {
+		_ = syscall.Kill(pid, syscall.SIGTERM)
+	}
+}
+
+// procComm — имя процесса (/proc/<pid>/comm).
+func procComm(pid int) string {
+	b, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/comm")
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(b))
+}
+
+// spawnWtchdg запускает (или оставляет уже работающий) shell-сторож rtk-wtchdg; старого Go-сторожа гасит.
+func spawnWtchdg() {
+	if pid, _ := readPidFile(watchdogPid); pid > 1 {
+		switch {
+		case procComm(pid) == wdName:
+			return // уже следит
+		case procMatches(pid, "watchdog"):
+			_ = syscall.Kill(pid, syscall.SIGTERM) // сторож прежних версий (Go, ~10 МБ)
+		}
+	}
+	script := filepath.Join(runDir, wdName)
+	if err := os.WriteFile(script+".tmp", []byte(wdScript(wdShell())), 0o755); err != nil {
+		log.Printf("сторож: не записать %s: %v", script, err)
 		return
 	}
-	cmd := exec.Command(exe, "watchdog")
+	if err := os.Rename(script+".tmp", script); err != nil {
+		log.Printf("сторож: %v", err)
+		return
+	}
+	cmd := exec.Command(script) // запуск самого файла: comm = rtk-wtchdg
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	cmd.Env = watchdogEnv() // свой бюджет: GOMEMLIMIT=8MiB, GOGC=20
+	cmd.Env = daemonEnv() // перезапущенный сторожем демон сам выберет бюджет по RAM
+	cmd.Dir = "/"
 	if err := cmd.Start(); err != nil {
 		log.Printf("сторож: не запустился: %v", err)
 		return
 	}
-	log.Printf("сторож: запущен (pid %d)", cmd.Process.Pid)
+	log.Printf("сторож: запущен %s (pid %d)", wdName, cmd.Process.Pid)
 	safe.Go("сторож: wait", func() { _ = cmd.Wait() })
 }
 
-// runWatchdog — тело процесса «rtk watchdog».
-func runWatchdog() {
-	debug.SetMemoryLimit(8 << 20)
-	debug.SetGCPercent(25)
-	if err := rlog.Setup(rlog.DefaultPath); err != nil {
-		log.SetFlags(log.LstdFlags)
+const wdName = "rtk-wtchdg"
+
+// wdLog — журнал сторожа (tmpfs; подменяется в тестах).
+var wdLog = "/tmp/rtk.log"
+
+var stoppedFile = filepath.Join(runDir, "rtk-stopped")
+
+// wdShell — /opt/bin/sh (busybox), если есть: /bin/sh на Keenetic — обёртка с причудами.
+func wdShell() string {
+	if fi, err := os.Stat("/opt/bin/sh"); err == nil && !fi.IsDir() {
+		return "/opt/bin/sh"
 	}
-	if pid, _ := readPidFile(watchdogPid); pid != os.Getpid() && procMatches(pid, "watchdog") {
-		return // уже есть сторож
-	}
-	_ = os.WriteFile(watchdogPid, []byte(strconv.Itoa(os.Getpid())+"\n"), 0o644)
-	log.Printf("сторож (pid %d): слежу за демоном rtk", os.Getpid())
-	missed := 0
-	var starts []time.Time
-	for {
-		time.Sleep(wdTick)
-		safe.Run("сторож", func() { missed = watchdogStep(missed, &starts) })
-	}
+	return "/bin/sh"
 }
 
-func watchdogStep(missed int, starts *[]time.Time) int {
-	pid, rest := readPidFile(daemonPidFile)
-	alive := procMatches(pid, "daemon")
-	if alive {
-		if st, err := os.Stat(heartbeatFile); err == nil && time.Since(st.ModTime()) > hbStale {
-			if pst, err := os.Stat(daemonPidFile); err == nil && time.Since(pst.ModTime()) > hbStale {
-				rlog.PersistEvent("сторож: демон (pid %d) не подаёт пульс %v — завис, убиваю", pid, time.Since(st.ModTime()).Round(time.Second))
-				_ = syscall.Kill(pid, syscall.SIGKILL)
-				time.Sleep(3 * time.Second)
-				alive = false
-				missed = 1 // сразу перезапускаем
-			}
-		}
-	}
-	if alive {
-		return 0
-	}
-	if len(rest) < 1 || rest[0] == "" {
-		return 0 // демон ещё ни разу не регистрировался — запускать нечего
-	}
-	missed++
-	if missed < 2 { // дать шанс штатному перезапуску (S99rtk restart) — он заодно гасит сторожа
-		return missed
-	}
-	// не чаще 5 запусков за 10 минут: не крутиться в цикле падений
-	now := time.Now()
-	var recent []time.Time
-	for _, t := range *starts {
-		if now.Sub(t) < 10*time.Minute {
-			recent = append(recent, t)
-		}
-	}
-	*starts = recent
-	if len(recent) >= 5 {
-		log.Printf("сторож: демон падает слишком часто (5 запусков за 10 мин), пауза")
-		time.Sleep(5 * time.Minute)
-		return missed
-	}
-	*starts = append(*starts, now)
-	exe, args := rest[0], []string{}
-	for _, a := range rest[1:] {
-		if a != "" {
-			args = append(args, a)
-		}
-	}
-	log.Printf("сторож: демон не запущен (pid %d) — запускаю: %s %s", pid, filepath.Base(exe), strings.Join(args, " "))
-	cmd := exec.Command(exe, args...)
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	cmd.Env = daemonEnv() // без унаследованных лимитов сторожа: демон сам выберет бюджет по RAM
-	if err := cmd.Start(); err != nil {
-		log.Printf("сторож: запуск не удался: %v", err)
-		return missed
-	}
-	go func() { _ = cmd.Wait() }()
-	return 0
+func shq(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
+
+// wdScript — сторож на sh (~0,3–0,5 МБ вместо ~10 МБ у Go-процесса). Пишет только в tmpfs (свой pid).
+// Нужны лишь busybox-утилиты: date (+%s, -r), sleep, kill, tr, cat. Если возраст файла узнать нельзя —
+// считаем пульс свежим (лучше не убить живой демон, чем убить).
+func wdScript(shell string) string {
+	return "#!" + shell + `
+# rtk-wtchdg — создан rtk; следит, что демон rtk жив и подаёт пульс, и поднимает его после падения/зависания.
+RUN=` + shq(runDir) + `
+TICK=` + strconv.Itoa(int(wdTick.Seconds())) + `
+STALE=` + strconv.Itoa(int(hbStale.Seconds())) + `
+LOG=` + shq(wdLog) + `
+echo $$ > "$RUN/rtk-watchdog.pid"
+trap 'exit 0' TERM INT HUP
+age() { m=$(date -r "$1" +%s 2>/dev/null) || return 1; [ -n "$m" ] || return 1; echo $(( $(date +%s) - m )); }
+isdaemon() {
+	[ -r "/proc/$1/cmdline" ] || return 1
+	c=$(tr '\000' '\n' < "/proc/$1/cmdline" 2>/dev/null)
+	case "
+$c
+" in *"
+daemon
+"*) ;; *) return 1 ;; esac
+	f1=${c%%"
+"*}; r=${c#*"
+"}; f2=${r%%"
+"*}
+	case "$f1" in rtk|*/rtk) return 0 ;; esac
+	case "$f2" in rtk|*/rtk) return 0 ;; esac # sh /path/rtk daemon (тесты)
+	return 1
 }
+missed=0; starts=""
+while :; do
+	sleep "$TICK" & wait $!
+	[ -e "$RUN/rtk-stopped" ] && exit 0
+	[ "$(cat "$RUN/rtk-watchdog.pid" 2>/dev/null)" = "$$" ] || exit 0
+	if [ -e "$RUN/rtk-updating" ]; then a=$(age "$RUN/rtk-updating") || a=0; [ "$a" -lt 900 ] && continue; fi
+	[ -r "$RUN/rtk-daemon.pid" ] || continue
+	pid=""; exe=""; n=0; set --
+	while IFS= read -r l; do
+		n=$((n+1))
+		case $n in 1) pid=$l ;; 2) exe=$l ;; *) [ -n "$l" ] && set -- "$@" "$l" ;; esac
+	done < "$RUN/rtk-daemon.pid"
+	alive=0; isdaemon "$pid" && alive=1
+	if [ $alive = 1 ]; then
+		h=$(age "$RUN/rtk-alive") || h=0
+		p=$(age "$RUN/rtk-daemon.pid") || p=0
+		if [ "$h" -gt "$STALE" ] && [ "$p" -gt "$STALE" ]; then
+			echo "$(date '+%Y/%m/%d %H:%M:%S') rtk-wtchdg: демон (pid $pid) без пульса ${h} с — завис, перезапускаю" >> "$LOG"
+			kill -TERM "$pid" 2>/dev/null; sleep 3
+			isdaemon "$pid" && kill -KILL "$pid" 2>/dev/null && sleep 1
+			alive=0; missed=1
+		fi
+	fi
+	[ $alive = 1 ] && { missed=0; continue; }
+	[ -n "$exe" ] || continue
+	missed=$((missed+1)); [ $missed -lt 2 ] && continue
+	now=$(date +%s); keep=""; cnt=0
+	for t in $starts; do [ $((now - t)) -lt 600 ] && { keep="$keep $t"; cnt=$((cnt+1)); }; done
+	starts=$keep
+	if [ $cnt -ge 5 ]; then sleep 300 & wait $!; continue; fi
+	starts="$starts $now"
+	echo "$(date '+%Y/%m/%d %H:%M:%S') rtk-wtchdg: демон не запущен (pid $pid) — запускаю" >> "$LOG"
+	[ -e "$RUN/rtk-stopped" ] && exit 0
+	cd / && "$exe" "$@" </dev/null >/dev/null 2>&1 &
+	missed=0
+done
+`
+}
+
+// runWatchdog — «rtk watchdog»: теперь сторож — shell-скрипт rtk-wtchdg; команда лишь запускает его
+// (если ещё не запущен) и выходит.
+func runWatchdog() { spawnWtchdg() }
 
 func envOr(k, def string) string {
 	if v := os.Getenv(k); v != "" {
