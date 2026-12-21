@@ -458,6 +458,13 @@ func fillNotifyHooks(h *tgbot.Hooks, env *core.Env) {
 		}
 		return errors.New("неизвестный вид уведомления")
 	}
+	h.SetBanner = func(on bool) error { // только по нажатию «📌 Баннер сверху»: новости в флеш не пишутся
+		v := "off"
+		if on {
+			v = "on"
+		}
+		return env.Cfg.Update(map[string]string{"bot.banner": v})
+	}
 	h.NotifyQuiet = func() string { return env.Cfg.Str("notify.quiet", "") }
 	h.SetQuiet = func(spec string) error { return env.Cfg.Update(map[string]string{"notify.quiet": spec}) }
 }

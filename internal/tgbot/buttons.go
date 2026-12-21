@@ -107,6 +107,8 @@ func (b *Bot) onButton(ctx context.Context, chat, msg int64, data string) {
 			rows = dropRows(rows, "dd:")
 		}
 		b.show(ctx, chat, msg, t, rows)
+	case "nc":
+		b.noticeCenter(ctx, chat, msg, rest)
 	case "rs":
 		b.remoteSettings(ctx, chat, msg)
 	case "rk", "rx", "rr":

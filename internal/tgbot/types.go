@@ -169,8 +169,10 @@ type Hooks struct {
 	// IsDetached — сообщение chat/msg отдельное (сессия отладки): по данным демона, на случай перезапуска бота.
 	IsDetached func(chat, msg int64) bool
 
-	Notify      func() []NotifyKind
-	NotifySet   func(id string, on bool) error
+	Notify    func() []NotifyKind
+	NotifySet func(id string, on bool) error
+	// SetBanner сохраняет настройку «📌 Баннер сверху» (вызывается только по нажатию; nil — только в памяти).
+	SetBanner   func(on bool) error
 	NotifyQuiet func() string // "" | "23:00-07:00"
 	SetQuiet    func(spec string) error
 }

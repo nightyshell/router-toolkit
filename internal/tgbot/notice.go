@@ -2,7 +2,9 @@ package tgbot
 
 import (
 	"context"
+	"fmt"
 	"html"
+	"log"
 	"regexp"
 	"sort"
 	"strings"
@@ -65,6 +67,8 @@ func routeOf(data string) string {
 	switch {
 	case kind == "nm" || kind == "home" || data == "":
 		return "menu"
+	case kind == "nc":
+		return "nc"
 	case kind == "m" && rest == menu.Remote, kind == "rk" || kind == "rx" || kind == "rr":
 		return remoteRoute
 	case kind == "m":
@@ -164,6 +168,7 @@ func (st *chatState) notesSorted() []notice {
 
 // renderView рисует v в окне msg с баннером (route — открытый экран; новости этого экрана снимаются).
 func (b *Bot) renderView(ctx context.Context, chat, msg int64, route string, v view) int64 {
+	orig := v
 	st := b.state(chat)
 	b.mu.Lock()
 	if route != "" {
@@ -175,13 +180,18 @@ func (b *Bot) renderView(ctx context.Context, chat, msg int64, route string, v v
 		}
 	}
 	notes := st.notesSorted()
+	cur := st.route
 	b.mu.Unlock()
+	v.rows = badgeRows(v.rows, len(notes), b.bannerOn(), cur)
+	if !b.bannerOn() {
+		notes = nil // баннер выключен: экран не меняет высоту, о новом — счётчик на кнопке
+	}
 	user := ""
 	if len(notes) > 0 {
 		user = b.username(ctx)
 	}
 	text, asHTML := compose(user, notes, v)
-	return b.showRaw(ctx, chat, msg, text, v.rows, asHTML, v)
+	return b.showRaw(ctx, chat, msg, text, v.rows, asHTML, orig)
 }
 
 // rerender перерисовывает открытое окно чата на месте; окна нет (или содержимое неизвестно) — ничего не шлёт.
@@ -205,15 +215,18 @@ func (b *Bot) PostNotice(ctx context.Context, chat int64, key, route, text strin
 	}
 	st := b.state(chat)
 	b.mu.Lock()
-	if covers(st.route, route) && st.panel > 0 {
+	if covers(st.route, route) && st.panel > 0 { // экран открыт: в историю (прочитано), без баннера
 		delete(st.notes, key)
+		st.addFeed(notice{key: key, route: route, html: text, at: time.Now()})
 		b.mu.Unlock()
 		return false
 	}
 	if st.notes == nil {
 		st.notes = map[string]notice{}
 	}
-	st.notes[key] = notice{key: key, route: route, html: text, at: time.Now()}
+	n := notice{key: key, route: route, html: text, at: time.Now()}
+	st.notes[key] = n
+	st.addFeed(n)
 	b.mu.Unlock()
 	b.rerender(ctx, chat)
 	return true
@@ -338,4 +351,134 @@ func (b *Bot) PostNoticeAll(ctx context.Context, key, route, text string) {
 	for id := range b.Allowed {
 		b.PostNotice(ctx, id, key, route, text)
 	}
+}
+
+const feedMax = 25
+
+// addFeed — запись в историю (под b.mu): та же тема поднимается наверх с новым временем, не копится.
+func (st *chatState) addFeed(n notice) {
+	out := []notice{n}
+	for _, f := range st.feed {
+		if f.key != n.key {
+			out = append(out, f)
+		}
+	}
+	if len(out) > feedMax {
+		out = out[:feedMax]
+	}
+	st.feed = out
+}
+
+// bannerOn — показывать ли новости баннером сверху (bot.banner, по умолчанию включено).
+func (b *Bot) bannerOn() bool {
+	if b.Env == nil || b.Env.Cfg == nil {
+		return true
+	}
+	v := strings.ToLower(b.Env.Cfg.Str("bot.banner", "on"))
+	return v != "off" && v != "false" && v != "no" && v != "0"
+}
+
+// unread — число непрочитанных новостей чата.
+func (b *Bot) unread(chat int64) int {
+	st := b.state(chat)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return len(st.notes)
+}
+
+// badgeRows — подписи со счётчиком: «🔔 Уведомления (N)» в главном меню; при выключенном баннере — «🏠 Меню · 🔔 N»
+// на кнопке меню в остальных экранах.
+func badgeRows(rows [][]button, n int, banner bool, route string) [][]button {
+	out := make([][]button, len(rows))
+	for i, r := range rows {
+		out[i] = append([]button(nil), r...)
+		for j, x := range out[i] {
+			switch {
+			case x.Data == "nc:" && n > 0:
+				out[i][j].Text = fmt.Sprintf("🔔 Уведомления (%d)", n)
+			case (x.Data == "nm:" || x.Data == "home:") && n > 0 && !banner && route != "nc":
+				out[i][j].Text = fmt.Sprintf("🏠 Меню · 🔔 %d", n)
+			}
+		}
+	}
+	return out
+}
+
+// noticeCenter — «🔔 Уведомления»: история новостей, очистка, баннер вкл/выкл, настройки алертов.
+func (b *Bot) noticeCenter(ctx context.Context, chat, msg int64, act string) {
+	st := b.state(chat)
+	switch act {
+	case "clear":
+		b.mu.Lock()
+		st.feed, st.notes = nil, nil
+		b.mu.Unlock()
+	case "banner":
+		on := !b.bannerOn()
+		val := "off"
+		if on {
+			val = "on"
+		}
+		if b.Hooks.SetBanner != nil {
+			if err := b.Hooks.SetBanner(on); err != nil {
+				log.Printf("tg: настройка баннера не сохранена: %v", err)
+			}
+		}
+		if b.Env != nil && b.Env.Cfg != nil {
+			b.Env.Cfg.Set("bot.banner", val)
+		}
+	}
+	b.mu.Lock()
+	feed := append([]notice(nil), st.feed...)
+	isNew := map[string]bool{}
+	for k := range st.notes {
+		isNew[k] = true
+	}
+	st.notes = nil // открыли — прочитано (история остаётся)
+	b.mu.Unlock()
+	user := ""
+	if len(feed) > 0 {
+		user = b.username(ctx)
+	}
+	var sb strings.Builder
+	sb.WriteString("🔔 <b>Уведомления</b>")
+	if len(isNew) > 0 {
+		sb.WriteString(fmt.Sprintf(" (%d новых)", len(isNew)))
+	}
+	sb.WriteString("\n\n")
+	if len(feed) == 0 {
+		sb.WriteString("Пока уведомлений нет.")
+	}
+	budget := 3500 / max(len(feed), 1)
+	for i, n := range feed {
+		t := n.html
+		if textx.Runes(t) > budget {
+			first, _, _ := strings.Cut(stripTags(t), "\n")
+			t = html.EscapeString(textx.TruncRunes(first, budget))
+		}
+		line := "<code>" + n.at.In(time.Local).Format("15:04") + "</code> " + t
+		if isNew[n.key] {
+			line = "🆕 " + line
+		}
+		if l := startLink(user, routeParam(n.route), "↗️"); l != "" {
+			line = l + " " + line
+		}
+		if i > 0 {
+			sb.WriteString("\n\n")
+		}
+		sb.WriteString(line)
+	}
+	var rows [][]button
+	if len(feed) > 0 {
+		rows = append(rows, []button{{"🧹 Очистить", "nc:clear"}})
+	}
+	lbl := "📌 Баннер сверху: выкл"
+	if b.bannerOn() {
+		lbl = "📌 Баннер сверху: вкл"
+	}
+	rows = append(rows, []button{{lbl, "nc:banner"}})
+	if b.Hooks.Notify != nil {
+		rows = append(rows, []button{{"⚙️ Настройки алертов", "w:nf:"}})
+	}
+	rows = append(rows, []button{{"◀️ Назад", "nm:"}, {"🏠 Меню", "nm:"}})
+	b.renderView(ctx, chat, msg, "nc", view{sb.String(), true, rows})
 }

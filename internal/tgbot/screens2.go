@@ -319,6 +319,6 @@ func (b *Bot) notifyStep(ctx context.Context, chat, msg int64, step, arg string)
 		rows = append(rows, []button{{"🌙 Тихие часы: " + lbl, "w:nq:"}})
 		quiet = "\n\nВ тихие часы уведомления не отправляются (события за это время не пересылаются позже)."
 	}
-	rows = append(rows, menuBack(menu.Entware))
-	b.show(ctx, chat, msg, "🔔 Уведомления\n\nБот пришлёт сообщение, когда это произойдёт. Нажмите, чтобы включить или выключить.\nПроверка — примерно раз в минуту."+quiet, rows)
+	rows = append(rows, []button{{"◀️ Назад", "nc:"}, {"🏠 Меню", "nm:"}})
+	b.show(ctx, chat, msg, "🔔 Уведомления › ⚙️ Настройки алертов\n\nБот пришлёт сообщение, когда это произойдёт. Нажмите, чтобы включить или выключить.\nПроверка — примерно раз в минуту."+quiet, rows)
 }

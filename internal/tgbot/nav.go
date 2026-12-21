@@ -41,7 +41,8 @@ type chatState struct {
 	route  string            // открытый в окне экран: menu, m:<раздел>, debug, access_<app>…
 	cur    view              // его содержимое (без баннера) — для перерисовки на месте
 	hasCur bool              //
-	notes  map[string]notice // фоновые новости по теме
+	notes  map[string]notice // непрочитанные новости по теме (баннер, счётчик)
+	feed   []notice          // история новостей (новые сверху, тема — одна запись), только в памяти
 	views  map[string]view   // свежие экраны живых сессий (для перехода по ссылке)
 }
 
@@ -246,6 +247,7 @@ func (b *Bot) menuScreen(hint string) (string, [][]button) {
 	if len(row) > 0 {
 		rows = append(rows, row)
 	}
+	rows = append(rows, []button{{"🔔 Уведомления", "nc:"}}) // подпись с числом новых — в renderView
 	name := ""
 	if b.Env != nil && b.Env.Cfg != nil {
 		name = b.Env.Cfg.Str("router.name", "")
@@ -341,9 +343,6 @@ func (b *Bot) extraRows(sec string) [][]button {
 	case menu.Entware:
 		if h.UpdateCheck != nil && h.UpdateRun != nil {
 			rows = append(rows, []button{{"🔄 Обновить rtk", "w:su:"}})
-		}
-		if h.Notify != nil {
-			rows = append(rows, []button{{"🔔 Уведомления", "w:nf:"}})
 		}
 	case menu.Net:
 		if h.Ifaces != nil && h.IfaceSet != nil {
