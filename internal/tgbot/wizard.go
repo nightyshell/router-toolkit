@@ -114,40 +114,32 @@ func (b *Bot) wizardButton(ctx context.Context, chat, msg int64, rest string) {
 			white, txt = b.Hooks.IPKind(ctx)
 		}
 		w.white, w.ipText = white, txt
+		if !white { // серый IP: туннель — единственный способ, открываем сразу (без лишних экранов)
+			w.method = "tunnel"
+			b.runWizardOpen(ctx, chat, msg, *w)
+			return
+		}
 		a, _ := appByID(b.Hooks.Apps(), w.app)
-		var row []button
-		row = append(row, button{"🌐 Туннель", "w:om:tunnel"})
-		if white {
-			row = append(row, button{"🔌 Порт на WAN", "w:om:port"})
-		}
-		note := "Серый IP: доступен только туннель."
-		if white {
-			note = "Белый IP: можно открыть порт на WAN или использовать туннель."
-		}
+		row := []button{{"🌐 Туннель", "w:om:tunnel"}, {"🔌 Порт на WAN", "w:om:port"}}
+		note := "Белый IP: можно открыть порт на WAN или использовать туннель."
 		if !a.HTTP {
 			note += "\nДля SSH туннель пока не поддержан."
 		}
 		rows := [][]button{row, {{"◀ Назад", "w:oa:" + w.app}, {"⬅️ Меню", "home:"}}}
-		b.show(ctx, chat, msg, fmt.Sprintf("🔓 %s, %d ч\n\n%s\n%s\n\nВыберите способ:", a.Name, h, txt, note), rows)
-	case "om": // способ
+		b.show(ctx, chat, msg, fmt.Sprintf("🔓 %s, %d ч\n\n%s\n%s\n\nВыберите способ — доступ откроется сразу:", a.Name, h, txt, note), rows)
+	case "om": // способ: открываем сразу, без экрана подтверждения
 		if arg != "tunnel" && arg != "port" {
 			return
 		}
 		if arg == "port" && !w.white {
 			return
 		}
+		if w.app == "" || w.hours == 0 {
+			return
+		}
 		w.method = arg
-		a, _ := appByID(b.Hooks.Apps(), w.app)
-		how := "туннель"
-		if arg == "port" {
-			how = "порт на WAN"
-		}
-		rows := [][]button{
-			{{"⚠️ Да, открыть", "w:oc:yes"}},
-			{{"◀ Назад", "w:oh:" + strconv.Itoa(w.hours)}, {"✖️ Отмена", "m:" + menu.Remote}},
-		}
-		b.show(ctx, chat, msg, fmt.Sprintf("Подтвердите:\n\nПриложение: %s\nСрок: %d ч\nСпособ: %s", a.Name, w.hours, how), rows)
-	case "oc":
+		b.runWizardOpen(ctx, chat, msg, *w)
+	case "oc": // совместимость: кнопка «⚠️ Да, открыть» из старых сообщений
 		if arg != "yes" || w.app == "" || w.method == "" {
 			return
 		}

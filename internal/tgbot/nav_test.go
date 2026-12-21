@@ -95,6 +95,15 @@ func (m *mockTG) all() []call {
 	return append([]call(nil), m.calls...)
 }
 
+// dump — все запросы одной строкой (для поиска кнопок и текстов).
+func (m *mockTG) dump() string {
+	var b strings.Builder
+	for _, c := range m.all() {
+		fmt.Fprintf(&b, "%v\n", c.Form)
+	}
+	return b.String()
+}
+
 func (m *mockTG) count(method string) int {
 	n := 0
 	for _, c := range m.all() {
@@ -409,19 +418,13 @@ func TestRemoteOpenWizard(t *testing.T) {
 			t.Fatalf("нет срока %s", h)
 		}
 	}
+	// серый IP: срок выбран — туннель открывается сразу (2 нажатия: приложение → срок)
 	b.dispatch(ctx, cb(10, 101, "w:oh:3"))
-	c, _ = m.last("editMessageText")
-	if !strings.Contains(c.Form["reply_markup"], "w:om:tunnel") || strings.Contains(c.Form["reply_markup"], "w:om:port") {
-		t.Fatalf("серый IP: должен быть только туннель: %s", c.Form["reply_markup"])
-	}
-	b.dispatch(ctx, cb(10, 101, "w:om:tunnel"))
-	c, _ = m.last("editMessageText")
-	if !strings.Contains(c.Form["text"], "Подтвердите") || !strings.Contains(c.Form["reply_markup"], "w:oc:yes") {
-		t.Fatalf("нет подтверждения: %s", c.Form["text"])
-	}
-	b.dispatch(ctx, cb(10, 101, "w:oc:yes"))
 	waitIdle(b, 10)
 	c, _ = m.last("editMessageText")
+	if strings.Contains(m.dump(), "w:om:") || strings.Contains(m.dump(), "w:oc:yes") {
+		t.Fatal("серый IP: экранов выбора способа и подтверждения быть не должно")
+	}
 	if !strings.Contains(c.Form["text"], "OPEN [awg-manager 3 --tunnel]") || !strings.Contains(c.Form["text"], "https://") {
 		t.Fatalf("результат: %s", c.Form["text"])
 	}
@@ -461,6 +464,28 @@ func TestWhiteIPOffersPort(t *testing.T) {
 	c, _ := m.last("editMessageText")
 	if !strings.Contains(c.Form["reply_markup"], "w:om:port") || !strings.Contains(c.Form["reply_markup"], "w:om:tunnel") {
 		t.Fatalf("белый IP: нужны оба способа: %s", c.Form["reply_markup"])
+	}
+	// выбор способа открывает доступ сразу, без «⚠️ Да, открыть»
+	b.dispatch(ctx, cb(10, 101, "w:om:port"))
+	waitIdle(b, 10)
+	c, _ = m.last("editMessageText")
+	if strings.Contains(m.dump(), "w:oc:yes") || !strings.Contains(c.Form["text"], "OPEN [z2k 24 --port]") {
+		t.Fatalf("белый IP: порт должен открыться сразу: %s", c.Form["text"])
+	}
+}
+
+func TestWizardOldConfirmButtonCompatible(t *testing.T) {
+	m := newMock(t)
+	b := newTestBot(t, m)
+	b.Hooks = Hooks{
+		Apps:   func() []AppInfo { return []AppInfo{{ID: "z2k", Name: "z2k", HTTP: true}} },
+		IPKind: func(context.Context) (bool, string) { return true, "IP: БЕЛЫЙ" },
+	}
+	ctx := context.Background()
+	b.dispatch(ctx, cb(10, 101, "w:oc:yes")) // старая кнопка без выбранного мастера — ничего не делает
+	waitIdle(b, 10)
+	if strings.Contains(m.dump(), "OPEN [") {
+		t.Fatal("w:oc:yes без выбора не должен открывать доступ")
 	}
 }
 
