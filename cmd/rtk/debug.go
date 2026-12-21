@@ -1030,7 +1030,8 @@ func debugHTML(st debugState) string {
 		b.WriteString("⏳ Поднимаю внешние адреса…\n")
 	}
 	b.WriteString("\n<blockquote expandable>")
-	b.WriteString("Для помощника (коснитесь блока — скопируется целиком):\n<pre>" + htmlEsc(debugAgentText(st)) + "</pre>")
+	// Без <pre>: Telegram разрывает expandable-цитату перед <pre>, и блок вылезает развёрнутым.
+	b.WriteString("Для помощника (коснитесь команды — скопируется):\n" + debugAgentHTML(debugAgentText(st)))
 	if len(wait) > 0 {
 		b.WriteString("\n⏳ Поднимаются: " + htmlEsc(strings.Join(wait, ", ")))
 	}
@@ -1064,8 +1065,73 @@ func debugAgentText(st debugState) string {
 	return t
 }
 
-// debugCopyCmd — одна команда для кнопки «📋 Скопировать команду»: CloudPub (HTTPS), иначе первая HTTPS, иначе TCP.
+// debugAgentHTML — текст для помощника в HTML: каждая команда (curl …, ssh …) — в <code>, остальное экранировано.
+func debugAgentHTML(t string) string {
+	lines := strings.Split(t, "\n")
+	for i, l := range lines {
+		at := -1
+		for _, p := range []string{"ssh ", "curl "} {
+			if strings.HasPrefix(l, p) {
+				at = 0
+			} else if j := strings.Index(l, ": "+p); j >= 0 && (at < 0 || j+2 < at) {
+				at = j + 2
+			}
+		}
+		if at < 0 {
+			lines[i] = htmlEsc(l)
+			continue
+		}
+		lines[i] = htmlEsc(l[:at]) + "<code>" + htmlEsc(strings.TrimSuffix(l[at:], "…")) + "</code>"
+		if strings.HasSuffix(l, "…") {
+			lines[i] += "…"
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
+// debugShortName — короткое имя туннеля для подписи кнопки копирования.
+func debugShortName(a debugAddr) string {
+	n := strings.ToLower(a.Name)
+	var s string
+	switch {
+	case strings.Contains(n, "cloudpub"):
+		s = "CloudPub"
+	case strings.Contains(n, "pinggy"):
+		s = "pinggy"
+	case strings.Contains(n, "lhr"), strings.Contains(n, "localhost"):
+		s = "localhost.run"
+	case strings.Contains(n, "loca"):
+		s = "loca.lt"
+	case strings.Contains(n, "bore"):
+		s = "bore.pub"
+	case strings.Contains(n, "cloudflared"):
+		s = "cloudflared"
+	default:
+		return ""
+	}
+	if a.URL == "" {
+		s += " (TCP)"
+	}
+	return s
+}
+
+// debugCopyLabel — подпись кнопки копирования для выбранной команды.
+func debugCopyLabel(st debugState) string {
+	if _, a := debugCopyPick(st); a != nil {
+		if n := debugShortName(*a); n != "" {
+			return "📋 Команда " + n
+		}
+	}
+	return "📋 Скопировать команду"
+}
+
+// debugCopyCmd — одна команда для кнопки копирования: CloudPub (HTTPS), иначе первая HTTPS, иначе TCP.
 func debugCopyCmd(st debugState) string {
+	c, _ := debugCopyPick(st)
+	return c
+}
+
+func debugCopyPick(st debugState) (string, *debugAddr) {
 	alias := debugHostAlias(st.HostFP)
 	cmd := func(a debugAddr) string {
 		if a.URL != "" {
@@ -1090,17 +1156,17 @@ func debugCopyCmd(st debugState) string {
 	pick = append(pick, st.Addrs...)
 	for _, a := range pick {
 		if c := textx.CopyTextSafe(cmd(a)); c != "" {
-			return c
+			return c, &a
 		}
 	}
-	return ""
+	return "", nil
 }
 
 // debugButtonsFor — кнопки экрана открытой сессии.
 func debugButtonsFor(st debugState) [][][2]string {
 	var rows [][][2]string
 	if c := debugCopyCmd(st); c != "" {
-		rows = append(rows, [][2]string{{"📋 Скопировать команду", "copy:" + c}})
+		rows = append(rows, [][2]string{{debugCopyLabel(st), "copy:" + c}})
 	}
 	rows = append(rows, debugButtons()...)
 	return rows

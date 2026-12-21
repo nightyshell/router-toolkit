@@ -13,8 +13,8 @@ func TestDebugHTMLCompact(t *testing.T) {
 	h := debugHTML(st)
 	for _, w := range []string{"⚙️ Управление › 👤 Пользователи и доступ › 🛠 Доступ для отладки\n\n",
 		"🛠 <b>Доступ для отладки открыт</b> — до закрытия вручную", "Ключ хоста: <code>SHA256:abc</code>",
-		"✅ pinggy (HTTPS)\n", "✅ 🇷🇺 CloudPub (HTTPS)\n", "✅ pinggy (TCP)\n", "<blockquote expandable>", "<pre>", "curl -fsSLo /tmp/rtk",
-		"debug connect https://c.example.com/ws/tok", "ssh -p 41000 root@t.example.com", "AGENTS.md", "❌ Не поднялись (повторяю): bore.pub (TCP)"} {
+		"✅ pinggy (HTTPS)\n", "✅ 🇷🇺 CloudPub (HTTPS)\n", "✅ pinggy (TCP)\n", "<blockquote expandable>Для помощника (коснитесь команды — скопируется):\n", "<code>curl -fsSLo /tmp/rtk",
+		"debug connect https://c.example.com/ws/tok", "✅ pinggy (TCP): <code>ssh -p 41000 root@t.example.com</code>", "<code>ssh -o ProxyCommand=", "AGENTS.md", "❌ Не поднялись (повторяю): bore.pub (TCP)"} {
 		if !strings.Contains(h, w) {
 			t.Fatalf("нет %q:\n%s", w, h)
 		}
@@ -23,17 +23,36 @@ func TestDebugHTMLCompact(t *testing.T) {
 	if strings.Contains(head, "ssh -o") || strings.Contains(h, "DOCTYPE") {
 		t.Fatalf("команды — только в свёрнутом блоке, HTML ошибок нет:\n%s", h)
 	}
+	q := h[strings.Index(h, "<blockquote expandable>"):]
+	if strings.Contains(h, "<pre>") || !strings.HasSuffix(q, "</blockquote>") || strings.Count(q, "</blockquote>") != 1 ||
+		strings.Index(q, "❌ Не поднялись") < strings.LastIndex(q, "<code>") {
+		t.Fatalf("всё в одной свёрнутой цитате без <pre>, «Не поднялись» — в конце:\n%s", q)
+	}
+	if strings.Count(q, "<code>") != strings.Count(q, "</code>") || strings.Count(q, "<code>") < 4 {
+		t.Fatalf("каждая команда — в <code>:\n%s", q)
+	}
 	c := debugCopyCmd(st)
 	if !strings.Contains(c, "c.example.com") || len([]rune(c)) > 256 {
 		t.Fatalf("копируется команда CloudPub: %q", c)
 	}
 	b := debugButtonsFor(st)
-	if b[0][0][1] != "copy:"+c || b[len(b)-1][1][1] != "nm:" {
+	if b[0][0][0] != "📋 Команда CloudPub" || b[0][0][1] != "copy:"+c || b[len(b)-1][1][1] != "nm:" {
 		t.Fatalf("кнопки: %v", b)
 	}
 	long := debugState{Open: true, Addrs: []debugAddr{{Name: "https-x", URL: "https://" + strings.Repeat("a", 300) + "/ws/t"}}}
 	if debugCopyCmd(long) != "" || debugButtonsFor(long)[0][0][1] == "copy:" {
 		t.Fatal("команда длиннее 256 — без кнопки копирования")
+	}
+	for _, c := range []struct {
+		a    debugAddr
+		want string
+	}{{debugAddr{Name: "pinggy", Host: "h", Port: 1}, "📋 Команда pinggy (TCP)"},
+		{debugAddr{Name: "https-lhr", URL: "https://x.example/ws/t"}, "📋 Команда localhost.run"},
+		{debugAddr{Name: "https-pinggy", URL: "https://x.example/ws/t"}, "📋 Команда pinggy"},
+		{debugAddr{Name: "zzz", URL: "https://x.example/ws/t"}, "📋 Скопировать команду"}} {
+		if g := debugButtonsFor(debugState{Open: true, Addrs: []debugAddr{c.a}})[0][0][0]; g != c.want {
+			t.Fatalf("%v: %q, want %q", c.a, g, c.want)
+		}
 	}
 }
 
