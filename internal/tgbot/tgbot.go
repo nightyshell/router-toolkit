@@ -561,7 +561,12 @@ func (u *tgUI) ask(ctx context.Context, text string, opts []core.Choice) (string
 		if o.Danger {
 			lbl = "⚠️ " + lbl
 		}
-		rows = append(rows, []button{{lbl, "a:" + tok + ":" + strconv.Itoa(i)}})
+		btn := button{lbl, "a:" + tok + ":" + strconv.Itoa(i)}
+		if o.Half && i > 0 && opts[i-1].Half && len(rows) > 0 && len(rows[len(rows)-1]) == 1 {
+			rows[len(rows)-1] = append(rows[len(rows)-1], btn) // вторая половина ряда
+		} else {
+			rows = append(rows, []button{btn})
+		}
 		if o.Detail != "" {
 			text += fmt.Sprintf("\n%d) %s — %s", i+1, o.Label, o.Detail)
 		}

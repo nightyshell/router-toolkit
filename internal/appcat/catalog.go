@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -39,6 +40,7 @@ type App struct {
 	NeedsComponent string   // требуемый компонент прошивки KeeneticOS
 	Paths          []string // пути относительно корня (без ведущего /), переносимые на USB
 	InitNames      []string // имена скриптов в /opt/etc/init.d/ (без префикса Sxx)
+	Conflicts      []string // приложения, с которыми нельзя ставить вместе (взаимно)
 	PreLink        []string // каталоги, которые можно заранее сделать симлинками на USB (установщик пишет сквозь них)
 	Unverified     string   // что не проверено на реальном роутере
 }
@@ -59,10 +61,11 @@ var Catalog = []App{
 		Paths:          []string{"opt/zapret2", "opt/etc/zapret2"},
 		PreLink:        []string{"opt/zapret2"},
 		InitNames:      []string{"zapret2", "z2k"},
-		Unverified:     "интерактивность z2k.sh при запуске без терминала и список файлов для переноса на USB",
+		Conflicts:      []string{"nfqws2"}, // z2k запускает свой nfqws2 и правила очереди netfilter
 	},
 	{
 		ID:             "nfqws2",
+		Conflicts:      []string{"z2k"},
 		Name:           "nfqws2-keenetic",
 		Desc:           "Лёгкий обработчик очереди NFQUEUE для модификации пакетов (C)",
 		RepoFile:       "nfqws2-keenetic.conf",
@@ -190,14 +193,14 @@ func Check(a App, optAvail, usbAvail uint64, ramMB int) CheckResult {
 		r.UseUSB = true
 		r.TargetAvail = usbAvail
 		if optAvail < need {
-			r.Warnings = append(r.Warnings, "на /opt мало места — приложение будет перенесено на USB с симлинками")
+			r.Warnings = append(r.Warnings, "во встроенной памяти мало места — приложение будет перенесено на USB с симлинками")
 		}
 		return r
 	}
 	if optAvail >= need {
 		r.TargetAvail = optAvail
 		if a.Heavy && usbAvail == 0 {
-			r.Warnings = append(r.Warnings, "тяжёлое приложение ставится во внутреннюю память /opt (USB-раздел не найден)")
+			r.Warnings = append(r.Warnings, "тяжёлое приложение ставится во встроенную память (USB-раздел не найден)")
 		}
 		return r
 	}
@@ -629,6 +632,9 @@ func PreLinkToUSB(root, usbMount, appID string, rels []string) (int, error) {
 
 // Install устанавливает приложение a; если usbMount != "" — переносит файлы на USB и ставит хук загрузки.
 func Install(ctx context.Context, root string, a App, usbMount, repoArch string, out io.Writer) error {
+	if c := ConflictInstalled(root, a); c != "" {
+		return fmt.Errorf("%s конфликтует с установленным %s — вместе ставить нельзя, сначала удалите %s", a.Name, c, c)
+	}
 	if _, err := EnsureRepo(root, a, repoArch); err != nil {
 		return fmt.Errorf("репозиторий: %w", err)
 	}
@@ -798,4 +804,55 @@ var EnsureExec = func(ctx context.Context, usbMount string, out io.Writer) {
 	if err := RunOp(ctx, 15*time.Second, out, "mount", "-o", "remount,exec", real); err != nil {
 		fmt.Fprintf(out, "⚠️ не удалось снять noexec с %s: %v\n", real, err)
 	}
+}
+
+// Installed — приложение есть на диске (по его путям).
+func Installed(root string, a App) bool {
+	for _, p := range a.Paths {
+		if _, err := os.Lstat(filepath.Join(root, p)); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
+// ConflictInstalled — имя установленного приложения, с которым a конфликтует ("" — нет). Конфликт взаимный:
+// учитывается и a.Conflicts, и Conflicts других приложений.
+func ConflictInstalled(root string, a App) string {
+	for _, b := range Catalog {
+		if b.ID == a.ID {
+			continue
+		}
+		if (slices.Contains(a.Conflicts, b.ID) || slices.Contains(b.Conflicts, a.ID)) && Installed(root, b) {
+			return b.Name
+		}
+	}
+	return ""
+}
+
+// Z2KPanelSetAuth включает/выключает вход в веб-панель z2k ровно как меню z2k ([P] → 6): set_flag
+// Z2K_PANEL_AUTH 0|1 в opt/zapret2/config и сброс сессий. Своего пароля нет — панель спрашивает учётку
+// веб-интерфейса роутера; auth.sh читает флаг на каждом запросе, перезапуск не нужен.
+func Z2KPanelSetAuth(ctx context.Context, root string, on bool, out io.Writer) error {
+	zd := filepath.Join(root, z2kDir)
+	if err := z2kNeed(zd, "lib/utils.sh"); err != nil {
+		return err
+	}
+	cfg := filepath.Join(zd, "config")
+	v := "0"
+	if on {
+		v = "1"
+	}
+	sh := `set -e; ZAPRET2_DIR=` + shellQuote(zd) + `; export ZAPRET2_DIR
+. ` + shellQuote(filepath.Join(zd, "lib/utils.sh")) + `
+touch ` + shellQuote(cfg) + `
+set_flag Z2K_PANEL_AUTH ` + v + ` ` + shellQuote(cfg) + `
+rm -rf /tmp/z2k-panel-sessions`
+	if err := RunOp(ctx, time.Minute, out, z2kShell(root), "-c", sh); err != nil {
+		return err
+	}
+	if ReadZ2KPanel(root).Auth != on {
+		return fmt.Errorf("флаг Z2K_PANEL_AUTH не изменился")
+	}
+	return nil
 }

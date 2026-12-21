@@ -271,3 +271,52 @@ func TestOpkgUsesRAMTmp(t *testing.T) {
 		t.Fatal("каталог не убран")
 	}
 }
+
+func TestZ2KPanelSetAuthRealShell(t *testing.T) {
+	root := z2kRootFixture(t, true)
+	// заглушка set_flag в том же виде, что у z2k: правит/добавляет KEY=VAL
+	os.WriteFile(filepath.Join(root, "opt/zapret2/lib/utils.sh"), []byte(`set_flag() { k="$1"; v="$2"; f="$3"; [ -f "$f" ] || return 1
+if grep -q "^$k=" "$f"; then sed -i "s/^$k=.*/$k=$v/" "$f"; else echo "$k=$v" >> "$f"; fi; }
+`), 0o644)
+	os.WriteFile(filepath.Join(root, "opt/zapret2/config"), []byte("ENABLED=1\n"), 0o644)
+	for _, on := range []bool{true, false, true} {
+		if err := Z2KPanelSetAuth(context.Background(), root, on, io.Discard); err != nil {
+			t.Fatal(on, err)
+		}
+		if ReadZ2KPanel(root).Auth != on {
+			t.Fatal("флаг не тот", on)
+		}
+	}
+	b, _ := os.ReadFile(filepath.Join(root, "opt/zapret2/config"))
+	if strings.Count(string(b), "Z2K_PANEL_AUTH=") != 1 || !strings.Contains(string(b), "ENABLED=1") {
+		t.Fatalf("%q", b)
+	}
+}
+
+func TestZ2KNfqws2Conflict(t *testing.T) {
+	root := t.TempDir()
+	z, _ := Find("z2k")
+	n, _ := Find("nfqws2")
+	if ConflictInstalled(root, n) != "" || ConflictInstalled(root, z) != "" {
+		t.Fatal("ничего не установлено — конфликта нет")
+	}
+	// z2k со своим nfqws2 внутри opt/zapret2 — отдельный nfqws2 не считается установленным
+	os.MkdirAll(filepath.Join(root, "opt/zapret2/nfq2"), 0o755)
+	os.WriteFile(filepath.Join(root, "opt/zapret2/nfq2/nfqws2"), nil, 0o755)
+	if Installed(root, n) {
+		t.Fatal("nfqws2 из z2k принят за отдельный nfqws2")
+	}
+	if c := ConflictInstalled(root, n); c != z.Name {
+		t.Fatal(c)
+	}
+	calls := fakeRun(t)
+	if err := Install(context.Background(), root, n, "", "aarch64-k3.10", io.Discard); err == nil || !strings.Contains(err.Error(), "конфликтует") || len(*calls) != 0 {
+		t.Fatal("установка nfqws2 при z2k должна отказать до любых команд", err, *calls)
+	}
+	root2 := t.TempDir()
+	os.MkdirAll(filepath.Join(root2, "opt/usr/bin"), 0o755)
+	os.WriteFile(filepath.Join(root2, "opt/usr/bin/nfqws2"), nil, 0o755)
+	if err := Install(context.Background(), root2, z, "", "aarch64-k3.10", io.Discard); err == nil || !strings.Contains(err.Error(), "nfqws2") {
+		t.Fatal("и наоборот", err)
+	}
+}

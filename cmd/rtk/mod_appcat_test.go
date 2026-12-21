@@ -69,7 +69,7 @@ func TestZ2KCardStatusAndInfo(t *testing.T) {
 	os.Remove(filepath.Join(root, "opt/zapret2"))
 	os.MkdirAll(filepath.Join(root, "opt/zapret2/webpanel"), 0o755)
 	os.WriteFile(filepath.Join(root, "opt/etc/init.d/S96z2k-webpanel"), nil, 0o755)
-	if acts := z2kActs(root); len(acts) != 5 || acts[2].ID != "z2k:wpinfo" || acts[4].ID != "z2k:wpremove" {
+	if acts := z2kActs(root); len(acts) != 6 || acts[2].ID != "z2k:wpinfo" || acts[4].ID != "z2k:wpauthon" || acts[5].ID != "z2k:wpremove" {
 		t.Fatal(acts)
 	}
 	old := z2kRoot
@@ -77,7 +77,35 @@ func TestZ2KCardStatusAndInfo(t *testing.T) {
 	defer func() { z2kRoot = old }()
 	var out bytes.Buffer
 	env := &core.Env{Out: &out}
-	if err := z2kAction(context.Background(), env, "z2k:wpinfo"); err != nil || !strings.Contains(out.String(), ":8088/") || !strings.Contains(out.String(), "без пароля") {
+	if err := z2kAction(context.Background(), env, "z2k:wpinfo"); err != nil || !strings.Contains(out.String(), ":8088/") || !strings.Contains(out.String(), "Вход по паролю: выключен") || strings.Contains(out.String(), "z2k menu") {
 		t.Fatal(err, out.String())
+	}
+}
+
+func TestZ2KCardTwoColumns(t *testing.T) {
+	root := t.TempDir()
+	os.MkdirAll(filepath.Join(root, "opt/etc/init.d"), 0o755)
+	os.MkdirAll(filepath.Join(root, "opt/zapret2/webpanel"), 0o755)
+	os.WriteFile(filepath.Join(root, "opt/etc/init.d/S96z2k-webpanel"), nil, 0o755)
+	acts := z2kActs(root)
+	for i, a := range acts {
+		if !a.Half {
+			t.Fatalf("кнопка %q не в пол-ширины", a.Label)
+		}
+		if n := len([]rune(a.Label)); n > 20 {
+			t.Errorf("длинная подпись %q (%d)", a.Label, n)
+		}
+		_ = i
+	}
+	if len(acts)%2 != 0 {
+		t.Fatal("нечётное число — ряд останется неполным")
+	}
+	os.WriteFile(filepath.Join(root, "opt/zapret2/config"), []byte("Z2K_PANEL_AUTH=1\n"), 0o644)
+	if a := z2kActs(root)[4]; a.ID != "z2k:wpauthoff" {
+		t.Fatal(a)
+	}
+	txt := z2kPanelText(appcat.ReadZ2KPanel(root), "10.0.0.1")
+	if !strings.Contains(txt, "веб-интерфейса роутера") || regexp.MustCompile(`(^|\s)/[a-z]`).MatchString(txt) {
+		t.Fatal(txt)
 	}
 }

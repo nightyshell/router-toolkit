@@ -94,7 +94,17 @@ func cmdAppCatalog(ctx context.Context, env *core.Env, a []string) error {
 	for _, e := range chk.Errors {
 		fmt.Fprintln(&info, "❌ "+e)
 	}
+	conflict := ""
+	if !cur.Installed {
+		conflict = appcat.ConflictInstalled("/", app)
+	}
+	if conflict != "" {
+		fmt.Fprintf(&info, "⚠️ Конфликтует с установленным %s — вместе ставить нельзя. Сначала удалите %s.\n", conflict, conflict)
+	}
 	for _, w := range chk.Warnings {
+		if cur.Installed && strings.Contains(w, "будет перенесено") { // предупреждение до установки
+			continue
+		}
 		fmt.Fprintln(&info, "⚠️ "+w)
 	}
 	if app.Unverified != "" {
@@ -102,7 +112,7 @@ func cmdAppCatalog(ctx context.Context, env *core.Env, a []string) error {
 	}
 
 	var acts []core.Choice
-	if !cur.Installed && chk.OK {
+	if !cur.Installed && chk.OK && conflict == "" {
 		lbl := "⬇️ Установить"
 		if chk.UseUSB {
 			lbl += " (на USB + симлинки)"
@@ -111,8 +121,8 @@ func cmdAppCatalog(ctx context.Context, env *core.Env, a []string) error {
 	}
 	if cur.Installed {
 		acts = append(acts,
-			core.Choice{ID: "update", Label: "🔄 Обновить"},
-			core.Choice{ID: "uninstall", Label: "🗑 Удалить", Danger: true},
+			core.Choice{ID: "update", Label: "🔄 Обновить", Half: true},
+			core.Choice{ID: "uninstall", Label: "🗑 Удалить", Danger: true, Half: true},
 		)
 	}
 	if app.ID == "z2k" && cur.Installed {
@@ -357,15 +367,41 @@ func z2kStatus(root string) string {
 	return b.String()
 }
 
-// z2kActs — кнопки управления z2k.
+// z2kActs — кнопки управления z2k, по две в ряд.
 func z2kActs(root string) []core.Choice {
-	acts := []core.Choice{{ID: "z2k:restart", Label: "🔄 Перезапустить z2k"}, {ID: "z2k:geo", Label: "📥 Обновить geosite"}}
-	if appcat.ReadZ2KPanel(root).Installed {
-		return append(acts, core.Choice{ID: "z2k:wpinfo", Label: "🔑 Адрес и вход в веб-панель"},
-			core.Choice{ID: "z2k:wprestart", Label: "🔄 Перезапустить веб-панель"},
-			core.Choice{ID: "z2k:wpremove", Label: "🗑 Удалить веб-панель", Danger: true})
+	acts := []core.Choice{{ID: "z2k:restart", Label: "🔄 Перезапуск z2k", Half: true}, {ID: "z2k:geo", Label: "📥 Обновить geosite", Half: true}}
+	p := appcat.ReadZ2KPanel(root)
+	if !p.Installed {
+		return append(acts, core.Choice{ID: "z2k:wpinstall", Label: "🌐 Установить веб-панель"})
 	}
-	return append(acts, core.Choice{ID: "z2k:wpinstall", Label: "🌐 Установить веб-панель"})
+	return append(acts,
+		core.Choice{ID: "z2k:wpinfo", Label: "🔑 Панель и вход", Half: true},
+		core.Choice{ID: "z2k:wprestart", Label: "🔄 Рестарт панели", Half: true},
+		z2kAuthChoice(p),
+		core.Choice{ID: "z2k:wpremove", Label: "🗑 Удал. панель", Danger: true, Half: true})
+}
+
+func z2kAuthChoice(p appcat.Z2KPanel) core.Choice {
+	if p.Auth {
+		return core.Choice{ID: "z2k:wpauthoff", Label: "🔓 Отключить пароль", Half: true}
+	}
+	return core.Choice{ID: "z2k:wpauthon", Label: "🔐 Включить пароль", Half: true}
+}
+
+// z2kPanelText — экран «Веб-панель и вход» (секретов нет: свой пароль у панели не заводится).
+func z2kPanelText(p appcat.Z2KPanel, lan string) string {
+	state := "работает"
+	if !p.Running {
+		state = "остановлена"
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "🌐 Веб-панель z2k (%s)\nАдрес в домашней сети: %s\nСнаружи: «Удалённый доступ» → «Веб-панель z2k».\n\n", state, p.URL(lan))
+	if p.Auth {
+		b.WriteString("🔐 Вход по паролю: включён.\nЛогин и пароль — те же, что у веб-интерфейса роутера (учётка с доступом к веб-интерфейсу). Отдельного пароля у панели нет.\n")
+	} else {
+		b.WriteString("🔓 Вход по паролю: выключен — панель открыта всем в домашней сети.\nВключите, и панель будет спрашивать логин и пароль от веб-интерфейса роутера.\n")
+	}
+	return b.String()
 }
 
 var z2kRoot = "/"
@@ -378,12 +414,36 @@ func z2kAction(ctx context.Context, env *core.Env, act string) error {
 		if !p.Installed {
 			return fmt.Errorf("веб-панель z2k не установлена")
 		}
-		state := "работает"
-		if !p.Running {
-			state = "остановлена"
-		}
 		// Секретов нет: панель либо без входа, либо спрашивает учётку роутера — ничего не логируется.
-		fmt.Fprintf(env.Out, "🌐 Веб-панель z2k (%s)\nАдрес в домашней сети: %s\nВход: %s\nСнаружи: «Удалённый доступ» → «Веб-панель z2k».\nВход по паролю включается в меню z2k: z2k menu → [P] → 6.\n", state, p.URL(lanIP()), p.Access())
+		text := z2kPanelText(p, lanIP())
+		if env.UI == nil {
+			fmt.Fprint(env.Out, text)
+			return nil
+		}
+		next, err := env.UI.Choose(ctx, text, []core.Choice{z2kAuthChoice(p), {ID: "z2k:wprestart", Label: "🔄 Рестарт панели", Half: true}})
+		if err != nil {
+			return err
+		}
+		return z2kAction(ctx, env, next)
+	}
+	if act == "z2k:wpauthon" || act == "z2k:wpauthoff" {
+		on := act == "z2k:wpauthon"
+		release, err := appcat.Begin("вход в веб-панель z2k")
+		if err != nil {
+			return err
+		}
+		defer release()
+		var buf strings.Builder
+		err = appcat.Z2KPanelSetAuth(ctx, root, on, &buf)
+		rlog.PersistEvent("apps %s — %s", act, map[bool]string{true: "готово", false: "ошибка"}[err == nil])
+		if err != nil {
+			return fmt.Errorf("не удалось переключить вход: %w", err)
+		}
+		if on {
+			fmt.Fprintln(env.Out, "🔐 Вход по паролю включён. Логин и пароль — от веб-интерфейса роутера. Открытые сессии сброшены.")
+		} else {
+			fmt.Fprintln(env.Out, "🔓 Вход по паролю выключен, сессии сброшены. Панель открыта всем в домашней сети.")
+		}
 		return nil
 	}
 	titles := map[string]string{
