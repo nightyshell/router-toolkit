@@ -349,41 +349,51 @@ func (b *Bot) sectionScreen(sec string) (string, [][]button) {
 var ipStatusWait = 3 * time.Second
 
 // sectionHeader — текст раздела со строками состояния: для «🌍 Доменное имя и доступ» — белый/серый IP и
-// краткая сводка DDNS. Обе проверки идут параллельно и ждутся не дольше ipStatusWait.
-func (b *Bot) sectionHeader(ctx context.Context, sec, title string) string {
+// краткая сводка DDNS. Обе проверки идут параллельно и ждутся не дольше ipStatusWait. hideDDNS=true —
+// DDNS здесь бесполезен (Hooks.DDNSShow): строка сводки не выводится, кнопку «🌐 DDNS-сервисы» надо убрать.
+func (b *Bot) sectionHeader(ctx context.Context, sec, title string) (string, bool) {
 	if sec != menu.Domain || (b.Hooks.IPStatus == nil && b.Hooks.DDNSList == nil) {
-		return title
+		return title, false
 	}
-	ipc, ddc := make(chan string, 1), make(chan string, 1)
-	run := func(ch chan string, f func() string) {
+	type ddRes struct {
+		line string
+		n    int
+		ok   bool
+	}
+	ipc, ddc := make(chan string, 1), make(chan ddRes, 1)
+	if b.Hooks.IPStatus != nil {
 		go func() {
 			defer func() {
 				if recover() != nil {
-					ch <- ""
+					ipc <- ""
 				}
 			}()
-			ch <- f()
+			ipc <- b.Hooks.IPStatus(ctx)
 		}()
-	}
-	if b.Hooks.IPStatus != nil {
-		run(ipc, func() string { return b.Hooks.IPStatus(ctx) })
 	} else {
 		ipc <- ""
 	}
 	if b.Hooks.DDNSList != nil {
-		run(ddc, func() string {
+		go func() {
+			defer func() {
+				if recover() != nil {
+					ddc <- ddRes{}
+				}
+			}()
 			l, err := b.Hooks.DDNSList(ctx)
 			if err != nil {
-				return "DDNS: не удалось прочитать настройки"
+				ddc <- ddRes{line: "DDNS: не удалось прочитать настройки"}
+				return
 			}
-			return ddnsSummary(l)
-		})
+			ddc <- ddRes{line: ddnsSummary(l), n: len(l), ok: true}
+		}()
 	} else {
-		ddc <- ""
+		ddc <- ddRes{}
 	}
 	timeout := time.After(ipStatusWait)
-	var ip, dd string
-	gotIP, gotDD := false, false
+	var ip string
+	var dd ddRes
+	gotIP, gotDD, ipLate := false, false, false
 	for !(gotIP && gotDD) {
 		select {
 		case ip = <-ipc:
@@ -392,23 +402,44 @@ func (b *Bot) sectionHeader(ctx context.Context, sec, title string) string {
 			gotDD = true
 		case <-timeout:
 			if !gotIP {
-				ip = "⏳ Тип IP ещё проверяется — откройте раздел снова через несколько секунд."
+				ip, ipLate = "⏳ Тип IP ещё проверяется — откройте раздел снова через несколько секунд.", true
 			}
 			gotIP, gotDD = true, true
 		case <-ctx.Done():
 			gotIP, gotDD = true, true
 		}
 	}
+	hide := false
+	if dd.ok && !ipLate && b.Hooks.DDNSShow != nil && !b.Hooks.DDNSShow(ctx, dd.n) {
+		hide, dd.line = true, ""
+	}
 	var lines []string
-	for _, l := range []string{ip, dd} {
+	for _, l := range []string{ip, dd.line} {
 		if strings.TrimSpace(l) != "" {
 			lines = append(lines, l)
 		}
 	}
 	if len(lines) == 0 {
-		return title
+		return title, hide
 	}
-	return title + "\n\n" + strings.Join(lines, "\n")
+	return title + "\n\n" + strings.Join(lines, "\n"), hide
+}
+
+// dropRows — ряды без кнопок с данным callback.
+func dropRows(rows [][]button, data string) [][]button {
+	var out [][]button
+	for _, r := range rows {
+		var nr []button
+		for _, x := range r {
+			if x.Data != data {
+				nr = append(nr, x)
+			}
+		}
+		if len(nr) > 0 {
+			out = append(out, nr)
+		}
+	}
+	return out
 }
 
 // ---- страницы ----

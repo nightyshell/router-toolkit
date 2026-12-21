@@ -97,7 +97,9 @@ type Hooks struct {
 	// отвечать быстро (кеш, короткий тайм-аут); "" — строку не показывать.
 	IPStatus func(ctx context.Context) string
 	// DDNS — управление профилями DDNS (раздел «🌍 Доменное имя и доступ»). Секреты в DDNSProfile не попадают.
-	DDNSList   func(ctx context.Context) ([]DDNSProfile, error)
+	DDNSList func(ctx context.Context) ([]DDNSProfile, error)
+	// DDNSShow — показывать ли DDNS в разделе (nil — всегда). profiles — сколько профилей уже настроено.
+	DDNSShow   func(ctx context.Context, profiles int) bool
 	DDNSToggle func(ctx context.Context, name string, on bool) error
 	DDNSUpdate func(ctx context.Context, name string) error
 	DDNSDelete func(ctx context.Context, name string) error

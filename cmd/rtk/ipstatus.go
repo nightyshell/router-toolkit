@@ -29,6 +29,7 @@ var (
 
 	ipStMu   sync.Mutex
 	ipStLine string
+	ipStKnown, ipStWhite bool // результат последней удачной проверки
 	ipStAt   time.Time
 	ipStBusy chan struct{} // идёт проверка: ждущие получают её результат
 )
@@ -77,6 +78,7 @@ func ipStatusRefresh(env *core.Env, done chan struct{}) {
 		return
 	}
 	ipStLine, ipStAt = renderIPStatus(r), time.Now()
+	ipStKnown, ipStWhite = true, r.White
 }
 
 // renderIPStatus — «🟢 IP: белый · WAN … · снаружи …».
@@ -94,4 +96,11 @@ func renderIPStatus(r ipcheck.Result) string {
 		s += " · внешний IP не получен"
 	}
 	return s
+}
+
+// ipWhiteKnown — белый ли IP по последней удачной проверке (known=false — ещё не проверяли или не удалось).
+func ipWhiteKnown() (white, known bool) {
+	ipStMu.Lock()
+	defer ipStMu.Unlock()
+	return ipStWhite, ipStKnown
 }

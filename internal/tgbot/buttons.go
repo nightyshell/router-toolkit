@@ -90,7 +90,10 @@ func (b *Bot) onButton(ctx context.Context, chat, msg int64, data string) {
 			return
 		}
 		t, rows := b.sectionScreen(rest)
-		t = b.sectionHeader(ctx, rest, t)
+		t, hideDDNS := b.sectionHeader(ctx, rest, t)
+		if hideDDNS {
+			rows = dropRows(rows, "dd:")
+		}
 		b.show(ctx, chat, msg, t, rows)
 	case "c":
 		b.onCommandButton(ctx, chat, msg, rest)

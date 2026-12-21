@@ -87,7 +87,7 @@ func TestDomainHeaderSlowIPDoesNotBlock(t *testing.T) {
 	defer func() { ipStatusWait = old }()
 	b.Hooks = Hooks{IPStatus: func(ctx context.Context) string { time.Sleep(time.Second); return "late" }}
 	start := time.Now()
-	h := b.sectionHeader(context.Background(), menu.Domain, "T")
+	h, _ := b.sectionHeader(context.Background(), menu.Domain, "T")
 	if time.Since(start) > 500*time.Millisecond || !strings.Contains(h, "ещё проверяется") {
 		t.Fatalf("%v %q", time.Since(start), h)
 	}
@@ -166,5 +166,24 @@ func TestParseDDNSInput(t *testing.T) {
 	}
 	if n, err := parseDDNSInput("custom", "a.example.com\n-\np\nhttps://u.example.com/x"); err != nil || n.Username != "" || n.URL == "" {
 		t.Fatalf("%+v %v", n, err)
+	}
+}
+
+func TestDomainHidesDDNSWhenUseless(t *testing.T) {
+	for _, show := range []bool{false, true} {
+		m := newMock(t)
+		b := newTestBot(t, m)
+		f := &fakeDDNS{}
+		b.Hooks = Hooks{IPStatus: func(context.Context) string { return "🟠 IP: серый (CGNAT / за NAT)" }}
+		f.hooks(&b.Hooks)
+		var gotN = -1
+		b.Hooks.DDNSShow = func(_ context.Context, n int) bool { gotN = n; return show }
+		b.dispatch(context.Background(), cb(10, 101, "m:"+menu.Domain))
+		c, _ := m.last("editMessageText")
+		hasBtn := strings.Contains(c.Form["reply_markup"], `"dd:"`)
+		hasLine := strings.Contains(c.Form["text"], "DDNS:")
+		if hasBtn != show || hasLine != show || gotN != 0 || !strings.Contains(c.Form["text"], "IP: серый") {
+			t.Fatalf("show=%v: кнопка=%v строка=%v n=%d\n%s", show, hasBtn, hasLine, gotN, c.Form["text"])
+		}
 	}
 }

@@ -118,3 +118,37 @@ func TestDomainMenuRenameAndNoIPButton(t *testing.T) {
 		}
 	}
 }
+
+func TestDDNSShowCombinations(t *testing.T) {
+	oo := ddnsOriginal
+	defer func() {
+		ddnsOriginal = oo
+		ipStMu.Lock()
+		ipStKnown, ipStWhite = false, false
+		ipStMu.Unlock()
+	}()
+	cases := []struct {
+		name                   string
+		white, known, original bool
+		profiles               int
+		want                   bool
+	}{
+		{"серый + не оригинал + нет профилей", false, true, false, 0, false},
+		{"белый + не оригинал", true, true, false, 0, true},
+		{"серый + оригинал", false, true, true, 0, true},
+		{"серый + не оригинал + есть профиль", false, true, false, 1, true},
+		{"тип IP ещё неизвестен", false, false, false, 0, true},
+	}
+	var h tgbot.Hooks
+	fillDDNSHooks(&h, nil)
+	for _, c := range cases {
+		ipStMu.Lock()
+		ipStKnown, ipStWhite = c.known, c.white
+		ipStMu.Unlock()
+		orig := c.original
+		ddnsOriginal = func(*core.Env) bool { return orig }
+		if got := h.DDNSShow(context.Background(), c.profiles); got != c.want {
+			t.Errorf("%s: got %v want %v", c.name, got, c.want)
+		}
+	}
+}

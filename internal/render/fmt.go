@@ -877,3 +877,27 @@ func firstNonEmpty(s ...string) string {
 	}
 	return ""
 }
+
+// cloneMarks — признаки неоригинального железа в модели/названии прошивки (порты KeeneticOS на чужие роутеры).
+var cloneMarks = []string{"cudy", "xiaomi", "redmi", "netis", "tp-link", "tplink", "mercusys", "asus", "tenda", "huawei",
+	"mikrotik", "openwrt", "athens", "port", "mod"}
+
+// OriginalKeenetic — роутер похож на оригинальный Keenetic (там KeenDNS работает и при сером IP). Проверка
+// осторожная: производитель (manufacturer/vendor) должен содержать «Keenetic», а модель, название прошивки
+// и sandbox — не содержать признаков порта на чужое железо. Нет данных — не оригинальный.
+func (r VersionInfo) OriginalKeenetic() bool {
+	if !strings.Contains(strings.ToLower(r.Vendor), "keenetic") {
+		return false
+	}
+	words := strings.FieldsFunc(strings.ToLower(r.Model+" "+r.Title+" "+r.Sandbox), func(c rune) bool {
+		return !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-')
+	})
+	for _, w := range words {
+		for _, m := range cloneMarks {
+			if w == m || strings.HasPrefix(w, m) && (m == "cudy" || m == "xiaomi" || m == "redmi" || m == "tp-link" || m == "tplink" || m == "mercusys" || m == "openwrt" || m == "athens") {
+				return false
+			}
+		}
+	}
+	return true
+}

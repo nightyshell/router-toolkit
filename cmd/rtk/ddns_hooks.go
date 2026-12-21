@@ -11,6 +11,7 @@ import (
 	"github.com/nightyshell/router-toolkit/internal/core"
 	"github.com/nightyshell/router-toolkit/internal/keenetic"
 	"github.com/nightyshell/router-toolkit/internal/netrules"
+	"github.com/nightyshell/router-toolkit/internal/render"
 	"github.com/nightyshell/router-toolkit/internal/rlog"
 	"github.com/nightyshell/router-toolkit/internal/tgbot"
 )
@@ -74,7 +75,35 @@ func ddnsApply(ctx context.Context, label string, cmds []string, secret string) 
 	return fmt.Errorf("%v — %s", err, strings.TrimSpace(out))
 }
 
+// ddnsOriginal — оригинальный ли Keenetic (по GET /rci/show/version; router.original = yes/no — вручную).
+var ddnsOriginal = func(env *core.Env) bool {
+	if env != nil && env.Cfg != nil {
+		switch env.Cfg.Str("router.original", "auto") {
+		case "yes", "true", "1":
+			return true
+		case "no", "false", "0":
+			return false
+		}
+	}
+	raw, err := keenetic.New().Raw("show/version")
+	return err == nil && render.ParseVersion(raw).OriginalKeenetic()
+}
+
+// ddnsWorthShowing — показывать ли DDNS в «🌍 Доменное имя и доступ». Скрываем только на неоригинальном
+// роутере с серым IP и без профилей: там DDNS бесполезен (серый адрес снаружи не открыть), а KeenDNS нет.
+// Пока тип IP неизвестен — показываем.
+func ddnsWorthShowing(profiles int, white, known, original bool) bool {
+	return profiles > 0 || !known || white || original
+}
+
 func fillDDNSHooks(h *tgbot.Hooks, env *core.Env) {
+	h.DDNSShow = func(ctx context.Context, profiles int) bool {
+		white, known := ipWhiteKnown()
+		if profiles > 0 || !known || white {
+			return true
+		}
+		return ddnsWorthShowing(profiles, white, known, ddnsOriginal(env))
+	}
 	h.DDNSList = func(ctx context.Context) ([]tgbot.DDNSProfile, error) {
 		list, err := ddnsLoad(ctx)
 		if err != nil {
