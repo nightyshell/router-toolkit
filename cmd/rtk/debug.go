@@ -1089,59 +1089,25 @@ func debugAgentHTML(t string) string {
 	return strings.Join(lines, "\n")
 }
 
-// debugShortName — короткое имя туннеля для подписи кнопки копирования.
-func debugShortName(a debugAddr) string {
-	n := strings.ToLower(a.Name)
-	var s string
-	switch {
-	case strings.Contains(n, "cloudpub"):
-		s = "CloudPub"
-	case strings.Contains(n, "pinggy"):
-		s = "pinggy"
-	case strings.Contains(n, "lhr"), strings.Contains(n, "localhost"):
-		s = "localhost.run"
-	case strings.Contains(n, "loca"):
-		s = "loca.lt"
-	case strings.Contains(n, "bore"):
-		s = "bore.pub"
-	case strings.Contains(n, "cloudflared"):
-		s = "cloudflared"
-	default:
-		return ""
-	}
-	if a.URL == "" {
-		s += " (TCP)"
-	}
-	return s
-}
-
-// debugCopyLabel — подпись кнопки копирования для выбранной команды.
-func debugCopyLabel(st debugState) string {
-	if _, a := debugCopyPick(st); a != nil {
-		if n := debugShortName(*a); n != "" {
-			return "📋 Команда " + n
-		}
-	}
-	return "📋 Скопировать команду"
-}
-
 // debugCopyCmd — одна команда для кнопки копирования: CloudPub (HTTPS), иначе первая HTTPS, иначе TCP.
 func debugCopyCmd(st debugState) string {
 	c, _ := debugCopyPick(st)
 	return c
 }
 
-func debugCopyPick(st debugState) (string, *debugAddr) {
-	alias := debugHostAlias(st.HostFP)
-	cmd := func(a debugAddr) string {
-		if a.URL != "" {
-			return fmt.Sprintf("ssh -o ProxyCommand='/tmp/rtk debug connect %s' -o HostKeyAlias=%s -o StrictHostKeyChecking=accept-new root@rtk", a.URL, alias)
-		}
-		if a.Port > 0 {
-			return fmt.Sprintf("ssh -p %d root@%s", a.Port, a.Host)
-		}
-		return ""
+// debugAddrCmd — команда входа через один туннель.
+func debugAddrCmd(st debugState, a debugAddr) string {
+	if a.URL != "" {
+		return fmt.Sprintf("ssh -o ProxyCommand='/tmp/rtk debug connect %s' -o HostKeyAlias=%s -o StrictHostKeyChecking=accept-new root@rtk", a.URL, debugHostAlias(st.HostFP))
 	}
+	if a.Port > 0 {
+		return fmt.Sprintf("ssh -p %d root@%s", a.Port, a.Host)
+	}
+	return ""
+}
+
+func debugCopyPick(st debugState) (string, *debugAddr) {
+	cmd := func(a debugAddr) string { return debugAddrCmd(st, a) }
 	var pick []debugAddr
 	for _, a := range st.Addrs {
 		if a.URL != "" && strings.Contains(a.Name, "cloudpub") {
@@ -1162,11 +1128,45 @@ func debugCopyPick(st debugState) (string, *debugAddr) {
 	return "", nil
 }
 
-// debugButtonsFor — кнопки экрана открытой сессии.
+// debugCopyAll — кнопки копирования для всех живых туннелей: CloudPub, прочие HTTPS, затем TCP;
+// команды длиннее лимита copy_text пропускаются, одинаковые — схлопываются.
+func debugCopyAll(st debugState) [][2]string {
+	var out [][2]string
+	seen := map[string]bool{}
+	add := func(a debugAddr) {
+		c := textx.CopyTextSafe(debugAddrCmd(st, a))
+		if c == "" || seen[c] {
+			return
+		}
+		seen[c] = true
+		lbl := strings.TrimSuffix(debugLabel(a.Name), " (HTTPS)")
+		if a.URL == "" && !strings.Contains(lbl, "(") {
+			lbl += " (TCP)"
+		}
+		out = append(out, [2]string{"📋 " + lbl, "copy:" + c})
+	}
+	for _, a := range st.Addrs {
+		if a.URL != "" && strings.Contains(a.Name, "cloudpub") {
+			add(a)
+		}
+	}
+	for _, a := range st.Addrs {
+		if a.URL != "" {
+			add(a)
+		}
+	}
+	for _, a := range st.Addrs {
+		add(a)
+	}
+	return out
+}
+
+// debugButtonsFor — кнопки экрана открытой сессии: копирование по 2 в ряд, ниже управление.
 func debugButtonsFor(st debugState) [][][2]string {
 	var rows [][][2]string
-	if c := debugCopyCmd(st); c != "" {
-		rows = append(rows, [][2]string{{debugCopyLabel(st), "copy:" + c}})
+	cp := debugCopyAll(st)
+	for i := 0; i < len(cp); i += 2 {
+		rows = append(rows, cp[i:min(i+2, len(cp))])
 	}
 	rows = append(rows, debugButtons()...)
 	return rows

@@ -36,23 +36,33 @@ func TestDebugHTMLCompact(t *testing.T) {
 		t.Fatalf("копируется команда CloudPub: %q", c)
 	}
 	b := debugButtonsFor(st)
-	if b[0][0][0] != "📋 Команда CloudPub" || b[0][0][1] != "copy:"+c || b[len(b)-1][1][1] != "nm:" {
+	if b[0][0][0] != "📋 🇷🇺 CloudPub" || b[0][0][1] != "copy:"+c || b[len(b)-1][1][1] != "nm:" {
 		t.Fatalf("кнопки: %v", b)
 	}
 	long := debugState{Open: true, Addrs: []debugAddr{{Name: "https-x", URL: "https://" + strings.Repeat("a", 300) + "/ws/t"}}}
 	if debugCopyCmd(long) != "" || debugButtonsFor(long)[0][0][1] == "copy:" {
 		t.Fatal("команда длиннее 256 — без кнопки копирования")
 	}
-	for _, c := range []struct {
-		a    debugAddr
-		want string
-	}{{debugAddr{Name: "pinggy", Host: "h", Port: 1}, "📋 Команда pinggy (TCP)"},
-		{debugAddr{Name: "https-lhr", URL: "https://x.example/ws/t"}, "📋 Команда localhost.run"},
-		{debugAddr{Name: "https-pinggy", URL: "https://x.example/ws/t"}, "📋 Команда pinggy"},
-		{debugAddr{Name: "zzz", URL: "https://x.example/ws/t"}, "📋 Скопировать команду"}} {
-		if g := debugButtonsFor(debugState{Open: true, Addrs: []debugAddr{c.a}})[0][0][0]; g != c.want {
-			t.Fatalf("%v: %q, want %q", c.a, g, c.want)
+	multi := debugState{Open: true, Addrs: []debugAddr{
+		{Name: "https-pinggy", URL: "https://p.example/ws/t"}, {Name: "pinggy", Host: "t.example", Port: 1},
+		{Name: "https-x", URL: "https://" + strings.Repeat("a", 300) + "/ws/t"},
+		{Name: "https-localhost.run", URL: "https://l.example/ws/t"}, {Name: "https-cloudpub", URL: "https://c.example/ws/t"},
+		{Name: "bore.pub", Host: "b.example", Port: 2}}}
+	mb := debugButtonsFor(multi)
+	var got []string
+	for _, r := range mb[:3] {
+		var row []string
+		for _, x := range r {
+			if !strings.HasPrefix(x[1], "copy:ssh ") || strings.Contains(x[1], "aaaa") {
+				t.Fatalf("кнопка: %v", x)
+			}
+			row = append(row, x[0])
 		}
+		got = append(got, strings.Join(row, "|"))
+	}
+	want := []string{"📋 🇷🇺 CloudPub|📋 pinggy", "📋 localhost.run|📋 pinggy (TCP)", "📋 bore.pub (TCP)"}
+	if strings.Join(got, "/") != strings.Join(want, "/") || mb[3][0][1] != "dr:" || len(mb) != 6 {
+		t.Fatalf("раскладка: %v", mb)
 	}
 }
 
