@@ -346,6 +346,9 @@ func (b *Bot) EditOrSend(ctx context.Context, chat, msg int64, text string, butt
 			return true
 		}
 		log.Printf("tg editMessageText (итог обновления): %v", err)
+		if !editGone(err) {
+			return false
+		}
 	}
 	return b.sendNewMode(ctx, chat, text, rows, true) != 0
 }

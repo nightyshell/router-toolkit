@@ -109,3 +109,17 @@ func TestZ2KPreLinkOnlyService(t *testing.T) {
 		}
 	}
 }
+
+// KeeneticOS монтирует USB с noexec: хуки загрузки и монтирования снимают его.
+func TestMountHookRemountsExec(t *testing.T) {
+	root := t.TempDir()
+	if err := InstallMountHook(root, "/tmp/mnt/APPS", []string{"zapret2", "z2k"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{"opt/etc/init.d/S05rtk-wait-usb", "opt/etc/ndm/fs.d/050-rtk-usb-apps.sh"} {
+		b, _ := os.ReadFile(filepath.Join(root, f))
+		if !strings.Contains(string(b), `mount -o remount,exec "$REAL"`) || !strings.Contains(string(b), `cd -P "$MNT"`) {
+			t.Fatalf("%s:\n%s", f, b)
+		}
+	}
+}

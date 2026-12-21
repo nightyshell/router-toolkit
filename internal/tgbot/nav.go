@@ -166,6 +166,9 @@ func (b *Bot) showRaw(ctx context.Context, chat, msg int64, text string, rows []
 			return msg
 		}
 		log.Printf("tg editMessageText: %v", err)
+		if !editGone(err) { // сеть/лимит: окно остаётся прежним, следующая правка повторит попытку
+			return msg
+		}
 	}
 	id := b.sendNewMode(ctx, chat, text, rows, asHTML)
 	if id != 0 {

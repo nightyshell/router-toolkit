@@ -352,7 +352,12 @@ case "$1" in
   start)
     i=0
     while [ "$i" -lt 45 ]; do
-      [ -d "$MNT/rtk-apps" ] && exit 0
+      if [ -d "$MNT/rtk-apps" ]; then
+        # KeeneticOS монтирует USB с noexec — программы приложений с USB не запустятся без exec.
+        REAL=$(cd -P "$MNT" 2>/dev/null && pwd)
+        [ -n "$REAL" ] && mount -o remount,exec "$REAL" 2>/dev/null
+        exit 0
+      fi
       sleep 1
       i=$((i + 1))
     done
@@ -374,6 +379,8 @@ exit 0
 [ "$type" = "mount" ] || exit 0
 MNT=%q
 [ -d "$MNT/rtk-apps" ] || exit 0
+REAL=$(cd -P "$MNT" 2>/dev/null && pwd)
+[ -n "$REAL" ] && mount -o remount,exec "$REAL" 2>/dev/null
 for name in %s; do
   for s in /opt/etc/init.d/S*"$name"*; do
     [ -x "$s" ] && "$s" start >/dev/null 2>&1 || true
@@ -619,6 +626,7 @@ func Install(ctx context.Context, root string, a App, usbMount, repoArch string,
 			} else if n > 0 {
 				fmt.Fprintf(out, "▶ каталоги приложения заранее перенаправлены на USB (%s): %d\n", usbMount, n)
 			}
+			EnsureExec(ctx, usbMount, out)
 		}
 		step(ctx, out, "скрипт установки %s", a.InstallScript)
 		if err := RunOp(ctx, 8*time.Minute, out, "/bin/sh", "-c", "curl -fsSL "+shellQuote(a.InstallScript)+" | sh"); err != nil {
@@ -650,7 +658,8 @@ func Install(ctx context.Context, root string, a App, usbMount, repoArch string,
 		if err != nil {
 			return err
 		}
-		if moved > 0 {
+		if moved > 0 || linked(root, a.Paths) {
+			EnsureExec(ctx, usbMount, out)
 			fmt.Fprintf(out, "▶ перенесено на USB (%s): %d объектов, оставлены симлинки\n", usbMount, moved)
 			if err := InstallMountHook(root, usbMount, a.InitNames); err != nil {
 				fmt.Fprintf(out, "⚠️ хук ожидания USB не записан: %v\n", err)
@@ -721,3 +730,25 @@ func Uninstall(ctx context.Context, root string, a App, usbMount string, out io.
 }
 
 func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
+
+// linked — есть ли среди путей приложения симлинки (приложение живёт на USB).
+func linked(root string, rels []string) bool {
+	for _, rel := range rels {
+		if st, err := os.Lstat(filepath.Join(root, strings.TrimPrefix(rel, "/"))); err == nil && st.Mode()&os.ModeSymlink != 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// EnsureExec снимает noexec с раздела USB (KeeneticOS монтирует USB с noexec), чтобы программы
+// перенесённых приложений запускались. Подменяется в тестах.
+var EnsureExec = func(ctx context.Context, usbMount string, out io.Writer) {
+	real, err := filepath.EvalSymlinks(usbMount)
+	if err != nil {
+		return
+	}
+	if err := RunOp(ctx, 15*time.Second, out, "mount", "-o", "remount,exec", real); err != nil {
+		fmt.Fprintf(out, "⚠️ не удалось снять noexec с %s: %v\n", real, err)
+	}
+}

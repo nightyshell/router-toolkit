@@ -15,6 +15,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -190,12 +191,30 @@ func (b *Bot) exec(req *http.Request, out any) error {
 		return tgapi.Scrub(b.Token, err)
 	}
 	if !env.OK {
-		return fmt.Errorf("telegram: %s", env.Description)
+		return &apiError{env.Description}
 	}
 	if out != nil {
 		return json.Unmarshal(env.Result, out)
 	}
 	return nil
+}
+
+// apiError — отказ самого Telegram (ok=false), в отличие от сетевой ошибки.
+type apiError struct{ desc string }
+
+func (e *apiError) Error() string { return "telegram: " + e.desc }
+
+// editGone — правка невозможна, потому что сообщения больше нет или его нельзя править: только тогда
+// можно прислать новое. При сетевой ошибке (таймаут, нет связи) новое сообщение НЕ шлём — иначе после
+// восстановления связи в чате окажутся дубли окна.
+func editGone(err error) bool {
+	var ae *apiError
+	if !errors.As(err, &ae) {
+		return false
+	}
+	d := strings.ToLower(ae.desc)
+	return strings.Contains(d, "not found") || strings.Contains(d, "can't be edited") || strings.Contains(d, "message_id_invalid") ||
+		strings.Contains(d, "message identifier is not specified")
 }
 
 func (b *Bot) httpc() *http.Client {
@@ -710,7 +729,7 @@ func (b *Bot) editDetached(chat, msg int64, text string, buttons [][][2]string, 
 			return msg
 		}
 		log.Printf("tg editMessageText (фон): %v", err)
-		gone := strings.Contains(err.Error(), "not found") || strings.Contains(err.Error(), "can't be edited")
+		gone := editGone(err)
 		if !gone || !resend {
 			return msg
 		}
