@@ -70,7 +70,7 @@ func TestHTMLSendAndEdit(t *testing.T) {
 		t.Fatalf("calls: %v", rec.forms)
 	}
 	e, s, p := rec.forms[0], rec.forms[1], rec.forms[2]
-	if e["path"] != "/bottok/editMessageText" || e["parse_mode"] != "HTML" || !strings.Contains(e["reply_markup"], `"url":"https://b.example.com/"`) ||
+	if e["path"] != "/bottok/editMessageText" || e["parse_mode"] != "HTML" || !strings.Contains(e["link_preview_options"], "is_disabled") || !strings.Contains(e["reply_markup"], `"url":"https://b.example.com/"`) ||
 		strings.Contains(e["reply_markup"], "callback_data") {
 		t.Fatalf("edit: %v", e)
 	}

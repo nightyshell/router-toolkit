@@ -126,10 +126,9 @@ func (a *access) publish() {
 		htext = "♻️ Бот перезапускался — доступ восстановлен, ссылки могли смениться.\n\n" + htext
 	}
 	scr, chat, msg := a.screen, a.chat, a.msg
-	links := accessLinkRows(views, dv.URL)
 	tunMu.Unlock()
 	btns := accessButtons(a.App)
-	hbtns := append(links, btns...)
+	hbtns := btns // ссылки — в тексте, кнопки — только управление
 	if scr != nil {
 		if hs, ok := scr.(htmlScreen); ok {
 			hs.UpdateHTML(htext, hbtns)
@@ -179,13 +178,12 @@ func (a *access) rotNotify() {
 	}
 	v := viewOf(a)
 	text := rotHTML(a.Title, v, directView{})
-	rows := accessLinkRows(v, "")
 	scr, chat := a.screen, a.chat
 	tunMu.Unlock()
 	if scr != nil {
 		chat, _ = scr.Ref()
 	}
-	sendSilent("доступ", chat, text, rows, true)
+	sendSilent("доступ", chat, text, nil, true)
 }
 
 // followUpdates следит за изменениями доступа и обновляет сообщение бота (пока доступ жив).

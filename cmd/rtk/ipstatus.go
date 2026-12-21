@@ -27,11 +27,11 @@ var (
 		return ipcheck.Check(ctx, wan, env.Cfg.List("ip.services", ipcheck.DefaultServices))
 	}
 
-	ipStMu   sync.Mutex
-	ipStLine string
+	ipStMu               sync.Mutex
+	ipStLine             string
 	ipStKnown, ipStWhite bool // результат последней удачной проверки
-	ipStAt   time.Time
-	ipStBusy chan struct{} // идёт проверка: ждущие получают её результат
+	ipStAt               time.Time
+	ipStBusy             chan struct{} // идёт проверка: ждущие получают её результат
 )
 
 // ipStatusLine — короткая строка статуса IP (с кешем).

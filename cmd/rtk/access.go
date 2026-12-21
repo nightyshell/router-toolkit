@@ -509,7 +509,7 @@ func waitOpen(ctx context.Context, env *core.Env, a *access, gate bool) string {
 			v := viewOf(a)
 			dv := a.directHTML()
 			tunMu.Unlock()
-			hs.UpdateHTML(renderAccessHTML(a.Title, a.Expiry, gate, v, false, dv), append(accessLinkRows(v, dv.URL), accessButtons(a.App)...))
+			hs.UpdateHTML(renderAccessHTML(a.Title, a.Expiry, gate, v, false, dv), accessButtons(a.App))
 		} else if env.Screen != nil {
 			env.Screen.Update(show(false), accessButtons(a.App))
 		} else if env.Progress != nil {

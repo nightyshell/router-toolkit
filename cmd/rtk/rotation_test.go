@@ -42,7 +42,7 @@ func TestAccessRotationOneSilentMessage(t *testing.T) {
 	rec := withRot(t)
 	var cur []linkView
 	tr := newRotTracker(func() {
-		sendSilent("доступ", 42, rotHTML("Веб <интерфейс>", cur, directView{}), accessLinkRows(cur, ""), true)
+		sendSilent("доступ", 42, rotHTML("Веб <интерфейс>", cur, directView{}), nil, true)
 	})
 	defer tr.Stop()
 
@@ -63,12 +63,12 @@ func TestAccessRotationOneSilentMessage(t *testing.T) {
 	}
 	txt := rec.texts[0]
 	if rec.chats[0] != 42 || !rec.html[0] || !strings.HasPrefix(txt, "🔄 <b>Адреса туннелей обновились</b> (Веб &lt;интерфейс&gt;)") ||
-		strings.Contains(txt, "example.com") {
+		!strings.Contains(txt, `✅ <a href="https://a2.example.com/?k=x">pinggy</a>`) ||
+		!strings.Contains(txt, `✅ <a href="https://b2.example.com/?k=x">localhost.run</a>`) || strings.Contains(txt, "a1.example.com") {
 		t.Fatalf("bad text: %q", txt)
 	}
-	b := rec.btns[0]
-	if len(b) != 1 || len(b[0]) != 2 || b[0][0][1] != "url:https://a2.example.com/?k=x" || b[0][1][1] != "url:https://b2.example.com/?k=x" {
-		t.Fatalf("bad buttons: %v", b)
+	if len(rec.btns[0]) != 0 {
+		t.Fatalf("кнопки-ссылки не нужны (только «🏠 Меню», её добавляет бот): %v", rec.btns[0])
 	}
 }
 

@@ -651,6 +651,7 @@ func (b *Bot) editDetached(chat, msg int64, text string, buttons [][][2]string, 
 			"text": {prepText(text)}, "reply_markup": {markup(rows)}}
 		if asHTML {
 			v.Set("parse_mode", "HTML")
+			v.Set("link_preview_options", `{"is_disabled":true}`) // ссылки в тексте — без карточки предпросмотра
 		}
 		err := b.api(ctx, "editMessageText", v, nil)
 		if err != nil && asHTML && isParseErr(err) {

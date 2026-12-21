@@ -74,6 +74,7 @@ func (b *Bot) sendNewMode(ctx context.Context, chat int64, text string, rows [][
 	v := url.Values{"chat_id": {strconv.FormatInt(chat, 10)}, "text": {text}}
 	if html {
 		v.Set("parse_mode", "HTML")
+		v.Set("link_preview_options", `{"is_disabled":true}`) // ссылки в тексте — без карточки предпросмотра
 	}
 	if len(rows) > 0 {
 		v.Set("reply_markup", markup(rows))
@@ -134,6 +135,7 @@ func (b *Bot) showMode(ctx context.Context, chat, msg int64, text string, rows [
 		}
 		if asHTML {
 			v.Set("parse_mode", "HTML")
+			v.Set("link_preview_options", `{"is_disabled":true}`) // ссылки в тексте — без карточки предпросмотра
 		}
 		err := b.api(ctx, "editMessageText", v, nil)
 		if err != nil && asHTML && isParseErr(err) {

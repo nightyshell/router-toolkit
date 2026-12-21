@@ -61,57 +61,51 @@ func webURL(u string) bool {
 	return err == nil && (p.Scheme == "http" || p.Scheme == "https") && p.Host != "" && !strings.ContainsAny(p.Host, "<> ")
 }
 
-// accessLinkRows — кнопки-ссылки: 🇷🇺 CloudPub во всю ширину сверху, остальные по две в ряд, затем прямой доступ.
-func accessLinkRows(v []linkView, direct string) [][][2]string {
-	var rows [][][2]string
-	var others [][2]string
-	for _, l := range v {
-		if l.State != linkUp || !webURL(l.URL) {
-			continue
-		}
-		if l.RF {
-			rows = append(rows, [][2]string{{"🇷🇺 CloudPub — из РФ", "url:" + l.URL}})
-			continue
-		}
-		label := "🌐 " + l.Name
-		if l.Plain {
-			label += " (http)"
-		}
-		others = append(others, [2]string{label, "url:" + l.URL})
-	}
-	for i := 0; i < len(others); i += 2 {
-		rows = append(rows, others[i:min(i+2, len(others))])
-	}
-	if webURL(direct) {
-		rows = append(rows, [][2]string{{"🏠 Прямой доступ (белый IP)", "url:" + direct}})
-	}
-	return rows
-}
-
-// passLines — пароли туннелей (loca.lt) для копирования касанием; ссылки, которые нельзя дать кнопкой, — текстом.
-func passLines(v []linkView) string {
+// linkLines — живые ссылки прямо в тексте: «✅ <a href>название</a>», по строке на ссылку (кнопки при
+// пересылке сообщения теряются, а ссылки в тексте — нет). Сначала прямой доступ, затем 🇷🇺 CloudPub, затем
+// остальные; пароль loca.lt — строкой ниже. Адреса не http/https — текстом <code>.
+func linkLines(v []linkView, d directView) string {
 	var b strings.Builder
-	for _, l := range v {
-		if l.State != linkUp {
-			continue
-		}
-		if l.Extra != "" {
-			val := l.Extra
-			if i := strings.LastIndex(val, ": "); i >= 0 {
-				val = val[i+2:]
-			}
-			fmt.Fprintf(&b, "🔐 Пароль %s: <code>%s</code>\n", esc(l.Name), esc(strings.TrimSpace(val)))
-		}
-		if l.URL != "" && !webURL(l.URL) {
-			fmt.Fprintf(&b, "✅ %s: <code>%s</code>\n", esc(l.Name), esc(l.URL))
+	line := func(u, label string) {
+		if webURL(u) {
+			fmt.Fprintf(&b, "✅ <a href=\"%s\">%s</a>\n", esc(u), esc(label))
+		} else {
+			fmt.Fprintf(&b, "✅ %s: <code>%s</code>\n", esc(label), esc(u))
 		}
 	}
+	if d.URL != "" {
+		line(d.URL, "🏠 Прямой доступ (белый IP)")
+	}
+	up := func(rf bool) {
+		for _, l := range v {
+			if l.State != linkUp || l.URL == "" || l.RF != rf {
+				continue
+			}
+			label := l.Name
+			switch {
+			case l.RF:
+				label += " — работает из РФ"
+			case l.Plain:
+				label += " (http)"
+			}
+			line(l.URL, label)
+			if l.Extra != "" {
+				val := l.Extra
+				if i := strings.LastIndex(val, ": "); i >= 0 {
+					val = val[i+2:]
+				}
+				fmt.Fprintf(&b, "🔐 Пароль %s: <code>%s</code>\n", esc(l.Name), esc(strings.TrimSpace(val)))
+			}
+		}
+	}
+	up(true)
+	up(false)
 	return b.String()
 }
 
 // directView — прямой доступ по белому IP для HTML-сообщения.
 type directView struct {
-	URL  string // ссылка для кнопки (если её можно открыть кнопкой)
+	URL  string // ссылка (если её можно открыть: http/https с известным адресом)
 	Text string // строки для сообщения (уже HTML)
 	More string // подробности для свёрнутой цитаты (уже HTML)
 }
@@ -133,12 +127,14 @@ func renderAccessHTML(title string, exp time.Time, gate bool, v []linkView, fina
 	}
 	if up > 0 {
 		if rf {
-			b.WriteString("Нажмите кнопку ниже. Из РФ используйте 🇷🇺 CloudPub; зарубежные — обычно через VPN.\n")
+			b.WriteString("Откройте любую ссылку ниже. Из РФ — 🇷🇺 CloudPub; зарубежные обычно через VPN.\n")
 		} else {
-			b.WriteString("Нажмите кнопку ниже — откройте любую ссылку, какая откроется у вас.\n")
+			b.WriteString("Откройте любую ссылку ниже — какая откроется у вас.\n")
 		}
 	}
-	b.WriteString(passLines(v))
+	if links := linkLines(v, d); links != "" {
+		b.WriteString("\n" + links)
+	}
 	b.WriteString(d.Text)
 	if !final && up < total {
 		fmt.Fprintf(&b, "⏳ Готово ссылок: %d из %d, остальные поднимаются…\n", up, total)
@@ -190,11 +186,11 @@ func renderAccessHTML(title string, exp time.Time, gate bool, v []linkView, fina
 		}
 		q = append(q, "")
 		if gate {
-			q = append(q, "🔑 Во всех ссылках один ключ доступа: без него адрес покажет только заглушку. Откройте ссылку один раз — браузер запомнит ключ. Не пересылайте её. Веб-интерфейс всё равно спросит логин и пароль.")
+			q = append(q, "🔑 Во всех ссылках один ключ доступа: без него адрес покажет только заглушку. Откройте ссылку один раз — браузер запомнит ключ. Пересылайте это сообщение только тем, кому доверяете. Веб-интерфейс всё равно спросит логин и пароль.")
 		} else {
 			q = append(q, "⚠️ Ключ доступа выключен (remote.gate = false): адрес открыт всем, кто его знает. Защищает только пароль приложения.")
 		}
-		q = append(q, "🐕 Если ссылка перестанет открываться, сторожок перезапустит туннель — кнопки здесь обновятся сами.")
+		q = append(q, "🐕 Если ссылка перестанет открываться, сторожок перезапустит туннель — ссылки здесь обновятся сами.")
 	}
 	if d.More != "" {
 		q = append(q, "", d.More)
@@ -211,12 +207,13 @@ func renderAccessHTML(title string, exp time.Time, gate bool, v []linkView, fina
 	return strings.TrimRight(b.String(), "\n")
 }
 
-// rotHTML — тихое сообщение о смене адресов: заголовок, пароли; ссылки — кнопками (rotRows).
+// rotHTML — тихое сообщение о смене адресов: заголовок и актуальные ссылки в тексте (кнопка только «🏠 Меню»).
 func rotHTML(title string, v []linkView, d directView) string {
-	if len(accessLinkRows(v, "")) == 0 && passLines(v) == "" {
+	links := linkLines(v, d)
+	if links == "" {
 		return ""
 	}
-	return strings.TrimRight("🔄 <b>Адреса туннелей обновились</b> ("+esc(title)+")\nАктуальные ссылки — кнопками ниже; сообщение доступа выше тоже обновлено.\n"+passLines(v), "\n")
+	return strings.TrimRight("🔄 <b>Адреса туннелей обновились</b> ("+esc(title)+")\nАктуальные ссылки (сообщение доступа выше тоже обновлено):\n\n"+links, "\n")
 }
 
 // directHTML — прямой доступ по белому IP для HTML-сообщения (вызывать под tunMu).
