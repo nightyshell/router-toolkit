@@ -97,6 +97,10 @@ func (b *Bot) onButton(ctx context.Context, chat, msg int64, data string) {
 			b.remoteScreen(ctx, chat, msg)
 			return
 		}
+		if rest == menu.Storage && b.Hooks.StorageView != nil { // накопители: свой экран-обзор
+			b.storageScreen(ctx, chat, msg, "", "")
+			return
+		}
 		if k := menu.Monitor(rest); k != "" && b.Hooks.Monitor != nil {
 			b.monitorScreen(ctx, chat, msg, k, "", 0)
 			return
@@ -109,6 +113,10 @@ func (b *Bot) onButton(ctx context.Context, chat, msg int64, data string) {
 		b.show(ctx, chat, msg, t, rows)
 	case "nc":
 		b.noticeCenter(ctx, chat, msg, rest)
+	case "sv":
+		b.storageScreen(ctx, chat, msg, rest, "")
+	case "sa":
+		b.storageAct(ctx, chat, msg, rest)
 	case "rs":
 		b.remoteSettings(ctx, chat, msg)
 	case "rk", "rx", "rr":

@@ -37,7 +37,7 @@ func cmdStorageSpace(ctx context.Context, env *core.Env, _ []string) error {
 	if b, err := os.ReadFile("/opt/lib/opkg/status"); err == nil {
 		pkgs = storage.ParseStatus(b)
 	}
-	deps := storage.DependencySizes("/", pkgs, []string{"curl", "libcurl", "ca-bundle", "ca-certificates", "parted", "e2fsprogs", "tune2fs", "blkid", "lsblk", "cloudflared"})
+	deps := storage.RuntimeSizes("/", pkgs)
 	if len(deps) > 0 {
 		var sum uint64
 		var parts []string

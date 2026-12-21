@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/nightyshell/router-toolkit/internal/core"
+	"github.com/nightyshell/router-toolkit/internal/rlog"
 	"github.com/nightyshell/router-toolkit/internal/storage"
 )
 
@@ -29,6 +30,18 @@ func (storageMod) Commands() []core.Command {
 		{Name: "services", Label: "Сервисы на USB-разделе", Help: "SMB/FTP/торрент/DLNA/WebDAV/Time Machine: встроенные компоненты vs Entware", TG: true, Menu: menu.Storage, Run: cmdStorageServices},
 		{Name: "diag", Label: "Проверить флешку", Help: "диагностика флешки: ФС, журнал ядра, выравнивание, USB", TG: true, Menu: menu.Storage, Run: cmdStorageDiag},
 		{Name: "doctor", Label: "Мастер: исправить флешку", Help: "мастер: что вижу → варианты → выполнить (с подтверждением)", TG: true, Menu: menu.Storage, Run: cmdStorageDoctor},
+		{Name: "disks", Help: "USB-диски и их разделы: ФС, метка, место, подключение, swap, роль", Run: cmdStorageDisks},
+		{Name: "umount", Help: "безопасно отключить раздел: umount sda1", Admin: true, Run: partCmd(func(ctx context.Context, env *core.Env, p string) error { return storage.Unmount(ctx, p, env.Out) })},
+		{Name: "mount", Help: "подключить раздел в /tmp/mnt по метке: mount sda1", Admin: true, Run: partCmd(func(ctx context.Context, env *core.Env, p string) error {
+			_, err := storage.MountPart(ctx, p, env.Out)
+			return err
+		})},
+		{Name: "swapon", Help: "включить swap на разделе: swapon sda2", Admin: true, Run: partCmd(func(ctx context.Context, env *core.Env, p string) error { return storage.Swap(ctx, p, true, env.Out) })},
+		{Name: "swapoff", Help: "выключить swap на разделе: swapoff sda2", Admin: true, Run: partCmd(func(ctx context.Context, env *core.Env, p string) error { return storage.Swap(ctx, p, false, env.Out) })},
+		{Name: "fsck", Help: "проверить ext4 без изменений (e2fsck -n): fsck sda1", Run: partCmd(func(ctx context.Context, env *core.Env, p string) error { return storage.CheckFS(ctx, p, env.Out) })},
+		{Name: "eject", Help: "безопасно извлечь диск: eject sda", Admin: true, Run: cmdStorageEject},
+		{Name: "format", Help: "стереть и отформатировать ОДИН раздел: format sda1 ext4|exfat|swap МЕТКА", Admin: true, Run: cmdStorageFormat},
+		{Name: "label", Help: "сменить метку ext4/swap без потери данных: label sda1 МЕТКА", Admin: true, Run: cmdStorageLabel},
 		{Name: "test", Help: "тест записи/чтения: test <точка монтирования> [МБ]", TG: true, Run: func(ctx context.Context, env *core.Env, a []string) error {
 			if len(a) == 0 {
 				return errors.New("укажите каталог на флешке")
@@ -146,4 +159,74 @@ func cmdStorageDoctor(ctx context.Context, env *core.Env, _ []string) error {
 		}
 	}
 	return storage.Run(ctx, p, opt, env.Out)
+}
+
+func partCmd(f func(ctx context.Context, env *core.Env, part string) error) func(context.Context, *core.Env, []string) error {
+	return func(ctx context.Context, env *core.Env, a []string) error {
+		if len(a) == 0 {
+			return errors.New("укажите раздел, например sda1")
+		}
+		return f(ctx, env, a[0])
+	}
+}
+
+func cmdStorageDisks(ctx context.Context, env *core.Env, _ []string) error {
+	inv := storage.Inventory()
+	if len(inv) == 0 {
+		fmt.Fprintln(env.Out, "USB-накопители не найдены")
+	}
+	for _, d := range inv {
+		fmt.Fprintf(env.Out, "💽 %s (%s)\n", d.Title(), d.Dev)
+		for _, p := range d.Parts {
+			state := "не подключён"
+			switch {
+			case p.Swap:
+				state = "swap включён"
+			case p.Mounted():
+				state = fmt.Sprintf("%s, свободно %s из %s", p.Mount.Dir, storage.Human(p.Mount.Avail), storage.Human(p.Mount.Total))
+			}
+			extra := ""
+			if p.IsOpt {
+				extra = " [Entware /opt — защищён]"
+			} else if p.System {
+				extra = " [системный]"
+			}
+			fmt.Fprintf(env.Out, "   %s «%s» %s %s — %s %s%s\n", p.Name, p.Label, storage.FSName(p.FS), storage.Human(p.Size), state, storage.UseBadge(p.Use), extra)
+		}
+	}
+	return nil
+}
+
+func cmdStorageEject(ctx context.Context, env *core.Env, a []string) error {
+	if len(a) == 0 {
+		return errors.New("укажите диск, например sda")
+	}
+	ok, err := env.UI.Confirm(ctx, "Безопасно извлечь "+a[0]+"? Разделы будут отключены.", a[0])
+	if err != nil || !ok {
+		return core.ErrCancelled
+	}
+	return storage.Eject(ctx, a[0], env.Out)
+}
+
+func cmdStorageFormat(ctx context.Context, env *core.Env, a []string) error {
+	if len(a) < 3 {
+		return errors.New("формат: format sda1 ext4|exfat|swap МЕТКА")
+	}
+	f := map[string]string{"ext4": storage.FmtExt4, "exfat": storage.FmtExfat, "swap": storage.FmtSwap}[strings.ToLower(a[1])]
+	if f == "" {
+		return fmt.Errorf("файловая система: ext4, exfat или swap")
+	}
+	ok, err := env.UI.Confirm(ctx, "⚠️ Все данные на "+a[0]+" будут стёрты. Форматировать в "+a[1]+" с меткой "+a[2]+"?", a[0])
+	if err != nil || !ok {
+		return core.ErrCancelled
+	}
+	rlog.PersistEvent("storage format: %s (%s, %s)", a[0], a[1], a[2])
+	return storage.FormatPart(ctx, a[0], f, a[2], env.Out)
+}
+
+func cmdStorageLabel(ctx context.Context, env *core.Env, a []string) error {
+	if len(a) < 2 {
+		return errors.New("формат: label sda1 МЕТКА")
+	}
+	return storage.Relabel(ctx, a[0], a[1], env.Out)
 }

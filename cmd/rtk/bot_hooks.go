@@ -25,6 +25,7 @@ func botHooks(env *core.Env, route func() string) tgbot.Hooks {
 	fillRemoteHooks(&h, env)
 	fillDebugHooks(&h, env)
 	fillUIHooks(&h, env, route)
+	fillStorageHooks(&h)
 	return h
 }
 

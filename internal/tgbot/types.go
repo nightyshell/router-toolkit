@@ -175,6 +175,12 @@ type Hooks struct {
 	SetBanner   func(on bool) error
 	NotifyQuiet func() string // "" | "23:00-07:00"
 	SetQuiet    func(spec string) error
+
+	// Раздел «💾 Накопители и USB» в одном окне. StorageView(path) — HTML экрана и кнопки: "" — обзор,
+	// "d:sda" — карточка диска, "p:sda1" — раздел и т.д. (данные кнопок «sv:<path>» и «sa:<действие>» ≤ 64 байт).
+	// StorageAct выполняет действие (только владелец) и возвращает экран, на который вернуться.
+	StorageView func(ctx context.Context, path string) (html string, rows [][][2]string)
+	StorageAct  func(ctx context.Context, act string, out io.Writer) (back string, err error)
 }
 
 // DDNSProfile — профиль DDNS для экрана управления (без логина и пароля).

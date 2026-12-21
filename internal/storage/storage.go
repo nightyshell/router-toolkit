@@ -62,7 +62,7 @@ type Disk struct {
 // памяти намеренно не показываем, чтобы их нельзя было случайно отформатировать.
 func Disks() []Disk {
 	var out []Disk
-	ents, _ := filepath.Glob("/sys/block/sd*")
+	ents, _ := filepath.Glob(filepath.Join(sysBlock, "sd*"))
 	for _, p := range ents {
 		d := Disk{Name: filepath.Base(p)}
 		d.SizeBytes = readUint(p+"/size") * 512

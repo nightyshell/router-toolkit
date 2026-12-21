@@ -18,9 +18,16 @@ import (
 	"syscall"
 )
 
-// BinPkg — какой пакет Entware даёт программу (имена сверены с bin.entware.net/aarch64-k3.10).
+// BinPkg — какой пакет Entware даёт программу. Имена сверены со списками Packages на bin.entware.net
+// для aarch64-k3.10 и mipselsf-k3.4 (одинаковы в обеих архитектурах).
 var BinPkg = map[string]string{
-	"parted":    "parted",
+	"parted": "parted",
+	// util-linux в Entware разбит на пакеты по программам
+	"blockdev": "blockdev", "wipefs": "wipefs", "sfdisk": "sfdisk",
+	"mkswap": "swap-utils", "swapon": "swap-utils", "swapoff": "swap-utils", "swaplabel": "swap-utils",
+	"mount": "mount-utils", "umount": "mount-utils", "findmnt": "mount-utils",
+	"mkfs.exfat": "exfat-mkfs", "fsck.exfat": "exfat-fsck",
+	"fuser":     "psmisc",
 	"mkfs.ext4": "e2fsprogs", "mkfs.ext3": "e2fsprogs", "mke2fs": "e2fsprogs",
 	"e2fsck": "e2fsprogs",
 	// в Entware tune2fs, resize2fs и dumpe2fs — отдельные пакеты (проверено: opkg find на роутере)

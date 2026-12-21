@@ -79,6 +79,7 @@ type PlanOptions struct {
 	ShareMiB     uint64 // ручной размер SHARE (0 — половина остатка)
 	WantSwap     bool   // добавить раздел SWAP (только при RAM ≤ 256 МБ)
 	SwapMiB      uint64 // 256..512 МиБ (0 → 256)
+	Preset       string // готовая схема (PresetAppsData…); "" — правило по размеру диска
 }
 
 const (
@@ -121,6 +122,9 @@ func Plan(o PlanOptions) []PartPlan {
 		return nil
 	}
 
+	if o.Preset != "" {
+		return presetPlan(o, end)
+	}
 	// < 1 ГБ или пользователь выбрал один раздел
 	if o.SinglePart || o.DiskBytes < gb1 {
 		return []PartPlan{{

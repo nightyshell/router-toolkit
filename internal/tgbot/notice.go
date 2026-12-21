@@ -71,6 +71,12 @@ func routeOf(data string) string {
 		return "nc"
 	case kind == "m" && rest == menu.Remote, kind == "rk" || kind == "rx" || kind == "rr":
 		return remoteRoute
+	case kind == "m" && rest == menu.Storage, kind == "sv" && rest == "":
+		return "m:" + menu.Storage
+	case kind == "sv":
+		return "sv:" + rest
+	case kind == "sa":
+		return "sa:"
 	case kind == "m":
 		return "m:" + rest
 	case kind == "w" && strings.HasPrefix(rest, "xg"), kind == "dr" || kind == "dx" || kind == "dc":

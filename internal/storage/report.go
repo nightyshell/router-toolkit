@@ -264,6 +264,34 @@ type PkgSize struct {
 	Size uint64
 }
 
+// RuntimePkgs — пакеты Entware, которые нужны rtk и его модулям (учёт места на /opt): curl и его библиотеки,
+// OpenSSH-клиент для туннелей, утилиты разметки и форматирования.
+var RuntimePkgs = []string{"curl", "libcurl", "libopenssl", "libnghttp2", "zlib", "ca-bundle", "ca-certificates",
+	"openssh-client", "cloudflared", "parted", "e2fsprogs", "tune2fs", "blkid", "lsblk", "blockdev", "swap-utils",
+	"exfat-mkfs", "libblkid", "libuuid"}
+
+// RuntimeFiles — файлы, которые rtk скачивает сам, не через opkg (клиент CloudPub clo).
+var RuntimeFiles = []string{"opt/share/rtk/clo"}
+
+// underRoot — путь из списка файлов opkg (/opt/bin/x) внутри корня root (уже внутри — как есть).
+func underRoot(root, f string) string {
+	if root == "" || root == "/" || strings.HasPrefix(f, filepath.Clean(root)+"/") {
+		return f
+	}
+	return filepath.Join(root, f)
+}
+
+// RuntimeSizes — RuntimePkgs (установленные) плюс RuntimeFiles (существующие) в одном списке.
+func RuntimeSizes(root string, pkgs []OpkgPkg) []PkgSize {
+	out := DependencySizes(root, pkgs, RuntimePkgs)
+	for _, f := range RuntimeFiles {
+		if st, err := os.Stat(filepath.Join(root, f)); err == nil && st.Mode().IsRegular() {
+			out = append(out, PkgSize{filepath.Base(f), uint64(st.Size())})
+		}
+	}
+	return out
+}
+
 // DependencySizes — какие из пакетов names установлены и сколько занимают (по файлам пакета, иначе Installed-Size).
 func DependencySizes(root string, pkgs []OpkgPkg, names []string) []PkgSize {
 	want := map[string]bool{}
@@ -277,7 +305,7 @@ func DependencySizes(root string, pkgs []OpkgPkg, names []string) []PkgSize {
 		}
 		var s uint64
 		for _, f := range opkgFiles(root, p.Name) {
-			if st, err := os.Lstat(f); err == nil && st.Mode().IsRegular() {
+			if st, err := os.Lstat(underRoot(root, f)); err == nil && st.Mode().IsRegular() {
 				s += uint64(st.Size())
 			}
 		}

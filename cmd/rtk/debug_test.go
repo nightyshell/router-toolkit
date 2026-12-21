@@ -97,7 +97,7 @@ func TestSessionButtonsHaveMenu(t *testing.T) {
 		}
 		return false
 	}
-	if !has(debugButtons(), "nm:") || !has(accessButtons("x"), "nm:") {
+	if !has(debugButtons(), "nm:") { // кнопки доступа — в access_menu_test.go (без no_remote)
 		t.Fatal("под сообщением сессии/доступа нет кнопки «🏠 Меню»")
 	}
 }
