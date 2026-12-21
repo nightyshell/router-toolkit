@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"html"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/nightyshell/router-toolkit/internal/deps"
@@ -132,27 +134,16 @@ func stFindPart(name string) (storage.PartView, storage.DiskView, bool) {
 	return storage.PartView{}, storage.DiskView{}, false
 }
 
-func stBadges(d storage.DiskView) string {
-	var b []string
-	seen := map[string]bool{}
-	for _, p := range d.Parts {
-		if p.IsOpt && !seen["opt"] {
-			seen["opt"] = true
-			b = append(b, "🧩 Entware")
-		}
-		if u := storage.UseBadge(p.Use); u != "" && !seen[p.Use] {
-			seen[p.Use] = true
-			b = append(b, u)
-		}
-	}
-	return strings.Join(b, " · ")
-}
-
 func stOverview() (string, [][][2]string) {
 	var sb strings.Builder
-	sb.WriteString(stCrumb() + "\n\n")
-	if u, ok := stOpt(); ok {
-		fmt.Fprintf(&sb, "🧩 <b>%s</b>: занято %s из %s · свободно %s", optName(u), storage.Human(u.Used), storage.Human(u.Total), storage.Human(u.Avail))
+	sb.WriteString(stCrumb() + "\n")
+	if u, ok := stOpt(); ok && !strings.HasPrefix(u.Dev, "/dev/sd") { // Entware на встроенной памяти
+		fs := strings.ToUpper(u.FS)
+		if fs == "" {
+			fs = "UBIFS"
+		}
+		fmt.Fprintf(&sb, "\n💾 <b>Встроенное хранилище</b> · %s\n└─ %s / %s (свободно %s) · 🧩 Entware",
+			html.EscapeString(fs), storage.Human(u.Used), storage.Human(u.Total), storage.Human(u.Avail))
 		if storage.LowSpace(u) {
 			sb.WriteString("\n⚠️ Мало места — перенесите приложения и бэкапы на USB-накопитель.")
 		}
@@ -168,16 +159,16 @@ func stOverview() (string, [][][2]string) {
 		}
 	}
 	for _, d := range inv {
-		n := len(d.Parts)
-		fmt.Fprintf(&sb, "\n💽 <b>%s</b> — %d %s", html.EscapeString(d.Title()), n, plural(n, "раздел", "раздела", "разделов"))
-		if d.USB != "" {
-			sb.WriteString(" · " + d.USB)
+		sb.WriteString("\n" + stDiskHead(d))
+		if len(d.Parts) == 0 {
+			sb.WriteString("\n└─ не размечен — разметьте мастером")
 		}
-		if n == 0 {
-			sb.WriteString(" (не размечен)")
-		}
-		if bd := stBadges(d); bd != "" {
-			sb.WriteString("\n   " + bd)
+		for i, p := range d.Parts {
+			br := "├─ "
+			if i == len(d.Parts)-1 {
+				br = "└─ "
+			}
+			sb.WriteString("\n" + br + stTreeLine(p))
 		}
 		sb.WriteString("\n")
 		rows = append(rows, []btn{{"💽 " + d.Name + " · " + storage.Human(d.Size), "sv:d:" + d.Name}})
@@ -187,6 +178,82 @@ func stOverview() (string, [][][2]string) {
 		[]btn{{"📂 Сервисы на USB", "c:storage_services"}, {"🔄 Обновить", "sv:"}},
 		stBackRow)
 	return strings.TrimRight(sb.String(), "\n"), rows
+}
+
+// stDiskHead — «💽 <b>sda</b> · JetFlash Transcend 4GB · 3.7 GiB · USB 2.0».
+func stDiskHead(d storage.DiskView) string {
+	t := "💽 <b>" + d.Name + "</b>"
+	if m := strings.TrimSpace(strings.TrimSpace(d.Vendor) + " " + d.Model); m != "" {
+		t += " · " + html.EscapeString(m)
+	}
+	t += " · " + storage.Human(d.Size)
+	if d.USB != "" {
+		t += " · " + d.USB
+	}
+	return t
+}
+
+// stTreeLine — ветка раздела: «<code>sda1</code> «ENTWARE» · ext4 · 24.0 KiB / 3.6 GiB · 📦 Приложения».
+func stTreeLine(p storage.PartView) string {
+	t := "<code>" + p.Name + "</code>"
+	if p.Label != "" {
+		t += " «" + html.EscapeString(p.Label) + "»"
+	}
+	t += " · " + html.EscapeString(storage.FSName(p.FS))
+	if p.Mounted() {
+		t += " · " + storage.Human(p.Mount.Total-p.Mount.Free) + " / " + storage.Human(p.Mount.Total)
+	} else {
+		t += " · " + storage.Human(p.Size)
+	}
+	if r := stRoles(p); r != "" {
+		t += " · " + r
+	}
+	if !p.Mounted() && p.FS != "swap" {
+		t += " · не подключён"
+	}
+	return t
+}
+
+// stHasDir — есть ли каталог (подменяется в тестах).
+var stHasDir = func(path string) bool { st, err := os.Stat(path); return err == nil && st.IsDir() }
+
+// stRoles — фактические роли раздела: Entware — только там, где реально смонтирован /opt; swap — с состоянием;
+// бэкапы/приложения — по каталогам rtk-backup / rtk-apps (или метке); exFAT/FAT/NTFS и DATA — данные.
+func stRoles(p storage.PartView) string {
+	if p.FS == "swap" {
+		if p.Swap {
+			return "⚡ Swap (активен)"
+		}
+		return "⚡ Swap (выкл)"
+	}
+	var r []string
+	if p.IsOpt {
+		r = append(r, "🧩 Entware")
+	}
+	has := func(names ...string) bool {
+		if !p.Mounted() {
+			return false
+		}
+		for _, n := range names {
+			if stHasDir(filepath.Join(p.Mount.Dir, n)) {
+				return true
+			}
+		}
+		return false
+	}
+	backup := has("rtk-backup", "backup") || p.Use == storage.UseBackup
+	data := p.Use == storage.UseData || p.FS == "exfat" || p.FS == "vfat" || p.FS == "ntfs"
+	apps := !p.IsOpt && (has("rtk-apps", "apps") || p.Use == storage.UseApps || strings.HasPrefix(p.FS, "ext") && !backup && !data)
+	if apps {
+		r = append(r, "📦 Приложения")
+	}
+	if backup {
+		r = append(r, "🛡 Бэкапы")
+	}
+	if data && !apps && !backup {
+		r = append(r, "📂 Данные")
+	}
+	return strings.Join(r, " · ")
 }
 
 func stPartLine(p storage.PartView) string {
@@ -211,8 +278,8 @@ func stPartLine(p storage.PartView) string {
 	} else if p.System {
 		b.WriteString(" · 🔒 системный")
 	}
-	if u := storage.UseBadge(p.Use); u != "" {
-		b.WriteString(" · " + u)
+	if r := stRoles(p); r != "" && p.FS != "swap" && !p.IsOpt {
+		b.WriteString(" · " + r)
 	}
 	return b.String()
 }

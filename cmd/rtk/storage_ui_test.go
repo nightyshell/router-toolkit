@@ -22,11 +22,14 @@ func fakeStorage(t *testing.T, inv []storage.DiskView) {
 	stRAM = func() int { return 128 }
 	stInspect = func() []*storage.PartInfo { return nil }
 	stKmsg = func(string) []storage.Finding { return nil }
+	oh := stHasDir
+	t.Cleanup(func() { stHasDir = oh })
+	stHasDir = func(string) bool { return false }
 }
 
 func testInv() []storage.DiskView {
-	opt := storage.Mount{Dev: "/dev/sda1", Dir: "/opt", FS: "ext4", Total: 1 << 30, Avail: 1 << 29}
-	data := storage.Mount{Dev: "/dev/sdb1", Dir: "/tmp/mnt/DATA", FS: "ext4", Total: 20 << 30, Avail: 15 << 30}
+	opt := storage.Mount{Dev: "/dev/sda1", Dir: "/opt", FS: "ext4", Total: 1 << 30, Avail: 1 << 29, Free: 1 << 29}
+	data := storage.Mount{Dev: "/dev/sdb1", Dir: "/tmp/mnt/DATA", FS: "ext4", Total: 20 << 30, Avail: 15 << 30, Free: 15 << 30}
 	return []storage.DiskView{
 		{Name: "sda", Dev: "/dev/sda", Model: "Stick", Size: 8 << 30, HostsOpt: true, Parts: []storage.PartView{
 			{Dev: "/dev/sda1", Name: "sda1", Num: 1, Label: "APPS", FS: "ext4", Size: 1 << 30, Mount: &opt, IsOpt: true, Use: storage.UseApps},
@@ -50,8 +53,9 @@ func flat(rows [][][2]string) string {
 func TestStorageOverviewAndEmpty(t *testing.T) {
 	fakeStorage(t, testInv())
 	h, rows := storageView("")
-	for _, w := range []string{"⚙️ Управление › 💾 Накопители и USB\n\n", "🧩 <b>Встроенное хранилище (Entware)</b>: занято 60.0 MiB из 66.0 MiB · свободно 6.0 MiB", "⚠️ Мало места",
-		"💽 <b>sda · Stick · 8.0 GiB</b> — 2 раздела\n   🧩 Entware · 📦 Приложения · ⚡ Swap", "💽 <b>sdb · Acme SSD · 29.8 GiB</b> — 2 раздела · USB 3.0\n   📂 Данные · 🛡 Бэкапы"} {
+	for _, w := range []string{"⚙️ Управление › 💾 Накопители и USB\n\n💾 <b>Встроенное хранилище</b> · UBIFS\n└─ 60.0 MiB / 66.0 MiB (свободно 6.0 MiB) · 🧩 Entware\n⚠️ Мало места",
+		"💽 <b>sda</b> · Stick · 8.0 GiB\n├─ <code>sda1</code> «APPS» · ext4 · 512.0 MiB / 1.0 GiB · 🧩 Entware\n└─ <code>sda2</code> «SWAP» · swap · 256.0 MiB · ⚡ Swap (активен)",
+		"💽 <b>sdb</b> · Acme SSD · 29.8 GiB · USB 3.0\n├─ <code>sdb1</code> «DATA» · ext4 · 5.0 GiB / 20.0 GiB · 📂 Данные\n└─ <code>sdb2</code> «BACKUP» · ext4 · 2.0 GiB · 🛡 Бэкапы · не подключён"} {
 		if !strings.Contains(h, w) {
 			t.Fatalf("нет %q:\n%s", w, h)
 		}
@@ -187,7 +191,7 @@ func TestStorageNoBarePaths(t *testing.T) {
 	if fakeUSB("/dev/ubi0_0") != "Встроенное хранилище (Entware)" || fakeUSB("/dev/sda1") != "Хранилище Entware (USB)" {
 		t.Fatal("название хранилища")
 	}
-	if h, _ := storageView(""); !strings.Contains(h, "— 2 раздела · USB 3.0") {
+	if h, _ := storageView(""); !strings.Contains(h, "💽 <b>sdb</b> · Acme SSD · 29.8 GiB · USB 3.0") {
 		t.Fatal(h)
 	}
 	if h, _ := storageView("d:sdb"); !strings.Contains(h, "<code>/dev/sdb</code> · USB 3.0") {
@@ -195,5 +199,32 @@ func TestStorageNoBarePaths(t *testing.T) {
 	}
 	if stActTitle("rw:sdb1") != "⚡ Тест скорости sdb1 (16 МБ)" || stActTitle("w:sdb:abd") != "🛠 Разметка sdb" {
 		t.Fatal("заголовки действий")
+	}
+}
+
+// Роли — по факту: Entware только там, где смонтирован /opt; каталоги rtk-backup/rtk-apps; swap с состоянием.
+func TestStorageTreeRoles(t *testing.T) {
+	m := func(dir string) *storage.Mount { return &storage.Mount{Dir: dir, Total: 4 << 30, Free: 3 << 30} }
+	inv := []storage.DiskView{{Name: "sdc", Model: "Flash", Size: 4 << 30, USB: "USB 2.0", Parts: []storage.PartView{
+		{Name: "sdc1", Label: "ENTWARE", FS: "ext4", Mount: m("/tmp/mnt/E"), Use: storage.UseApps},
+		{Name: "sdc2", Label: "OPKG", FS: "ext4", Mount: m("/opt"), IsOpt: true},
+		{Name: "sdc3", Label: "SWAP", FS: "swap", Use: storage.UseSwap},
+		{Name: "sdc4", Label: "WIN", FS: "exfat", Mount: m("/tmp/mnt/W")},
+		{Name: "sdc5", Label: "X", FS: "ext4", Mount: m("/tmp/mnt/X")}}}}
+	fakeStorage(t, inv)
+	stOpt = func() (storage.FSUsage, bool) { return storage.FSUsage{Dev: "/dev/sdc2", FS: "ext4"}, true }
+	stHasDir = func(p string) bool { return p == "/tmp/mnt/X/rtk-backup" || p == "/tmp/mnt/X/rtk-apps" }
+	h, _ := storageView("")
+	want := "💽 <b>sdc</b> · Flash · 4.0 GiB · USB 2.0\n" +
+		"├─ <code>sdc1</code> «ENTWARE» · ext4 · 1.0 GiB / 4.0 GiB · 📦 Приложения\n" +
+		"├─ <code>sdc2</code> «OPKG» · ext4 · 1.0 GiB / 4.0 GiB · 🧩 Entware\n" +
+		"├─ <code>sdc3</code> «SWAP» · swap · 0 B · ⚡ Swap (выкл)\n" +
+		"├─ <code>sdc4</code> «WIN» · exFAT · 1.0 GiB / 4.0 GiB · 📂 Данные\n" +
+		"└─ <code>sdc5</code> «X» · ext4 · 1.0 GiB / 4.0 GiB · 📦 Приложения · 🛡 Бэкапы"
+	if !strings.Contains(h, want) || strings.Contains(h, "Встроенное хранилище") || strings.Count(h, "🧩 Entware") != 1 {
+		t.Fatalf("дерево:\n%s", h)
+	}
+	if m := bareCommand(h); m != "" {
+		t.Fatalf("голый путь %q", m)
 	}
 }
