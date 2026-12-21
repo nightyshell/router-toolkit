@@ -13,7 +13,6 @@ import (
 	"github.com/nightyshell/router-toolkit/internal/monitor"
 	"github.com/nightyshell/router-toolkit/internal/render"
 	"github.com/nightyshell/router-toolkit/internal/selfupdate"
-	"github.com/nightyshell/router-toolkit/internal/storage"
 	"github.com/nightyshell/router-toolkit/internal/tgbot"
 )
 
@@ -54,16 +53,10 @@ func startMonitor(ctx context.Context, env *core.Env, b *tgbot.Bot) {
 			}
 			return int(f.Free >> 20), int(f.Total >> 20), true
 		},
-		Storage: func() []monitor.Problem {
-			var out []monitor.Problem
-			for _, f := range storage.ScanKernelLog("") {
-				if f.Severity == storage.Info {
-					continue
-				}
-				out = append(out, monitor.Problem{Key: f.Code, Text: f.Text, Evidence: f.Evidence})
-			}
-			return out
-		},
+		// Сторож USB: /proc/mounts + stat путей приложений + только новые записи /dev/kmsg фиксированным
+		// буфером. Без внешних процессов и без записи на флеш/USB (раньше здесь каждую минуту читался весь
+		// журнал ядра в буфер 256 КБ).
+		USB: usbProbe(),
 	}
 	probes.Release = updReleaseProbe(env)
 	probes.Newer = selfupdate.Newer

@@ -16,6 +16,10 @@ const CloudflaredLink = "opt/bin/cloudflared"
 // (<usb>/rtk-apps/cloudflared/opt/bin/cloudflared, .ipk качается в ОЗУ), в /opt — только симлинк:
 // встроенная память не нужна вовсе. Без USB — обычный opkg install (временные файлы в ОЗУ).
 func InstallCloudflared(ctx context.Context, root, usb string, out io.Writer) error {
+	link := filepath.Join(root, CloudflaredLink)
+	if dangling(link) {
+		os.Remove(link) // ссылка на пропавший USB
+	}
 	if usb == "" {
 		step(ctx, out, "opkg install cloudflared (во встроенную память)")
 		return opkgRAM(ctx, 10*time.Minute, out, "install", "cloudflared")
@@ -44,7 +48,6 @@ chmod 755 ` + shellQuote(filepath.Join(dest, CloudflaredLink))
 	if fi, err := os.Stat(bin); err != nil || fi.IsDir() {
 		return fmt.Errorf("после распаковки нет %s", bin)
 	}
-	link := filepath.Join(root, CloudflaredLink)
 	os.MkdirAll(filepath.Dir(link), 0o755)
 	os.Remove(link)
 	if err := os.Symlink(bin, link); err != nil {

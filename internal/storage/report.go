@@ -165,6 +165,7 @@ type AppSize struct {
 	Size      uint64   // байт на диске (по файлам; если файлы не найдены — Installed-Size)
 	FromOpkg  bool
 	OnUSB     bool // часть файлов лежит вне раздела /opt (перенесена на USB)
+	Broken    bool // часть путей — ссылки на пропавший USB
 }
 
 // opkgFiles читает список файлов пакета (/opt/lib/opkg/info/<pkg>.list).
@@ -238,6 +239,12 @@ func AppSizes(root string, pkgs []OpkgPkg) []AppSize {
 			if err != nil {
 				continue
 			}
+			if st.Mode()&os.ModeSymlink != 0 {
+				if _, err := os.Stat(f); err != nil { // ссылка на пропавший USB — файлов нет
+					a.Broken = true
+					continue
+				}
+			}
 			a.Size += DirSize(f)
 			target := f
 			if st.Mode()&os.ModeSymlink != 0 {
@@ -249,7 +256,7 @@ func AppSizes(root string, pkgs []OpkgPkg) []AppSize {
 				a.OnUSB = true
 			}
 		}
-		a.Installed = len(a.Pkgs) > 0 || a.Size > 0
+		a.Installed = a.Size > 0 || (len(a.Pkgs) > 0 && !a.Broken)
 		if a.Size == 0 && opkgSum > 0 {
 			a.Size, a.FromOpkg = opkgSum, true
 		}

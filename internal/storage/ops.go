@@ -96,6 +96,8 @@ func Unmount(ctx context.Context, part string, out io.Writer) error {
 }
 
 func release(ctx context.Context, p PartView, out io.Writer) error {
+	markOp()
+	defer markOp()
 	sysSync()
 	if p.Swap {
 		if err := sysSwapoff(p.Dev); err != nil {
@@ -131,6 +133,7 @@ func release(ctx context.Context, p PartView, out io.Writer) error {
 
 // MountPart — подключить раздел в /tmp/mnt/<метка или имя> с noatime.
 func MountPart(ctx context.Context, part string, out io.Writer) (string, error) {
+	markOp()
 	p, _, err := Locate(part)
 	if err != nil {
 		return "", err

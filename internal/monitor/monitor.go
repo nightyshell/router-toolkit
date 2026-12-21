@@ -43,6 +43,7 @@ type Probes struct {
 	Disk     func() (freeMB, totalMB int, ok bool)
 	Mem      func() (usedPct int, ok bool)
 	Storage  func() []Problem
+	USB      func() USBState // сторож USB: пропажа раздела, «только чтение», ошибки, пропавшие файлы
 	// Release — новейшая версия rtk и описание (ok=false — проверить не удалось). Опрашивать можно часто:
 	// реальная проверка редкая, это зависит от функции.
 	Release func(ctx context.Context) (tag, notes string, ok bool)
@@ -82,6 +83,7 @@ type Monitor struct {
 	stSeen      map[string]string
 	stSeeded    bool
 	versionDone bool
+	usb         usbWatch
 }
 
 func New(p Probes, o Options) *Monitor {
@@ -136,6 +138,7 @@ func (m *Monitor) Tick(ctx context.Context) []Event {
 	ev = append(ev, m.checkNet(ctx)...)
 	ev = append(ev, m.checkResources()...)
 	ev = append(ev, m.checkStorage()...)
+	ev = append(ev, m.checkUSB()...)
 	var out []Event
 	for _, e := range ev {
 		if m.on(e.Kind) {

@@ -45,6 +45,16 @@ func cmdAppCatalog(ctx context.Context, env *core.Env, a []string) error {
 	for _, s := range storage.AppSizes("/", pkgs) {
 		sizes[s.Spec.ID] = s
 	}
+	// файлы были на USB, а его отформатировали/вынули: от приложения остались только ссылки
+	broken := map[string]bool{}
+	for _, app := range appcat.Catalog {
+		if appcat.BrokenUSB(appRoot, app) {
+			broken[app.ID] = true
+			s := sizes[app.ID]
+			s.Installed = false
+			sizes[app.ID] = s
+		}
+	}
 
 	appID := ""
 	if len(a) > 0 {
@@ -53,7 +63,9 @@ func cmdAppCatalog(ctx context.Context, env *core.Env, a []string) error {
 		var ch []core.Choice
 		for _, app := range appcat.Catalog {
 			st := "не установлено"
-			if s, ok := sizes[app.ID]; ok && s.Installed {
+			if broken[app.ID] {
+				st = "⚠️ нет файлов на USB"
+			} else if s, ok := sizes[app.ID]; ok && s.Installed {
 				st = "установлено · " + storage.Human(s.Size)
 				if s.OnUSB {
 					st += " (USB)"
@@ -88,6 +100,8 @@ func cmdAppCatalog(ctx context.Context, env *core.Env, a []string) error {
 		app.Name, app.Desc, app.EstDiskMB, app.MinRAMMB, app.RecRAMMB)
 	if cur.Installed {
 		fmt.Fprintf(&info, "Статус: установлено (%s)\n", storage.Human(cur.Size))
+	} else if broken[app.ID] {
+		info.WriteString(brokenText)
 	} else {
 		fmt.Fprintln(&info, "Статус: не установлено")
 	}
@@ -119,6 +133,12 @@ func cmdAppCatalog(ctx context.Context, env *core.Env, a []string) error {
 		}
 		acts = append(acts, core.Choice{ID: "install", Label: lbl})
 	}
+	if broken[app.ID] {
+		for i := range acts {
+			acts[i].Label, acts[i].Half = "📦 Установить заново", true
+		}
+		acts = append([]core.Choice{{ID: "clean", Label: "🧹 Очистить хвосты", Half: true}}, acts...)
+	}
 	if cur.Installed {
 		acts = append(acts,
 			core.Choice{ID: "update", Label: "🔄 Обновить", Half: true},
@@ -136,6 +156,22 @@ func cmdAppCatalog(ctx context.Context, env *core.Env, a []string) error {
 	act, err := env.UI.Choose(ctx, info.String(), acts)
 	if err != nil {
 		return err
+	}
+	if act == "clean" {
+		release, err := appcat.Begin("очистка " + app.Name)
+		if err != nil {
+			return err
+		}
+		defer release()
+		var buf strings.Builder
+		err = appcat.CleanBroken(ctx, appRoot, app, &buf)
+		fmt.Fprint(env.Out, buf.String())
+		rlog.PersistEvent("apps clean %s — %s", app.ID, map[bool]string{true: "готово", false: "ошибка"}[err == nil])
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(env.Out, "🧹 Хвосты %s убраны. Можно установить заново.\n", app.Name)
+		return nil
 	}
 
 	cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
@@ -405,6 +441,12 @@ func z2kPanelText(p appcat.Z2KPanel, lan string) string {
 }
 
 var z2kRoot = "/"
+
+// appRoot — корень ФС для проверок каталога (подменяется в тестах).
+var appRoot = "/"
+
+const brokenText = "Статус: ⚠️ файлы на USB пропали (флешка отключена, отформатирована или повреждена).\n" +
+	"Во встроенной памяти остались только ссылки и скрипты запуска — их можно убрать «🧹 Очистить хвосты» или установить приложение заново.\n"
 
 // z2kAction — действие с z2k: подтверждение (где нужно), занятие слота, живой ход, проверенный итог.
 func z2kAction(ctx context.Context, env *core.Env, act string) error {

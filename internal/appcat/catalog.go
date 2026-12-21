@@ -207,10 +207,10 @@ func Check(a App, optAvail, usbAvail uint64, ramMB int) CheckResult {
 	r.OK = false
 	r.TargetAvail = optAvail
 	if usbAvail > 0 {
-		r.Errors = append(r.Errors, fmt.Sprintf("мало места: нужно ~%d МБ, свободно на /opt %d МБ, на USB %d МБ",
+		r.Errors = append(r.Errors, fmt.Sprintf("мало места: нужно ~%d МБ, свободно во встроенной памяти %d МБ, на USB %d МБ",
 			need>>20, optAvail>>20, usbAvail>>20))
 	} else {
-		r.Errors = append(r.Errors, fmt.Sprintf("мало места на /opt: нужно ~%d МБ, свободно %d МБ (подключите USB-накопитель)",
+		r.Errors = append(r.Errors, fmt.Sprintf("мало места во встроенной памяти: нужно ~%d МБ, свободно %d МБ (подключите USB-накопитель)",
 			need>>20, optAvail>>20))
 	}
 	return r
@@ -612,7 +612,9 @@ func PreLinkToUSB(root, usbMount, appID string, rels []string) (int, error) {
 	for _, rel := range rels {
 		rel = strings.TrimPrefix(rel, "/")
 		src := filepath.Join(root, rel)
-		if _, err := os.Lstat(src); err == nil {
+		if dangling(src) {
+			os.Remove(src) // ссылка на прежний (пропавший) USB — заменяем свежей
+		} else if _, err := os.Lstat(src); err == nil {
 			continue
 		}
 		dst := filepath.Join(usbMount, "rtk-apps", appID, rel)
@@ -634,6 +636,9 @@ func PreLinkToUSB(root, usbMount, appID string, rels []string) (int, error) {
 func Install(ctx context.Context, root string, a App, usbMount, repoArch string, out io.Writer) error {
 	if c := ConflictInstalled(root, a); c != "" {
 		return fmt.Errorf("%s конфликтует с установленным %s — вместе ставить нельзя, сначала удалите %s", a.Name, c, c)
+	}
+	if n := removeDangling(root, a); n > 0 {
+		fmt.Fprintf(out, "▶ убраны ссылки на пропавший USB: %d\n", n)
 	}
 	if _, err := EnsureRepo(root, a, repoArch); err != nil {
 		return fmt.Errorf("репозиторий: %w", err)
@@ -806,10 +811,11 @@ var EnsureExec = func(ctx context.Context, usbMount string, out io.Writer) {
 	}
 }
 
-// Installed — приложение есть на диске (по его путям).
+// Installed — приложение есть на диске (по его путям). os.Stat идёт по симлинкам: ссылка на пропавший
+// USB (флешку отформатировали, вынули, она умерла) установленным не считается.
 func Installed(root string, a App) bool {
 	for _, p := range a.Paths {
-		if _, err := os.Lstat(filepath.Join(root, p)); err == nil {
+		if _, err := os.Stat(filepath.Join(root, p)); err == nil {
 			return true
 		}
 	}
@@ -853,6 +859,104 @@ rm -rf /tmp/z2k-panel-sessions`
 	}
 	if ReadZ2KPanel(root).Auth != on {
 		return fmt.Errorf("флаг Z2K_PANEL_AUTH не изменился")
+	}
+	return nil
+}
+
+// dangling — p является симлинком, цель которого не существует.
+func dangling(p string) bool {
+	st, err := os.Lstat(p)
+	if err != nil || st.Mode()&os.ModeSymlink == 0 {
+		return false
+	}
+	_, err = os.Stat(p)
+	return err != nil
+}
+
+func appLinkPaths(a App) []string {
+	return append(append([]string{}, a.Paths...), a.PreLink...)
+}
+
+// BrokenLinks — пути приложения (Paths и PreLink), которые стали ссылками в никуда: файлы были на USB,
+// а раздела больше нет или он пуст.
+func BrokenLinks(root string, a App) []string {
+	var r []string
+	seen := map[string]bool{}
+	for _, rel := range appLinkPaths(a) {
+		p := filepath.Join(root, rel)
+		if !seen[p] && dangling(p) {
+			seen[p] = true
+			r = append(r, p)
+		}
+	}
+	return r
+}
+
+// BrokenUSB — от приложения остались только ссылки на пропавший USB.
+func BrokenUSB(root string, a App) bool { return !Installed(root, a) && len(BrokenLinks(root, a)) > 0 }
+
+func removeDangling(root string, a App) int {
+	n := 0
+	for _, p := range BrokenLinks(root, a) {
+		if os.Remove(p) == nil {
+			n++
+		}
+	}
+	return n
+}
+
+// orphanInits — init-скрипты приложения в opt/etc/init.d (по InitNames; у z2k — его службы).
+func orphanInits(root string, a App) []string {
+	dir := filepath.Join(root, "opt/etc/init.d")
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	var r []string
+	for _, e := range ents {
+		n := e.Name()
+		if len(n) < 4 || n[0] != 'S' {
+			continue
+		}
+		base := strings.TrimLeft(n[1:], "0123456789")
+		match := false
+		for _, in := range a.InitNames {
+			if base == in {
+				match = true
+			}
+		}
+		if a.ID == "z2k" && (base == "zapret2" || strings.HasPrefix(base, "z2k-") || base == "tg-tunnel") {
+			match = true
+		}
+		if match {
+			r = append(r, filepath.Join(dir, n))
+		}
+	}
+	return r
+}
+
+// CleanBroken убирает хвосты приложения, чьи файлы пропали вместе с USB: ссылки в никуда, его init-скрипты
+// (остановив службы) и запись opkg. Работает, только если приложение действительно сломано (BrokenUSB):
+// у здорового приложения ничего не трогает.
+func CleanBroken(ctx context.Context, root string, a App, out io.Writer) error {
+	if !BrokenUSB(root, a) {
+		return fmt.Errorf("%s не выглядит сломанным — чистить нечего", a.Name)
+	}
+	for _, s := range orphanInits(root, a) {
+		step(ctx, out, "остановка и удаление %s", filepath.Base(s))
+		_ = RunOp(ctx, 30*time.Second, out, s, "stop")
+		os.Remove(s)
+	}
+	n := removeDangling(root, a)
+	fmt.Fprintf(out, "▶ убрано ссылок на пропавший USB: %d\n", n)
+	if a.Pkg != "" {
+		st, _ := os.ReadFile(filepath.Join(root, "opt/lib/opkg/status"))
+		for _, p := range append([]string{a.Pkg}, a.AltPkgs...) {
+			if strings.Contains(string(st), "Package: "+p+"\n") {
+				step(ctx, out, "opkg remove %s", p)
+				_ = RunOp(ctx, 2*time.Minute, out, "opkg", "remove", "--force-depends", p)
+			}
+		}
 	}
 	return nil
 }

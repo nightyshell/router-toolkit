@@ -202,6 +202,7 @@ func Release(ctx context.Context, p *PartInfo, out io.Writer) error {
 			return nil
 		}
 		if p.Mount != nil {
+			markOp()
 			runTO(ctx, 15*time.Second, "umount", p.Mount.Dir)
 		}
 		runTO(ctx, 15*time.Second, "sync")
