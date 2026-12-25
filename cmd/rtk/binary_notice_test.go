@@ -37,9 +37,10 @@ func TestBinaryChanged(t *testing.T) {
 
 func TestBinaryNoticeSuppressed(t *testing.T) {
 	d := t.TempDir()
-	oldV := lastVersionPath
+	oldV, oldL := lastVersionPath, updateLockPath
 	lastVersionPath = filepath.Join(d, "last-version")
-	defer func() { lastVersionPath = oldV }()
+	updateLockPath = filepath.Join(d, "rtk-updating") // не зависеть от блокировок, оставленных другими тестами
+	defer func() { lastVersionPath, updateLockPath = oldV, oldL }()
 	if !binaryNoticeWanted() {
 		t.Fatal("без других сообщений — уведомлять")
 	}
