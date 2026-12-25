@@ -8,7 +8,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
+	"time"
 )
 
 // Мастер подготовки USB-накопителя (v0.1.22): таблица разделов GPT, выравнивание по 4 МиБ,
@@ -438,20 +440,18 @@ func PrepareWithOptions(ctx context.Context, disk string, opts PlanOptions, dry 
 	}
 	total := len(steps) + 1
 	stage(ctx, 1, total, "Отключение разделов…")
-	parts := append([]string{"/dev/" + d.Name}, prefixParts(d)...)
-	for _, pd := range parts {
-		if !IsMounted(pd) && pd == "/dev/"+d.Name {
-			continue
-		}
-		p := &PartInfo{Dev: pd}
-		for _, m := range mustMounts() {
-			if m.Dev == pd {
-				mm := m
-				p.Mount = &mm
-			}
-		}
+	// Сначала разделы (и из sysfs, и всё, что видно в /proc/mounts и /proc/swaps), затем сам диск —
+	// только если он смонтирован напрямую (без таблицы разделов).
+	diskDev := "/dev/" + d.Name
+	for _, pd := range diskPartsInUse(d) {
+		p := &PartInfo{Dev: pd, Mount: mountOf(pd)}
 		if err := Release(ctx, p, out); err != nil {
 			return fmt.Errorf("не удалось освободить %s, диск не тронут: %w", pd, err)
+		}
+	}
+	if mountOf(diskDev) != nil || swapActive(diskDev) {
+		if err := Release(ctx, &PartInfo{Dev: diskDev, Mount: mountOf(diskDev)}, out); err != nil {
+			return fmt.Errorf("не удалось освободить %s, диск не тронут: %w", diskDev, err)
 		}
 	}
 	if _, err := DiskGuard(disk); err != nil {
@@ -464,6 +464,18 @@ func PrepareWithOptions(ctx context.Context, disk string, opts PlanOptions, dry 
 		cmd.Stdout, cmd.Stderr = out, out
 		if err := cmd.Run(); err != nil {
 			return fmt.Errorf("%s: %w", s[0], err)
+		}
+		if s[0] == "blockdev" && len(s) > 1 && s[1] == "--rereadpt" {
+			waitPartNodes(d.Name, plan)
+		}
+		if isMkfs(s) {
+			// KeeneticOS мог сам смонтировать новый раздел — иначе mkfs скажет «busy»
+			pd := s[len(s)-1]
+			if mountOf(pd) != nil || swapActive(pd) {
+				if err := Release(ctx, &PartInfo{Dev: pd}, out); err != nil {
+					return fmt.Errorf("%s занят перед форматированием: %w", pd, err)
+				}
+			}
 		}
 	}
 	fmt.Fprintln(out, "Готово. Извлеките и снова вставьте накопитель (или перезагрузите роутер), чтобы KeeneticOS смонтировал разделы в /tmp/mnt/<метка>.")
@@ -502,4 +514,52 @@ func stepName(s []string) string {
 		return "Форматирование ext4 " + strings.TrimPrefix(last, "/dev/") + "…"
 	}
 	return s[0] + "…"
+}
+
+// diskPartsInUse — разделы диска: из sysfs плюс любые разделы этого диска из /proc/mounts и /proc/swaps.
+func diskPartsInUse(d Disk) []string {
+	diskDev := "/dev/" + d.Name
+	seen := map[string]bool{}
+	var out []string
+	add := func(dev string) {
+		if isPartOf(dev, diskDev) && !seen[dev] {
+			seen[dev] = true
+			out = append(out, dev)
+		}
+	}
+	for _, p := range prefixParts(d) {
+		add(p)
+	}
+	if b, err := os.ReadFile(mountsPath); err == nil {
+		for _, l := range strings.Split(string(b), "\n") {
+			if f := strings.Fields(l); len(f) > 0 {
+				add(f[0])
+			}
+		}
+	}
+	for dev := range swapUsage(procSwaps) {
+		add(dev)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func isMkfs(s []string) bool {
+	return len(s) > 1 && (strings.HasPrefix(s[0], "mkfs") || s[0] == "mkntfs" || s[0] == "mkswap")
+}
+
+// waitPartNodes ждёт до 5 с, пока появятся узлы новых разделов /dev/<disk>N.
+func waitPartNodes(disk string, plan []PartPlan) {
+	for i := 0; i < 25; i++ {
+		all := true
+		for _, p := range plan {
+			if _, err := os.Stat(fmt.Sprintf("/dev/%s%d", disk, p.Num)); err != nil {
+				all = false
+			}
+		}
+		if all {
+			return
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
 }

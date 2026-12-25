@@ -77,14 +77,66 @@ func Disks() []Disk {
 	return out
 }
 
+// mountsPath — /proc/mounts (подменяется в тестах).
+var mountsPath = "/proc/mounts"
+
+// IsMounted — устройство смонтировано. Для целого диска (/dev/sda) — также если смонтирован любой его
+// раздел (/dev/sda1…). Совпадение только точное или «диск + номер раздела»: /dev/sda1 не совпадает с /dev/sda10.
 func IsMounted(dev string) bool {
-	ms, _ := Mounts()
-	for _, m := range ms {
-		if m.Dev == dev || strings.HasPrefix(m.Dev, dev) {
+	b, err := os.ReadFile(mountsPath)
+	if err != nil {
+		return false
+	}
+	whole := isWholeDisk(dev)
+	for _, l := range strings.Split(string(b), "\n") {
+		f := strings.Fields(l)
+		if len(f) < 2 {
+			continue
+		}
+		if f[0] == dev || (whole && isPartOf(f[0], dev)) {
 			return true
 		}
 	}
 	return false
+}
+
+func isWholeDisk(dev string) bool {
+	b := strings.TrimPrefix(dev, "/dev/")
+	return strings.HasPrefix(b, "sd") && b[len(b)-1] >= 'a' && b[len(b)-1] <= 'z'
+}
+
+// isPartOf — part это раздел диска disk (/dev/sda1 у /dev/sda).
+func isPartOf(part, disk string) bool {
+	if !strings.HasPrefix(part, disk) || len(part) == len(disk) {
+		return false
+	}
+	for _, c := range part[len(disk):] {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// mountOf — точка монтирования устройства (точное совпадение).
+func mountOf(dev string) *Mount {
+	b, err := os.ReadFile(mountsPath)
+	if err != nil {
+		return nil
+	}
+	for _, l := range strings.Split(string(b), "\n") {
+		f := strings.Fields(l)
+		if len(f) >= 3 && f[0] == dev {
+			return &Mount{Dev: f[0], Dir: f[1], FS: f[2]}
+		}
+	}
+	return nil
+}
+
+// swapActive — устройство включено как swap (/proc/swaps).
+func swapActive(dev string) bool {
+	_, ok := swapUsage(procSwaps)[dev]
+	return ok
 }
 
 // FormatExt4 форматирует раздел USB-накопителя. Защиты:

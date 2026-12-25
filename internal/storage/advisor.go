@@ -192,20 +192,46 @@ func runTO(ctx context.Context, d time.Duration, name string, args ...string) {
 }
 
 func Release(ctx context.Context, p *PartInfo, out io.Writer) error {
-	runTO(ctx, 15*time.Second, "swapoff", p.Dev)
+	markOp()
+	defer markOp()
+	// swap: выключить и убедиться, что он действительно выключен
+	if swapActive(p.Dev) {
+		err := sysSwapoff(p.Dev)
+		if err != nil || swapActive(p.Dev) {
+			runTO(ctx, 15*time.Second, "swapoff", p.Dev)
+		}
+		if swapActive(p.Dev) {
+			return fmt.Errorf("не удалось выключить swap на %s: %v (не хватает памяти, чтобы выгрузить swap?)", p.Dev, err)
+		}
+		fmt.Fprintf(out, "⚡ swap на %s выключен\n", p.Dev)
+	}
+	mnt := p.Mount
+	if mnt == nil {
+		mnt = mountOf(p.Dev)
+	}
+	if mnt == nil && !IsMounted(p.Dev) {
+		return nil
+	}
 	if uuid := blkidUUID(p.Dev); uuid != "" {
 		// Формат "no system mount <UUID>:/" взят из Flashkeen (для swap-раздела); TODO проверить на USB-томе.
 		runTO(ctx, 15*time.Second, "ndmc", "-c", "no system mount "+uuid+":/")
 	}
 	for i := 0; i < 10; i++ {
 		if !IsMounted(p.Dev) {
+			if mnt != nil {
+				fmt.Fprintf(out, "⏏️ %s отключён (%s)\n", p.Dev, mnt.Dir)
+			}
 			return nil
 		}
-		if p.Mount != nil {
-			markOp()
-			runTO(ctx, 15*time.Second, "umount", p.Mount.Dir)
+		if mnt == nil {
+			mnt = mountOf(p.Dev)
 		}
-		runTO(ctx, 15*time.Second, "sync")
+		if mnt != nil {
+			if err := sysUnmount(mnt.Dir); err != nil && i == 0 {
+				fmt.Fprintf(out, "umount %s: %v — повтор\n", mnt.Dir, err)
+			}
+		}
+		sysSync()
 		time.Sleep(time.Second)
 	}
 	return fmt.Errorf("%s занят: отключите в веб-интерфейсе общий доступ (SMB/FTP/DLNA/торрент) для этого тома и повторите", p.Dev)
