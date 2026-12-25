@@ -98,6 +98,7 @@ func updApply(ctx context.Context, env *core.Env, tag string, restart bool, out 
 		endUpdateFailed()
 		return err
 	}
+	savePendingNotes(ctx, env, tag) // описание релиза для уведомления после перезапуска
 	if !restart {
 		endUpdateFailed() // перезапуска не будет — блокировка не нужна
 		say("перезапуск не запрошен: новая версия заработает после перезапуска демона (/opt/etc/init.d/S99rtk restart)")

@@ -48,6 +48,10 @@ func (b *Bot) async(ctx context.Context, chat, msg int64, wait string,
 }
 
 func (b *Bot) onButton(ctx context.Context, chat, msg int64, data string) {
+	if data == updateOKData { // «✅ ОК» под уведомлением об обновлении: до adoptPanel, чтобы не трогать окно
+		b.updateOK(ctx, chat, msg)
+		return
+	}
 	kind, rest, _ := strings.Cut(data, ":")
 	if kind == "nm" {
 		if msg > 0 && msg == b.panelOf(chat) && !b.isDetached(chat, msg) { // «🏠 Меню» в окне — то же окно

@@ -7,6 +7,12 @@ cd "$(dirname "$0")/.."
 VERSION=${VERSION:-$(git describe --tags --always 2>/dev/null || echo dev)}
 OUT=${OUT:-artifacts}
 TAGS=${TAGS:-}
+# Короткий список изменений для уведомления об обновлении (dev-сборки и запасной вариант):
+# последние 5 тем коммитов через «|», в base64 (без пробелов и кавычек). NOTES=... переопределяет.
+if [ -z "${NOTES+x}" ]; then
+  NOTES=$(git log -5 --pretty=%s 2>/dev/null | tr '|' '/' | paste -sd '|' -)
+fi
+NOTES_B64=$(printf '%s' "$NOTES" | base64 | tr -d '\n')
 
 # entware-arch        GOARCH  доп. env
 TARGETS="
@@ -25,7 +31,7 @@ echo "$TARGETS" | while read -r earch goarch extra; do
   echo ">> $earch: GOARCH=$goarch $extra tags='$TAGS'"
   env CGO_ENABLED=0 GOOS=linux GOARCH="$goarch" $extra \
     go build -trimpath -tags "$TAGS" \
-      -ldflags "-s -w -buildid= -X main.version=$VERSION" \
+      -ldflags "-s -w -buildid= -X main.version=$VERSION -X main.changeNotes=$NOTES_B64" \
       -o "$OUT/$earch/rtk" ./cmd/rtk
   printf '   %s: %s байт, gzip -9: %s байт\n' "$OUT/$earch/rtk" \
     "$(stat -c%s "$OUT/$earch/rtk")" "$(gzip -9c "$OUT/$earch/rtk" | wc -c)"

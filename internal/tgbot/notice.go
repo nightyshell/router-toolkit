@@ -185,10 +185,16 @@ func (b *Bot) renderView(ctx context.Context, chat, msg int64, route string, v v
 			}
 		}
 	}
-	notes := st.notesSorted()
+	all := st.notesSorted()
 	cur := st.route
 	b.mu.Unlock()
-	v.rows = badgeRows(v.rows, len(notes), b.bannerOn(), cur)
+	v.rows = badgeRows(v.rows, len(all), b.bannerOn(), cur)
+	var notes []notice
+	for _, n := range all { // уведомление об обновлении — отдельное сообщение, в баннере не дублируется
+		if n.key != updateNoticeKey {
+			notes = append(notes, n)
+		}
+	}
 	if !b.bannerOn() {
 		notes = nil // баннер выключен: экран не меняет высоту, о новом — счётчик на кнопке
 	}

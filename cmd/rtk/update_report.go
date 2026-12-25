@@ -4,23 +4,14 @@ package main
 
 // Итог самообновления после перезапуска демона (v0.1.21).
 // Если осталась свежая блокировка <runDir>/rtk-updating (/tmp/rtk-run, tmpfs), новый демон, подключившись к Telegram,
-// правит сообщение о ходе обновления (или шлёт новое) и снимает блокировку.
+// снимает блокировку; об итоге сообщает единое уведомление startupUpdate (binary_notice.go).
 
 import (
-	"context"
 	"log"
 	"strings"
-	"sync/atomic"
-	"time"
-
-	"github.com/nightyshell/router-toolkit/internal/core"
-	"github.com/nightyshell/router-toolkit/internal/safe"
-	"github.com/nightyshell/router-toolkit/internal/selfupdate"
-	"github.com/nightyshell/router-toolkit/internal/tgbot"
 )
 
 // updateProgress запоминает сообщение о ходе обновления в файле блокировки.
-var updReported atomic.Bool
 
 func updateProgress(chat, msg int64) {
 	l, ok, _ := readUpdateLock()
@@ -48,44 +39,4 @@ func updateOutcome(l updateLock, rollback, cur string) string {
 		from = "прежняя версия"
 	}
 	return "✅ <b>rtk обновлён " + from + " → " + cur + "</b>"
-}
-
-// reportUpdateResult вызывается, когда бот подключился к Telegram.
-func reportUpdateResult(env *core.Env, b *tgbot.Bot) {
-	l, ok, stale := readUpdateLock()
-	rollback := selfupdate.TakeResult(updDir())
-	if stale {
-		log.Printf("обновление: брошенная блокировка (старше %v) удалена", updateLockMax)
-	}
-	if !ok && rollback == "" {
-		return
-	}
-	text := updateOutcome(l, rollback, version)
-	menu := [][][2]string{{{"🏠 Меню", "nm:"}}}
-	safe.Go("update_report", func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
-		defer cancel()
-		sent := false
-		if ok && l.Chat != 0 && l.Msg > 0 {
-			// правка сообщения о ходе обновления; если не вышло — новое сообщение
-			sent = b.EditOrSend(ctx, l.Chat, l.Msg, text, menu)
-		}
-		for attempt := 0; !sent && attempt < 6; attempt++ {
-			if err := b.NotifyMenu(ctx, text); err == nil {
-				sent = true
-				break
-			}
-			select {
-			case <-ctx.Done():
-				attempt = 6
-			case <-time.After(15 * time.Second):
-			}
-		}
-		if sent {
-			log.Printf("обновление: итог сообщён: %s", strings.ReplaceAll(text, "\n", " "))
-		} else {
-			log.Printf("обновление: итог не удалось отправить в Telegram")
-		}
-		clearUpdateLock()
-	})
 }

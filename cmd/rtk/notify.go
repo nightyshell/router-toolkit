@@ -68,9 +68,6 @@ func startMonitor(ctx context.Context, env *core.Env, b *tgbot.Bot) {
 		ReleaseFile: env.Cfg.Str("state.release_file", "/opt/etc/rtk/last-release"),
 		Version:     version,
 	})
-	if _, ok, stale := readUpdateLock(); ok || stale {
-		updReported.Store(true) // итог самообновления сообщит reportUpdateResult (после подключения к Telegram)
-	}
 	interval := env.Cfg.Dur("notify.interval", 60*time.Second)
 	go func() {
 		defer safe.Recover("rtk/notify")
@@ -82,8 +79,8 @@ func startMonitor(ctx context.Context, env *core.Env, b *tgbot.Bot) {
 		}
 		log.Printf("notify: монитор запущен, период %v", interval)
 		m.RunEvents(ctx, interval, func(ctx context.Context, e monitor.Event) error {
-			if e.Kind == monitor.KindUpdated && updReported.Load() {
-				return nil // об этом обновлении уже сообщил reportUpdateResult
+			if e.Kind == monitor.KindUpdated {
+				return nil // об обновлении сообщает единое уведомление startupUpdate (по отпечатку бинарника)
 			}
 			if e.Kind == monitor.KindNew && e.MAC != "" {
 				return b.NotifyClient(ctx, e.Text, e.MAC)
