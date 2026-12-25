@@ -13,6 +13,7 @@ type USBState struct {
 	Busy       bool            // rtk сам сейчас меняет разделы (форматирование, отключение)
 	IOErr      string          // последняя новая строка журнала ядра об ошибке USB-диска
 	IOErrN     int
+	Notes      []string // происшествия по постоянному снимку USB (извлечён, отформатирован вне rtk, …)
 }
 
 // IOErrCooldown — не чаще одного уведомления об ошибках ввода-вывода за это время.
@@ -46,14 +47,18 @@ func (m *Monitor) checkUSB() []Event {
 		sort.Strings(r)
 		return r
 	}
+	noted := len(st.Notes) > 0
+	for _, n := range st.Notes {
+		add(n)
+	}
 	// пропали
 	for _, l := range labels(w.mounts) {
 		if _, ok := st.Mounts[l]; ok {
 			continue
 		}
 		delete(w.mounts, l)
-		if st.Busy {
-			continue // rtk сам отключил/форматирует
+		if st.Busy || noted {
+			continue // rtk сам отключил/форматирует, либо о происшествии уже сказано по снимку
 		}
 		w.gone[l] = true
 		t := "⚠️ <b>USB-накопитель отключился</b>: раздел «" + esc(l) + "» пропал."
@@ -71,7 +76,7 @@ func (m *Monitor) checkUSB() []Event {
 		case ro && (!had || !prev) && !st.Busy:
 			add("⚠️ <b>Раздел USB «" + esc(l) + "» перешёл в режим «только чтение»</b> — возможна ошибка файловой системы или износ флешки.")
 			w.gone[l] = true
-		case !ro && w.gone[l]:
+		case !ro && w.gone[l] && !noted:
 			delete(w.gone, l)
 			add("✅ USB-раздел «" + esc(l) + "» снова доступен.")
 		}
@@ -86,7 +91,7 @@ func (m *Monitor) checkUSB() []Event {
 		}
 	}
 	w.broken = cur
-	if len(newly) > 0 && !st.Busy {
+	if len(newly) > 0 && !st.Busy && !noted {
 		add("⚠️ <b>Файлы приложений на USB пропали</b>: " + esc(strings.Join(newly, ", ")) +
 			".\nФлешка отключена, отформатирована или повреждена. В «Каталоге утилит» можно очистить хвосты или установить заново.")
 	}

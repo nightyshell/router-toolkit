@@ -118,3 +118,25 @@ func TestUSBNoUSBNoNoise(t *testing.T) {
 		}
 	}
 }
+
+func TestUSBNotesReplaceOldVanishAlert(t *testing.T) {
+	now := time.Now()
+	st := USBState{Mounts: map[string]bool{"APPS": false}}
+	m := usbMon(&st, &now)
+	m.Tick(context.Background())
+	st = USBState{Mounts: map[string]bool{}, BrokenApps: []string{"z2k"}, Notes: []string{"⚠️ <b>USB-накопитель извлечён</b>: Stick"}}
+	j := texts(m.Tick(context.Background()))
+	if !strings.Contains(j, "извлечён") || strings.Contains(j, "отключился") || strings.Contains(j, "Файлы приложений") {
+		t.Fatal("дубль уведомлений:", j)
+	}
+	st = USBState{Mounts: map[string]bool{"APPS": false}, Notes: []string{"✅ <b>Прежний USB-накопитель снова подключён</b>"}}
+	j = texts(m.Tick(context.Background()))
+	if !strings.Contains(j, "снова подключён") || strings.Contains(j, "снова доступен") {
+		t.Fatal(j)
+	}
+	// «только чтение» и ошибки ядра работают как раньше
+	st = USBState{Mounts: map[string]bool{"APPS": true}}
+	if j := texts(m.Tick(context.Background())); !strings.Contains(j, "только чтение") {
+		t.Fatal(j)
+	}
+}

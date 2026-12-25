@@ -102,7 +102,10 @@ func TestWtchdgComm(t *testing.T) {
 	if !waitFor(2*time.Second, func() bool { return procComm(e.wd.Process.Pid) == wdName }) {
 		t.Fatalf("comm = %q", procComm(e.wd.Process.Pid))
 	}
-	if !waitFor(2*time.Second, func() bool { p, _ := readPidFile(filepath.Join(e.run, "rtk-watchdog.pid")); return p == e.wd.Process.Pid }) {
+	if !waitFor(2*time.Second, func() bool {
+		p, _ := readPidFile(filepath.Join(e.run, "rtk-watchdog.pid"))
+		return p == e.wd.Process.Pid
+	}) {
 		t.Fatal("pid-файл сторожа")
 	}
 }

@@ -22,7 +22,7 @@ func TestKmsgUSBErrLine(t *testing.T) {
 		"EXT4-fs error (device sda1): ext4_find_entry":        true,
 		"FAT-fs (sdb1): Filesystem has been set read-only":    true,
 		"sd 0:0:0:0: [sda] Attached SCSI removable disk":      false,
-		"eth0: link error":                                    false,
+		"eth0: link error": false,
 	} {
 		if KmsgUSBErrLine(s) != want {
 			t.Errorf("%q", s)
