@@ -169,7 +169,7 @@ func TestInstallZ2KAutoPanel(t *testing.T) {
 		if !strings.Contains(out.String(), "⚠️ z2k установлен, но веб-панель не установлена") {
 			t.Fatal(out.String())
 		}
-		if (free > Z2KPanelMinFree) != strings.Contains(j, "install.sh") {
+		if (free > Z2KPanelMinFree) != strings.Contains(j, "webpanel_refresh_source") {
 			t.Fatal(free, j)
 		}
 	}

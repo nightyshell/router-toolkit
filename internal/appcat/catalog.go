@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -672,8 +673,14 @@ func Install(ctx context.Context, root string, a App, usbMount, repoArch string,
 			EnsureExec(ctx, usbMount, out)
 		}
 		step(ctx, out, "скрипт установки %s", a.InstallScript)
-		if err := RunOp(ctx, 8*time.Minute, out, "/bin/sh", "-c", "curl -fsSL "+shellQuote(a.InstallScript)+" | sh"); err != nil {
-			return fmt.Errorf("скрипт установки %s: %w", a.ID, err)
+		if err := runInstallScript(ctx, root, a, out); err != nil {
+			// z2k мог установиться и запуститься, а упасть уже после (например, на интерактивном меню).
+			// Тогда установку не бросаем: дальше перенос на USB, хук и манифест.
+			if a.ID == "z2k" && z2kInstalledAt(root) {
+				fmt.Fprintf(out, "⚠️ скрипт установки z2k завершился с ошибкой (%v), но z2k установлен — продолжаю\n", err)
+			} else {
+				return fmt.Errorf("скрипт установки %s: %w", a.ID, err)
+			}
 		}
 	case a.Pkg != "":
 		if usbMount != "" && len(a.PreLink) > 0 {
@@ -704,7 +711,14 @@ func Install(ctx context.Context, root string, a App, usbMount, repoArch string,
 
 	if usbMount != "" {
 		step(ctx, out, "проверка размещения на USB")
+		stopped := false
+		if a.ID == "z2k" && NeedsMove(root, a.Paths) {
+			stopped = z2kServices(ctx, root, "stop", out)
+		}
 		moved, err := RelocateToUSB(root, usbMount, a.ID, a.Paths)
+		if stopped {
+			z2kServices(ctx, root, "start", out)
+		}
 		if err != nil {
 			return err
 		}
@@ -975,5 +989,89 @@ func CleanBroken(ctx context.Context, root string, a App, out io.Writer) error {
 		removeManifestItems(ctx, root, a, m, true, out)
 	}
 	_ = os.Remove(manifestPath(root, a.ID))
+	return nil
+}
+
+// runInstallScript запускает скрипт установки приложения.
+// z2k: скачать в /tmp и запустить «sh z2k.sh install» со stdin из /dev/null. Без аргументов z2k.sh после
+// установки (или сразу, если z2k уже стоит) открывает интерактивное меню, которое читает /dev/tty и падает
+// без терминала. Команда install при не-TTY после установки выходит без меню.
+func runInstallScript(ctx context.Context, root string, a App, out io.Writer) error {
+	if a.ID != "z2k" {
+		return RunOp(ctx, 8*time.Minute, out, "/bin/sh", "-c", "curl -fsSL "+shellQuote(a.InstallScript)+" | sh")
+	}
+	f := filepath.Join(os.TempDir(), "z2k-install.sh")
+	cmd := "rm -f " + shellQuote(f) + " && curl -fsSL " + shellQuote(a.InstallScript) + " -o " + shellQuote(f) +
+		" && " + z2kShell(root) + " " + shellQuote(f) + " install </dev/null; rc=$?; rm -f " + shellQuote(f) + "; exit $rc"
+	return RunOp(ctx, 8*time.Minute, out, z2kShell(root), "-c", cmd)
+}
+
+// z2kInstalledAt — z2k установлен (как проверяет сам z2k: есть исполняемый nfqws2).
+func z2kInstalledAt(root string) bool {
+	st, err := os.Stat(filepath.Join(root, "opt/zapret2/nfq2/nfqws2"))
+	return err == nil && !st.IsDir()
+}
+
+// needsMove — хотя бы один путь существует и ещё не симлинк.
+// NeedsMove — хотя бы один путь приложения лежит во встроенной памяти (не симлинк).
+func NeedsMove(root string, rels []string) bool {
+	for _, rel := range rels {
+		if st, err := os.Lstat(filepath.Join(root, strings.TrimPrefix(rel, "/"))); err == nil && st.Mode()&os.ModeSymlink == 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// z2kServices — stop/start служб z2k (обратный порядок при запуске). true — что-то запускали.
+func z2kServices(ctx context.Context, root, action string, out io.Writer) bool {
+	var scripts []string
+	for _, name := range []string{"zapret2", "z2k"} {
+		m, _ := filepath.Glob(filepath.Join(root, "opt/etc/init.d", "S*"+name+"*"))
+		scripts = append(scripts, m...)
+	}
+	seen := map[string]bool{}
+	var list []string
+	for _, s := range scripts {
+		if !seen[s] {
+			seen[s] = true
+			list = append(list, s)
+		}
+	}
+	sort.Strings(list)
+	if action == "start" {
+		for i, j := 0, len(list)-1; i < j; i, j = i+1, j-1 {
+			list[i], list[j] = list[j], list[i]
+		}
+	}
+	for _, s := range list {
+		fmt.Fprintf(out, "▶ %s %s\n", action, filepath.Base(s))
+		_ = RunOp(ctx, 30*time.Second, out, s, action)
+	}
+	return len(list) > 0
+}
+
+// MoveToUSB переносит уже установленное приложение на USB (со службами, остановленными на время переноса).
+func MoveToUSB(ctx context.Context, root string, a App, usbMount string, out io.Writer) error {
+	before := takeSnap(root, a)
+	defer recordManifest(root, a, before, usbMount, false)
+	stopped := false
+	if a.ID == "z2k" && NeedsMove(root, a.Paths) {
+		stopped = z2kServices(ctx, root, "stop", out)
+	}
+	moved, err := RelocateToUSB(root, usbMount, a.ID, a.Paths)
+	if stopped {
+		z2kServices(ctx, root, "start", out)
+	}
+	if err != nil {
+		return err
+	}
+	if moved > 0 || linked(root, a.Paths) {
+		EnsureExec(ctx, usbMount, out)
+		if err := InstallMountHook(root, usbMount, a.InitNames); err != nil {
+			fmt.Fprintf(out, "⚠️ хук ожидания USB не записан: %v\n", err)
+		}
+	}
+	fmt.Fprintf(out, "▶ перенесено на USB (%s): %d объектов, оставлены симлинки\n", usbMount, moved)
 	return nil
 }

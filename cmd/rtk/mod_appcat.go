@@ -154,6 +154,9 @@ func cmdAppCatalog(ctx context.Context, env *core.Env, a []string) error {
 			core.Choice{ID: "uninstall", Label: "🗑 Удалить", Danger: true, Half: true},
 		)
 	}
+	if cur.Installed && usbMount != "" && appcat.NeedsMove("/", app.Paths) {
+		acts = append(acts, core.Choice{ID: "tousb", Label: "📦 Перенести на USB"})
+	}
 	if app.ID == "z2k" && cur.Installed {
 		info.WriteString(z2kStatus("/"))
 		acts = append(z2kActs("/"), acts...)
@@ -205,6 +208,12 @@ func cmdAppCatalog(ctx context.Context, env *core.Env, a []string) error {
 		title = "⬇️ Установка " + app.Name
 	case "update":
 		title = "🔄 Обновление " + app.Name
+	case "tousb":
+		ok, err := env.UI.Confirm(ctx, "Перенести "+app.Name+" на USB ("+usbMount+")? Службы будут остановлены на время переноса.", app.ID)
+		if err != nil || !ok {
+			return core.ErrCancelled
+		}
+		title = "📦 Перенос " + app.Name + " на USB"
 	case "uninstall":
 		ok, err := env.UI.Confirm(ctx, "Остановить и удалить "+app.Name+"?", app.ID)
 		if err != nil || !ok {
@@ -227,6 +236,9 @@ func cmdAppCatalog(ctx context.Context, env *core.Env, a []string) error {
 	case "update":
 		rlog.PersistEvent("apps update: %s", app.ID)
 		err = appcat.Update(pctx, "/", app, targetUSB, repoArch, env.Out)
+	case "tousb":
+		rlog.PersistEvent("apps move to usb: %s (usb=%q)", app.ID, usbMount)
+		err = appcat.MoveToUSB(pctx, "/", app, usbMount, env.Out)
 	case "uninstall":
 		rlog.PersistEvent("apps uninstall: %s", app.ID)
 		err = appcat.Uninstall(pctx, "/", app, usbMount, env.Out)
