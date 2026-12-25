@@ -634,6 +634,8 @@ func PreLinkToUSB(root, usbMount, appID string, rels []string) (int, error) {
 
 // Install устанавливает приложение a; если usbMount != "" — переносит файлы на USB и ставит хук загрузки.
 func Install(ctx context.Context, root string, a App, usbMount, repoArch string, out io.Writer) error {
+	before := takeSnap(root, a)
+	defer recordManifest(root, a, before, usbMount, false)
 	if c := ConflictInstalled(root, a); c != "" {
 		return fmt.Errorf("%s конфликтует с установленным %s — вместе ставить нельзя, сначала удалите %s", a.Name, c, c)
 	}
@@ -729,6 +731,10 @@ func Install(ctx context.Context, root string, a App, usbMount, repoArch string,
 
 // Update обновляет установленное приложение.
 func Update(ctx context.Context, root string, a App, usbMount, repoArch string, out io.Writer) error {
+	if a.InstallScript == "" {
+		before := takeSnap(root, a)
+		defer recordManifest(root, a, before, usbMount, false)
+	}
 	if a.InstallScript != "" {
 		return Install(ctx, root, a, usbMount, repoArch, out)
 	}
@@ -784,6 +790,10 @@ func Uninstall(ctx context.Context, root string, a App, usbMount string, out io.
 	if usbMount != "" {
 		_ = os.RemoveAll(filepath.Join(usbMount, "rtk-apps", a.ID))
 	}
+	if m, ok := LoadManifest(root, a.ID); ok {
+		removeManifestItems(ctx, root, a, m, false, out)
+	}
+	_ = os.Remove(manifestPath(root, a.ID))
 	return nil
 }
 
@@ -939,10 +949,13 @@ func orphanInits(root string, a App) []string {
 // (остановив службы) и запись opkg. Работает, только если приложение действительно сломано (BrokenUSB):
 // у здорового приложения ничего не трогает.
 func CleanBroken(ctx context.Context, root string, a App, out io.Writer) error {
-	if !BrokenUSB(root, a) {
+	if Installed(root, a) || !HasLeftovers(root, a) {
 		return fmt.Errorf("%s не выглядит сломанным — чистить нечего", a.Name)
 	}
 	for _, s := range orphanInits(root, a) {
+		if protectedInit(filepath.Base(s)) {
+			continue
+		}
 		step(ctx, out, "остановка и удаление %s", filepath.Base(s))
 		_ = RunOp(ctx, 30*time.Second, out, s, "stop")
 		os.Remove(s)
@@ -952,11 +965,15 @@ func CleanBroken(ctx context.Context, root string, a App, out io.Writer) error {
 	if a.Pkg != "" {
 		st, _ := os.ReadFile(filepath.Join(root, "opt/lib/opkg/status"))
 		for _, p := range append([]string{a.Pkg}, a.AltPkgs...) {
-			if strings.Contains(string(st), "Package: "+p+"\n") {
+			if !protectedPkgs[p] && strings.Contains(string(st), "Package: "+p+"\n") {
 				step(ctx, out, "opkg remove %s", p)
 				_ = RunOp(ctx, 2*time.Minute, out, "opkg", "remove", "--force-depends", p)
 			}
 		}
 	}
+	if m, ok := LoadManifest(root, a.ID); ok {
+		removeManifestItems(ctx, root, a, m, true, out)
+	}
+	_ = os.Remove(manifestPath(root, a.ID))
 	return nil
 }

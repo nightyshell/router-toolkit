@@ -250,7 +250,14 @@ var Z2KFreeOpt = func(root string) uint64 {
 }
 
 // Z2KPanelInstall ставит веб-панель z2k (как меню z2k → [P] → 1).
-func Z2KPanelInstall(ctx context.Context, root string, out io.Writer) error {
+func Z2KPanelInstall(ctx context.Context, root string, out io.Writer) (err error) {
+	z, _ := Find("z2k")
+	before := takeSnap(root, z)
+	defer func() {
+		if err == nil {
+			recordManifest(root, z, before, "", true)
+		}
+	}()
 	if err := z2kNeed(filepath.Join(root, z2kDir), "lib/utils.sh", "lib/auto_update.sh", "lib/webpanel.sh", "z2k.sh", ".z2k-installed-tag"); err != nil {
 		return err
 	}
@@ -285,7 +292,12 @@ func Z2KPanelRestart(ctx context.Context, root string, out io.Writer) error {
 }
 
 // Z2KPanelRemove удаляет веб-панель её собственным uninstall.sh; файлы скачиваются заново, если их нет.
-func Z2KPanelRemove(ctx context.Context, root string, out io.Writer) error {
+func Z2KPanelRemove(ctx context.Context, root string, out io.Writer) (err error) {
+	defer func() {
+		if err == nil && !ReadZ2KPanel(root).Installed {
+			forgetPanel(root)
+		}
+	}()
 	un := z2kWorkPanel + "/uninstall.sh"
 	if _, err := os.Stat(un); err != nil {
 		step(ctx, out, "загрузка файлов веб-панели")

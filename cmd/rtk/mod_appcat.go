@@ -48,7 +48,7 @@ func cmdAppCatalog(ctx context.Context, env *core.Env, a []string) error {
 	// файлы были на USB, а его отформатировали/вынули: от приложения остались только ссылки
 	broken := map[string]bool{}
 	for _, app := range appcat.Catalog {
-		if appcat.BrokenUSB(appRoot, app) {
+		if appcat.HasLeftovers(appRoot, app) {
 			broken[app.ID] = true
 			s := sizes[app.ID]
 			s.Installed = false
@@ -65,6 +65,9 @@ func cmdAppCatalog(ctx context.Context, env *core.Env, a []string) error {
 			st := "не установлено"
 			if broken[app.ID] {
 				st = "⚠️ нет файлов на USB"
+				if !appcat.BrokenUSB(appRoot, app) {
+					st = "⚠️ остались хвосты"
+				}
 			} else if s, ok := sizes[app.ID]; ok && s.Installed {
 				st = "установлено · " + storage.Human(s.Size)
 				if s.OnUSB {
@@ -100,6 +103,12 @@ func cmdAppCatalog(ctx context.Context, env *core.Env, a []string) error {
 		app.Name, app.Desc, app.EstDiskMB, app.MinRAMMB, app.RecRAMMB)
 	if cur.Installed {
 		fmt.Fprintf(&info, "Статус: установлено (%s)\n", storage.Human(cur.Size))
+	} else if broken[app.ID] && !appcat.BrokenUSB(appRoot, app) {
+		info.WriteString("Статус: ⚠️ остались хвосты от прежней установки")
+		if sum := appcat.LeftoverSummary(appRoot, app); sum != "" {
+			info.WriteString(" (" + sum + ")")
+		}
+		info.WriteString(".\nИх можно убрать «🧹 Очистить хвосты» или установить приложение заново.\n")
 	} else if broken[app.ID] {
 		info.WriteString(brokenText)
 	} else {
