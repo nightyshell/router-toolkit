@@ -154,7 +154,7 @@ func cmdAppCatalog(ctx context.Context, env *core.Env, a []string) error {
 			core.Choice{ID: "uninstall", Label: "🗑 Удалить", Danger: true, Half: true},
 		)
 	}
-	if cur.Installed && usbMount != "" && appcat.NeedsMove("/", app.Paths) {
+	if cur.Installed && usbMount != "" && appcat.NeedsMove("/", appcat.AppPaths("/", app)) {
 		acts = append(acts, core.Choice{ID: "tousb", Label: "📦 Перенести на USB"})
 	}
 	if app.ID == "z2k" && cur.Installed {
@@ -259,7 +259,7 @@ func appResult(app appcat.App, act string, ok bool, elapsed time.Duration) strin
 		fmt.Fprintf(&b, "❌ Не удалось (%d с).\n", int(elapsed.Seconds()))
 	}
 	if act != "uninstall" {
-		for _, rel := range app.Paths {
+		for _, rel := range appcat.AppPaths("/", app) {
 			p := "/" + rel
 			if t, err := os.Readlink(p); err == nil {
 				fmt.Fprintf(&b, "📍 %s → %s (USB)\n", p, t)

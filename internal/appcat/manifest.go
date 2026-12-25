@@ -17,15 +17,16 @@ var ManifestDir = "opt/var/lib/rtk/manifests"
 
 // Manifest — что появилось при установке приложения (для чистого удаления, даже если файлы на USB пропали).
 type Manifest struct {
-	ID       string   `json:"id"`
-	Inits    []string `json:"inits,omitempty"`   // имена в opt/etc/init.d
-	Repos    []string `json:"repos,omitempty"`   // имена *.conf в opt/etc/opkg
-	Pkgs     []string `json:"pkgs,omitempty"`    // пакеты opkg
-	Links    []string `json:"links,omitempty"`   // симлинки (относительно root)
-	USBDir   string   `json:"usb_dir,omitempty"` // <usb>/rtk-apps/<id>
-	Panel    []string `json:"panel,omitempty"`   // что добавила веб-панель z2k (init/пакеты), чтобы убрать при её удалении
-	PanelPkg []string `json:"panel_pkgs,omitempty"`
-	Updated  int64    `json:"updated"`
+	ID         string   `json:"id"`
+	Inits      []string `json:"inits,omitempty"`   // имена в opt/etc/init.d
+	Repos      []string `json:"repos,omitempty"`   // имена *.conf в opt/etc/opkg
+	Pkgs       []string `json:"pkgs,omitempty"`    // пакеты opkg
+	Links      []string `json:"links,omitempty"`   // симлинки (относительно root)
+	USBDir     string   `json:"usb_dir,omitempty"` // <usb>/rtk-apps/<id>
+	Panel      []string `json:"panel,omitempty"`   // что добавила веб-панель z2k (init/пакеты), чтобы убрать при её удалении
+	PanelPkg   []string `json:"panel_pkgs,omitempty"`
+	ExtraPaths []string `json:"extra_paths,omitempty"` // найденные при установке пути вне Paths каталога
+	Updated    int64    `json:"updated"`
 }
 
 // protectedPkgs — базовые пакеты Entware/rtk: никогда не записываем и не удаляем.
@@ -82,6 +83,7 @@ func saveManifest(root string, m Manifest) error {
 // snap — снимок системы до установки (без внешних процессов).
 type snap struct {
 	inits, repos, pkgs, links map[string]bool
+	entries                   map[string]bool // кандидаты автообнаружения
 }
 
 func listNames(dir string, keep func(string) bool) map[string]bool {
@@ -108,10 +110,11 @@ func opkgPkgs(root string) map[string]bool {
 
 func takeSnap(root string, a App) snap {
 	s := snap{
-		inits: listNames(filepath.Join(root, "opt/etc/init.d"), nil),
-		repos: listNames(filepath.Join(root, "opt/etc/opkg"), func(n string) bool { return strings.HasSuffix(n, ".conf") }),
-		pkgs:  opkgPkgs(root),
-		links: map[string]bool{},
+		inits:   listNames(filepath.Join(root, "opt/etc/init.d"), nil),
+		repos:   listNames(filepath.Join(root, "opt/etc/opkg"), func(n string) bool { return strings.HasSuffix(n, ".conf") }),
+		pkgs:    opkgPkgs(root),
+		links:   map[string]bool{},
+		entries: discoverEntries(root),
 	}
 	for _, l := range appSymlinks(root, a) {
 		s.links[l] = true
@@ -129,7 +132,7 @@ func appSymlinks(root string, a App) []string {
 			r = append(r, p)
 		}
 	}
-	for _, rel := range appLinkPaths(a) {
+	for _, rel := range appLinkPathsRoot(root, a) {
 		add(filepath.Join(root, strings.TrimPrefix(rel, "/")))
 	}
 	for _, d := range []string{"opt", "opt/bin", "opt/sbin", "opt/etc", "opt/usr/bin", "opt/usr/sbin"} {
@@ -187,6 +190,9 @@ func recordManifest(root string, a App, before snap, usb string, panel bool) {
 	m.Repos = merge(m.Repos, repos)
 	m.Pkgs = merge(m.Pkgs, pkgs)
 	m.Links = merge(m.Links, links)
+	if before.entries != nil {
+		m.ExtraPaths = merge(m.ExtraPaths, discoverNew(root, a, before.entries))
+	}
 	if panel {
 		m.Panel = merge(m.Panel, inits)
 		m.PanelPkg = merge(m.PanelPkg, pkgs)

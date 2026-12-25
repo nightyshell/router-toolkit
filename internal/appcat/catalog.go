@@ -59,10 +59,11 @@ var Catalog = []App{
 		RecRAMMB:       256,
 		Heavy:          true,
 		NeedsComponent: "Модули ядра подсистемы Netfilter",
-		Paths:          []string{"opt/zapret2", "opt/etc/zapret2"},
-		PreLink:        []string{"opt/zapret2"},
-		InitNames:      []string{"zapret2", "z2k"},
-		Conflicts:      []string{"nfqws2"}, // z2k запускает свой nfqws2 и правила очереди netfilter
+		Paths: []string{"opt/zapret2", "opt/etc/zapret2", "opt/sbin/z2k-detect", "opt/sbin/z2k-rt-proxy",
+			"opt/sbin/z2k-warpd", "opt/sbin/z2k-usque", "opt/sbin/tg-mtproxy-client"},
+		PreLink:   []string{"opt/zapret2"},
+		InitNames: []string{"zapret2", "z2k"},
+		Conflicts: []string{"nfqws2"}, // z2k запускает свой nfqws2 и правила очереди netfilter
 	},
 	{
 		ID:             "nfqws2",
@@ -286,15 +287,29 @@ func RelocateToUSB(root, usbMount, appID string, relPaths []string) (moved int, 
 		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 			return moved, err
 		}
+		// прежняя копия на USB (если была) — убрать, чтобы не смешивать со старыми файлами
+		if _, err := os.Lstat(dst); err == nil {
+			if err := os.RemoveAll(dst); err != nil {
+				return moved, fmt.Errorf("очистка %s: %w", dst, err)
+			}
+		}
 		if err := copyPath(src, dst); err != nil {
+			_ = os.RemoveAll(dst)
 			return moved, fmt.Errorf("перенос %s → %s: %w", src, dst, err)
 		}
-		if err := os.RemoveAll(src); err != nil {
-			return moved, fmt.Errorf("удаление оригинала %s: %w", src, err)
+		// оригинал убираем переименованием: работающий бинарник нельзя перезаписать, но можно переименовать/удалить
+		bak := src + ".rtk-moving"
+		_ = os.RemoveAll(bak)
+		if err := os.Rename(src, bak); err != nil {
+			_ = os.RemoveAll(dst)
+			return moved, fmt.Errorf("перенос оригинала %s: %w", src, err)
 		}
 		if err := os.Symlink(dst, src); err != nil {
+			_ = os.Rename(bak, src) // откат
+			_ = os.RemoveAll(dst)
 			return moved, fmt.Errorf("симлинк %s → %s: %w", src, dst, err)
 		}
+		_ = os.RemoveAll(bak)
 		moved++
 	}
 	return moved, nil
@@ -709,20 +724,22 @@ func Install(ctx context.Context, root string, a App, usbMount, repoArch string,
 		return errors.New("у приложения не задан способ установки")
 	}
 
+	recordManifest(root, a, before, usbMount, false) // найти доп. пути до переноса на USB
 	if usbMount != "" {
 		step(ctx, out, "проверка размещения на USB")
+		paths := AppPaths(root, a)
 		stopped := false
-		if a.ID == "z2k" && NeedsMove(root, a.Paths) {
-			stopped = z2kServices(ctx, root, "stop", out)
+		if NeedsMove(root, paths) {
+			stopped = appServices(ctx, root, a, "stop", out)
 		}
-		moved, err := RelocateToUSB(root, usbMount, a.ID, a.Paths)
+		moved, err := RelocateToUSB(root, usbMount, a.ID, paths)
 		if stopped {
-			z2kServices(ctx, root, "start", out)
+			appServices(ctx, root, a, "start", out)
 		}
 		if err != nil {
 			return err
 		}
-		if moved > 0 || linked(root, a.Paths) {
+		if moved > 0 || linked(root, paths) {
 			EnsureExec(ctx, usbMount, out)
 			fmt.Fprintf(out, "▶ перенесено на USB (%s): %d объектов, оставлены симлинки\n", usbMount, moved)
 			if err := InstallMountHook(root, usbMount, a.InitNames); err != nil {
@@ -745,8 +762,8 @@ func Install(ctx context.Context, root string, a App, usbMount, repoArch string,
 
 // Update обновляет установленное приложение.
 func Update(ctx context.Context, root string, a App, usbMount, repoArch string, out io.Writer) error {
+	before := takeSnap(root, a)
 	if a.InstallScript == "" {
-		before := takeSnap(root, a)
 		defer recordManifest(root, a, before, usbMount, false)
 	}
 	if a.InstallScript != "" {
@@ -764,8 +781,9 @@ func Update(ctx context.Context, root string, a App, usbMount, repoArch string, 
 		}
 		fmt.Fprintf(out, "▶ opkg upgrade %s\n", p)
 		if err := opkgRAM(ctx, 5*time.Minute, out, "upgrade", p); err == nil {
+			recordManifest(root, a, before, usbMount, false)
 			if usbMount != "" {
-				_, _ = RelocateToUSB(root, usbMount, a.ID, a.Paths)
+				_, _ = RelocateToUSB(root, usbMount, a.ID, AppPaths(root, a))
 			}
 			return nil
 		} else {
@@ -793,10 +811,16 @@ func Uninstall(ctx context.Context, root string, a App, usbMount string, out io.
 			_ = RunOp(ctx, 2*time.Minute, out, "opkg", "remove", p)
 		}
 	}
-	for _, rel := range a.Paths {
+	extra := map[string]bool{}
+	if m, ok := LoadManifest(root, a.ID); ok {
+		for _, e := range m.ExtraPaths {
+			extra[e] = true
+		}
+	}
+	for _, rel := range AppPaths(root, a) {
 		p := filepath.Join(root, strings.TrimPrefix(rel, "/"))
 		if st, err := os.Lstat(p); err == nil {
-			if st.Mode()&os.ModeSymlink != 0 || a.InstallScript != "" {
+			if st.Mode()&os.ModeSymlink != 0 || a.InstallScript != "" || extra[rel] {
 				_ = os.RemoveAll(p)
 			}
 		}
@@ -901,12 +925,16 @@ func appLinkPaths(a App) []string {
 	return append(append([]string{}, a.Paths...), a.PreLink...)
 }
 
+func appLinkPathsRoot(root string, a App) []string {
+	return append(AppPaths(root, a), a.PreLink...)
+}
+
 // BrokenLinks — пути приложения (Paths и PreLink), которые стали ссылками в никуда: файлы были на USB,
 // а раздела больше нет или он пуст.
 func BrokenLinks(root string, a App) []string {
 	var r []string
 	seen := map[string]bool{}
-	for _, rel := range appLinkPaths(a) {
+	for _, rel := range appLinkPathsRoot(root, a) {
 		p := filepath.Join(root, rel)
 		if !seen[p] && dangling(p) {
 			seen[p] = true
@@ -1024,9 +1052,9 @@ func NeedsMove(root string, rels []string) bool {
 }
 
 // z2kServices — stop/start служб z2k (обратный порядок при запуске). true — что-то запускали.
-func z2kServices(ctx context.Context, root, action string, out io.Writer) bool {
+func appServices(ctx context.Context, root string, a App, action string, out io.Writer) bool {
 	var scripts []string
-	for _, name := range []string{"zapret2", "z2k"} {
+	for _, name := range a.InitNames {
 		m, _ := filepath.Glob(filepath.Join(root, "opt/etc/init.d", "S*"+name+"*"))
 		scripts = append(scripts, m...)
 	}
@@ -1055,18 +1083,19 @@ func z2kServices(ctx context.Context, root, action string, out io.Writer) bool {
 func MoveToUSB(ctx context.Context, root string, a App, usbMount string, out io.Writer) error {
 	before := takeSnap(root, a)
 	defer recordManifest(root, a, before, usbMount, false)
+	paths := AppPaths(root, a)
 	stopped := false
-	if a.ID == "z2k" && NeedsMove(root, a.Paths) {
-		stopped = z2kServices(ctx, root, "stop", out)
+	if NeedsMove(root, paths) {
+		stopped = appServices(ctx, root, a, "stop", out)
 	}
-	moved, err := RelocateToUSB(root, usbMount, a.ID, a.Paths)
+	moved, err := RelocateToUSB(root, usbMount, a.ID, paths)
 	if stopped {
-		z2kServices(ctx, root, "start", out)
+		appServices(ctx, root, a, "start", out)
 	}
 	if err != nil {
 		return err
 	}
-	if moved > 0 || linked(root, a.Paths) {
+	if moved > 0 || linked(root, paths) {
 		EnsureExec(ctx, usbMount, out)
 		if err := InstallMountHook(root, usbMount, a.InitNames); err != nil {
 			fmt.Fprintf(out, "⚠️ хук ожидания USB не записан: %v\n", err)
