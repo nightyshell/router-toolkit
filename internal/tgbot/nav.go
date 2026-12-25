@@ -478,12 +478,13 @@ func dropRows(rows [][]button, data string) [][]button {
 
 func (b *Bot) pageRows(st *chatState) [][]button {
 	var nav []button
-	if st.page > 0 {
-		nav = append(nav, button{"◀", "pg:" + strconv.Itoa(st.page-1)})
+	last := len(st.pages) - 1
+	if st.page > 0 { // как и ◀, кнопки перехода в начало/конец скрыты на краю
+		nav = append(nav, button{"⏮", "pg:0"}, button{"◀", "pg:" + strconv.Itoa(st.page-1)})
 	}
 	nav = append(nav, button{fmt.Sprintf("%d/%d", st.page+1, len(st.pages)), "noop:"})
-	if st.page < len(st.pages)-1 {
-		nav = append(nav, button{"▶", "pg:" + strconv.Itoa(st.page+1)})
+	if st.page < last {
+		nav = append(nav, button{"▶", "pg:" + strconv.Itoa(st.page+1)}, button{"⏭", "pg:" + strconv.Itoa(last)})
 	}
 	rows := [][]button{nav}
 	rows = append(rows, st.extra...)
@@ -499,6 +500,7 @@ func (b *Bot) pageRows(st *chatState) [][]button {
 type resOpt struct {
 	HTML  bool
 	Extra [][]button // доп. кнопки (сырой ответ, «все», подробности)
+	First bool       // открыть с первой страницы (справка); иначе длинный вывод открывается с последней
 }
 
 func (b *Bot) showResult(ctx context.Context, chat, msg int64, text, back string) {
@@ -527,9 +529,13 @@ func (b *Bot) showResultO(ctx context.Context, chat, msg int64, text, back strin
 		return
 	}
 	b.mu.Lock()
-	st.pages, st.page, st.pageBack, st.html, st.extra = pages, 0, back, o.HTML, o.Extra
+	start := len(pages) - 1 // итог/лог: сразу последняя страница, где итог установки
+	if o.First {
+		start = 0
+	}
+	st.pages, st.page, st.pageBack, st.html, st.extra = pages, start, back, o.HTML, o.Extra
 	b.mu.Unlock()
-	b.showMode(ctx, chat, msg, pages[0], b.pageRows(st), o.HTML)
+	b.showMode(ctx, chat, msg, pages[start], b.pageRows(st), o.HTML)
 }
 
 func (b *Bot) showPage(ctx context.Context, chat, msg int64, n int) {

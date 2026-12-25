@@ -373,8 +373,8 @@ func TestLongResultPaginated(t *testing.T) {
 			hasNext = true
 		}
 	}
-	if hasPrev || !hasNext {
-		t.Fatalf("на первой странице ожидалась только ▶: prev=%v next=%v", hasPrev, hasNext)
+	if !hasPrev || hasNext {
+		t.Fatalf("длинный вывод открывается на последней странице, ожидалась только ◀: prev=%v next=%v", hasPrev, hasNext)
 	}
 	if textx.Runes(c.Form["text"]) > 4096 || !utf8.ValidString(c.Form["text"]) {
 		t.Fatal("страница вне лимита")
@@ -384,9 +384,6 @@ func TestLongResultPaginated(t *testing.T) {
 	}
 	b.dispatch(ctx, cb(10, 101, "pg:1"))
 	c, _ = m.last("editMessageText")
-	if !strings.Contains(c.Form["text"], "строка 0") && !strings.Contains(c.Form["reply_markup"], "2/") {
-		t.Fatalf("вторая страница не показана: %s", c.Form["reply_markup"])
-	}
 	if !strings.Contains(c.Form["reply_markup"], "2/") {
 		t.Fatalf("нет счётчика страниц: %s", c.Form["reply_markup"])
 	}
