@@ -58,6 +58,7 @@ func hasArg(a []string, names ...string) bool {
 func runFeature(ctx context.Context, env *core.Env, f keenetic.Feature, a []string) error {
 	switch f.Custom {
 	case "events":
+		env.SetLog()
 		lines, _, tried := keenetic.New().LogLines(ctx, 400)
 		if len(lines) == 0 {
 			for _, t := range tried {
@@ -78,6 +79,7 @@ func runFeature(ctx context.Context, env *core.Env, f keenetic.Feature, a []stri
 	case "fwcheck":
 		return cmdFWCheck(ctx, env)
 	case "log":
+		env.SetLog()
 		n := 50
 		if len(a) > 0 {
 			fmt.Sscan(a[0], &n)

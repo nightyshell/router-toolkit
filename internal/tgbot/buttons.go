@@ -308,7 +308,7 @@ func (b *Bot) runCommand(ctx context.Context, chat, msg int64, name string, args
 		if env.Flags.OwnScreen {
 			return // команда сама ведёт своё сообщение
 		}
-		o := resOpt{HTML: env.Flags.HTML}
+		o := resOpt{HTML: env.Flags.HTML, End: env.Flags.Log}
 		var row []button
 		flush := func() {
 			if len(row) > 0 {

@@ -38,6 +38,7 @@ func (pkgMod) Commands() []core.Command {
 			if len(a) == 0 {
 				return errors.New("укажите профиль")
 			}
+			env.SetLog() // журнал установки набора
 			for _, p := range pkg.Profiles {
 				if p.ID == a[0] {
 					if err := pkg.Update(ctx, env.Out); err != nil {
@@ -49,6 +50,7 @@ func (pkgMod) Commands() []core.Command {
 			return fmt.Errorf("нет профиля %q", a[0])
 		}},
 		{Name: "ensure", Help: "ensure <программа...>: поставить пакеты, дающие недостающие программы (parted, mkfs.ext4, tune2fs, ssh …); --dry — только показать", Run: func(ctx context.Context, env *core.Env, a []string) error {
+			env.SetLog()
 			dry := false
 			var bins []string
 			for _, x := range a {
@@ -72,9 +74,11 @@ func (pkgMod) Commands() []core.Command {
 			return deps.Ensure(ctx, env.Out, needs...)
 		}},
 		{Name: "install", Label: "Установить пакет", Help: "install <пакеты>", TG: true, Admin: true, Run: func(ctx context.Context, env *core.Env, a []string) error {
+			env.SetLog()
 			return pkg.Install(ctx, env.Out, a...)
 		}},
 		{Name: "remove", Label: "Удалить пакет", Help: "remove <пакеты>", TG: true, Admin: true, Run: func(ctx context.Context, env *core.Env, a []string) error {
+			env.SetLog()
 			return pkg.Remove(ctx, env.Out, a...)
 		}},
 		{Name: "upgradable", Label: "Что можно обновить", Help: "что можно обновить", TG: true, Menu: menu.Apps, Run: func(ctx context.Context, env *core.Env, a []string) error {
@@ -99,6 +103,7 @@ func (pkgMod) Commands() []core.Command {
 			return nil
 		}},
 		{Name: "update", Label: "Обновить списки пакетов", Help: "обновить списки пакетов", TG: true, Run: func(ctx context.Context, env *core.Env, a []string) error {
+			env.SetLog()
 			if err := pkg.Update(ctx, env.Out); err != nil {
 				return err
 			}
@@ -108,6 +113,7 @@ func (pkgMod) Commands() []core.Command {
 		{Name: "upgrade", Label: "Обновить все пакеты", Help: "обновить все пакеты", TG: true, Menu: menu.Apps, Admin: true,
 			Warn: "Будут скачаны и обновлены все пакеты Entware. Это может занять несколько минут; обновление может перезапустить службы.",
 			Run: func(ctx context.Context, env *core.Env, a []string) error {
+				env.SetLog()
 				if err := pkg.UpgradeAll(ctx, env.Out); err != nil {
 					return err
 				}

@@ -199,8 +199,13 @@ func registerFake() {
 			fmt.Fprint(env.Out, "<b>Карточка</b> &lt;ok&gt;")
 			return nil
 		}},
-		c("log", "Системный журнал", "🩺 Диагностика", out(bigText(300)), false),
+		c("log", "Системный журнал", "🩺 Диагностика", func(_ context.Context, env *core.Env, _ []string) error {
+			env.SetLog()
+			fmt.Fprint(env.Out, bigText(300))
+			return nil
+		}, false),
 		c("components", "Компоненты и обновления", "📦 Приложения", out(bigText(120)), false),
+		c("processes", "Процессы роутера", "🩺 Диагностика", out(bigText(200)), false),
 		c("clients", "Устройства в сети", "🩺 Диагностика", out(bigText(80)), false),
 		c("ifaces", "Интерфейсы", "🩺 Диагностика", out("ifaces"), false),
 		c("wifi", "Wi-Fi клиенты", "🩺 Диагностика", out("wifi"), false),
@@ -374,7 +379,7 @@ func TestLongResultPaginated(t *testing.T) {
 		}
 	}
 	if !hasPrev || hasNext {
-		t.Fatalf("длинный вывод открывается на последней странице, ожидалась только ◀: prev=%v next=%v", hasPrev, hasNext)
+		t.Fatalf("журнал открывается на последней странице, ожидалась только ◀: prev=%v next=%v", hasPrev, hasNext)
 	}
 	if textx.Runes(c.Form["text"]) > 4096 || !utf8.ValidString(c.Form["text"]) {
 		t.Fatal("страница вне лимита")
@@ -382,9 +387,9 @@ func TestLongResultPaginated(t *testing.T) {
 	if m.count("sendMessage") != 0 {
 		t.Fatal("результат не должен быть новым сообщением при нажатии кнопки")
 	}
-	b.dispatch(ctx, cb(10, 101, "pg:1"))
+	b.dispatch(ctx, cb(10, 101, "pg:0")) // ⏮
 	c, _ = m.last("editMessageText")
-	if !strings.Contains(c.Form["reply_markup"], "2/") {
+	if !strings.Contains(c.Form["reply_markup"], `"1/`) {
 		t.Fatalf("нет счётчика страниц: %s", c.Form["reply_markup"])
 	}
 }

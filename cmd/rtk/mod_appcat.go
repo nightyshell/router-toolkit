@@ -170,6 +170,7 @@ func cmdAppCatalog(ctx context.Context, env *core.Env, a []string) error {
 		return err
 	}
 	if act == "clean" {
+		env.SetLog()
 		release, err := appcat.Begin("очистка " + app.Name)
 		if err != nil {
 			return err
@@ -223,6 +224,7 @@ func cmdAppCatalog(ctx context.Context, env *core.Env, a []string) error {
 	default:
 		return nil
 	}
+	env.SetLog() // журнал установки/обновления/удаления/переноса — открывать с конца
 	release, err := appcat.Begin(title)
 	if err != nil {
 		return err
@@ -529,6 +531,7 @@ func z2kAction(ctx context.Context, env *core.Env, act string) error {
 			return core.ErrCancelled
 		}
 	}
+	env.SetLog()
 	release, err := appcat.Begin(title)
 	if err != nil {
 		return err

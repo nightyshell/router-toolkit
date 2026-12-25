@@ -93,6 +93,7 @@ func cmdStorageSpace(ctx context.Context, env *core.Env, _ []string) error {
 
 // cmdStoragePrepare — мастер разметки USB-накопителя по назначению.
 func cmdStoragePrepare(ctx context.Context, env *core.Env, a []string) error {
+	env.SetLog()
 	dry := false
 	var diskArg string
 	for _, x := range a {

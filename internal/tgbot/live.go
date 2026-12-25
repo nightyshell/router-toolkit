@@ -491,7 +491,7 @@ func (b *Bot) onText(ctx context.Context, chat, msgID int64, text string) {
 		return
 	case "help":
 		b.deleteMsg(ctx, chat, msgID)
-		b.showResultO(ctx, chat, b.panelOf(chat), helpText(), "", resOpt{First: true})
+		b.showResult(ctx, chat, b.panelOf(chat), helpText(), "")
 		return
 	}
 	b.deleteMsg(ctx, chat, msgID)

@@ -209,6 +209,7 @@ func cmdStorageEject(ctx context.Context, env *core.Env, a []string) error {
 }
 
 func cmdStorageFormat(ctx context.Context, env *core.Env, a []string) error {
+	env.SetLog()
 	if len(a) < 3 {
 		return errors.New("формат: format sda1 ext4|exfat|swap МЕТКА")
 	}

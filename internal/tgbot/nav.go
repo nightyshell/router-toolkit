@@ -500,7 +500,7 @@ func (b *Bot) pageRows(st *chatState) [][]button {
 type resOpt struct {
 	HTML  bool
 	Extra [][]button // доп. кнопки (сырой ответ, «все», подробности)
-	First bool       // открыть с первой страницы (справка); иначе длинный вывод открывается с последней
+	End   bool       // открыть с последней страницы (журналы: свежие строки внизу); иначе — с первой
 }
 
 func (b *Bot) showResult(ctx context.Context, chat, msg int64, text, back string) {
@@ -529,9 +529,9 @@ func (b *Bot) showResultO(ctx context.Context, chat, msg int64, text, back strin
 		return
 	}
 	b.mu.Lock()
-	start := len(pages) - 1 // итог/лог: сразу последняя страница, где итог установки
-	if o.First {
-		start = 0
+	start := 0 // списки (процессы, клиенты, пакеты…) — с первой страницы
+	if o.End {
+		start = len(pages) - 1 // журнал: сразу последняя страница, где итог
 	}
 	st.pages, st.page, st.pageBack, st.html, st.extra = pages, start, back, o.HTML, o.Extra
 	b.mu.Unlock()
