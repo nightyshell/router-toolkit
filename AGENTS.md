@@ -1,5 +1,7 @@
 # AGENTS.md — для ИИ-агентов и разработчиков
 
+**Начни с [docs/STATUS.md](docs/STATUS.md).**
+
 > **EN summary.** `rtk` is a single static Go binary for routers running Entware (Keenetic and its clones):
 > Telegram bot UI, storage diagnostics, opkg profiles, remote access through tunnels, debug SSH access.
 > Build: `./scripts/build.sh aarch64-k3.10 mipselsf-k3.4`; tests: `go test ./...`. Router: BusyBox + Entware under `/opt`,
@@ -36,7 +38,7 @@
 | `packaging/` | `S99rtk` (init), `50-rtk-netfilter.sh` (хук ndm), `rtk.conf.example` |
 | `scripts/` | `build.sh`, `release.sh`, `build-ipk.sh`, `sums.sh`, `install.sh` |
 | `installer-fork/` | установщики Entware со встроенной установкой rtk |
-| `docs/` | ARCHITECTURE, BOT (журнал изменений бота), DEVELOPMENT, SECURITY, STORAGE, SOURCES |
+| `docs/` | STATUS (текущее состояние), ARCHITECTURE, BOT (журнал изменений бота), DEVELOPMENT, SECURITY, STORAGE, SOURCES |
 
 ## Меню бота
 Главное меню повторяет блоки веб-интерфейса KeeneticOS 5.x (порядок из его меню; названия — `internal/menu`):
@@ -72,10 +74,14 @@
 ```sh
 go test ./...                                          # юнит-тесты (роутер не нужен)
 go vet ./...
-VERSION=v0.1.24-dev ./scripts/build.sh aarch64-k3.10 mipselsf-k3.4   # artifacts/<arch>/rtk
+VERSION=v0.1.25-dev ./scripts/build.sh aarch64-k3.10 mipselsf-k3.4   # artifacts/<arch>/rtk
 TAGS="no_tgbot" ./scripts/build.sh aarch64-k3.10       # проверка сборки без модуля
 ```
 Go ≥ 1.24, `CGO_ENABLED=0`, `-trimpath -ldflags "-s -w"`. Новая внешняя Go-зависимость = рост бинарника на роутере: обсуждать.
+
+## Ветки
+* `dev` — текущая разработка: работать здесь, в конце каждой задачи обновить `docs/STATUS.md` и отправить изменения в `dev` (`git push origin HEAD:dev`).
+* `main` — последняя опубликованная версия. Не отправлять в `main`, не создавать теги и релизы, пока владелец прямо не скажет.
 
 ## Релиз (предрелизы `vX.Y.Z-dev`)
 ```sh
