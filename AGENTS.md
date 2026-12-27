@@ -64,9 +64,11 @@
 удаляет (`liveMenu`, `adoptPanel`), чужие кнопки под ним отвечают новым сообщением; его правят только `Bot.EditDetached` (не чаще раза в 5 с, без копий).
 Нарушение этого давало дубли «🛠 Доступ для отладки открыт» — не использовать `EditMessage`/`show` для фоновых правок.
 
-Самообновление: `internal/selfupdate` (релиз → SHA256SUMS → место → `version` нового бинарника → `rtk.bak` жёсткой ссылкой → атомарная замена →
+Самообновление: `internal/selfupdate` (релиз выбранного канала → SHA256SUMS → место → `version` нового бинарника → `rtk.bak` жёсткой ссылкой → атомарная замена →
 отдельный процесс `rtk-selfupdate.sh` перезапускает демон, ждёт ready-файл, при неудаче откатывает), CLI `rtk self-update`, экран «🔄 Обновить rtk»
 (`internal/tgbot/update.go`), уведомление `release` (`internal/monitor`). Журнал перезапуска `/opt/tmp/rtk-selfupdate.log`.
+Канал обновлений: `update.channel` в `rtk.conf`, по умолчанию `main` (только стабильные релизы; пока стабильных нет — новейший предрелиз), `dev` — предрелизы и релизы, новейшая версия. CLI: `rtk update channel [main|dev]`.
+
 
 Новая команда для бота: `Menu: menu.<Раздел>` (см. `internal/menu`); особые пункты — `extraRows`/`preRows` в `internal/tgbot/nav.go`.
 
@@ -97,9 +99,10 @@ gh release create v0.1.24-dev --prerelease --title "…" --notes "…" release/*
 В релизе 11 стандартных файлов + клиенты для помощников `rtk-linux-amd64`, `rtk-linux-arm64` (не сжаты, их скачивает строка подключения;
 собираются `scripts/build.sh x64-k3.2` и `aarch64-k3.10` — это тот же статический бинарник). Стандартные: `50-rtk-netfilter.sh`, `S99rtk`, `SHA256SUMS`, `install.sh`, `rtk-aarch64-k3.10.gz`, `rtk-mipselsf-k3.4.gz`,
 `rtk.conf.example`, `rtk_<версия>_aarch64-3.10.ipk`, `rtk_<версия>_mipsel-3.4.ipk`, `aarch64-installer-rtk.tar.gz`, `mipsel-installer-rtk.tar.gz`.
+Предрелизами (`--prerelease`) публикуются только тестовые сборки для канала `dev`. Стабильные версии для пользователей канала `main` нужно публиковать как обычные релизы, **без** `--prerelease`.
 Историю git не переписывать (никаких force-push/amend опубликованного). Версию поднимать и в README/docs.
 
-`scripts/install.sh` (`curl -fsSL …/install.sh | sh`) берёт новейший релиз, включая предрелизы, сверяет SHA256, сохраняет `rtk.conf`.
+`scripts/install.sh` (`curl -fsSL …/install.sh | sh`) берёт новейший релиз выбранного канала (`RTK_CHANNEL=main|dev`; без переменной — сохранённый канал или `main`), сверяет SHA256, сохраняет `rtk.conf`.
 
 ## Доступ к роутеру для отладки
 1. Помощник присылает владельцу **публичный** ключ (`~/.ssh/id_ed25519.pub`, строка `ssh-ed25519 AAAA… имя`).

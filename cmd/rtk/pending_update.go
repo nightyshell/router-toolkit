@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/nightyshell/router-toolkit/internal/core"
-	"github.com/nightyshell/router-toolkit/internal/selfupdate"
 )
 
 var pendingUpdateFile = "/opt/var/lib/rtk/pending-update.json"
@@ -27,7 +26,7 @@ func savePendingNotes(ctx context.Context, env *core.Env, tag string) {
 	cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	_ = updNet(cctx, env, true, 20*time.Second, func(hc *http.Client) error {
-		r, err := selfupdate.Latest(cctx, hc, updRepo(env))
+		r, err := updLatest(cctx, hc, env, updChannel(env))
 		if err == nil && strings.TrimPrefix(r.Tag, "v") == strings.TrimPrefix(tag, "v") {
 			notes = r.Notes
 		}

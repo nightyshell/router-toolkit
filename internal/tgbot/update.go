@@ -44,8 +44,22 @@ func (b *Bot) updateStep(ctx context.Context, chat, msg int64, step, arg string)
 	}
 	ctx = context.WithoutCancel(ctx) // шаги обновления дописывают экран из фоновых горутин после возврата обработчика
 	switch step {
+	case "suc":
+		if h.SetUpdateChannel == nil || h.UpdateChannel == nil {
+			return
+		}
+		if arg != "main" && arg != "dev" {
+			return
+		}
+		if err := h.SetUpdateChannel(arg); err != nil {
+			t := "🔄 Обновление rtk\n\n❌ Не удалось сменить канал обновлений: " + err.Error() + updateChannelText(h, UpdateInfo{})
+			rows := append(updateChannelRows(h), []button{{"🔄 Проверить снова", "w:su:"}}, menuBack(menu.Entware))
+			b.show(ctx, chat, msg, t, rows)
+			return
+		}
+		b.updateStep(ctx, chat, msg, "su", "")
 	case "su":
-		b.show(ctx, chat, msg, "🔄 Обновление rtk\n\n⏳ Проверяю новую версию на GitHub…", nil)
+		b.show(ctx, chat, msg, "🔄 Обновление rtk\n\n⏳ Проверяю новую версию на GitHub…"+updateChannelText(h, UpdateInfo{}), updateChannelRows(h))
 		bctx := context.WithoutCancel(ctx) // фоновая работа и её итоговые сообщения переживают обработчик
 		go func() {
 			ctx := bctx
@@ -53,15 +67,29 @@ func (b *Bot) updateStep(ctx context.Context, chat, msg int64, step, arg string)
 			cctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 			defer cancel()
 			info, err := h.UpdateCheck(cctx)
+			// Пока шла проверка, канал могли переключить: экран нового канала покажет другая проверка.
+			if h.UpdateChannel != nil && info.Channel != "" && info.Channel != h.UpdateChannel() {
+				return
+			}
 			again := button{"🔄 Проверить снова", "w:su:"}
+			chText := updateChannelText(h, info)
+			rows := func(first ...[]button) [][]button {
+				out := append([][]button{}, first...)
+				out = append(out, []button{again})
+				out = append(out, updateChannelRows(h)...)
+				return append(out, menuBack(menu.Entware))
+			}
 			if err != nil {
-				b.show(ctx, chat, msg, "🔄 Обновление rtk\n\n❌ Не удалось проверить: "+err.Error()+"\n\nСейчас: "+info.Current,
-					[][]button{{again}, menuBack(menu.Entware)})
+				b.show(ctx, chat, msg, "🔄 Обновление rtk\n\n❌ Не удалось проверить: "+err.Error()+"\n\nСейчас: "+info.Current+chText,
+					rows())
 				return
 			}
 			if !info.Newer {
-				b.show(ctx, chat, msg, "🔄 Обновление rtk\n\n✅ Установлена новейшая версия: "+info.Current,
-					[][]button{{again}, menuBack(menu.Entware)})
+				t := "🔄 Обновление rtk\n\n✅ Установлена новейшая версия: " + info.Current
+				if h.UpdateChannel != nil && info.Latest != "" && info.Latest != info.Current {
+					t = "🔄 Обновление rtk\n\n✅ В этом канале нет версии новее установленной.\nСейчас: " + info.Current + "\nВ канале: " + info.Latest
+				}
+				b.show(ctx, chat, msg, t+chText, rows())
 				return
 			}
 			t := "🔄 Обновление rtk\n\nСейчас: " + info.Current + "\nДоступна: " + info.Latest
@@ -70,11 +98,20 @@ func (b *Bot) updateStep(ctx context.Context, chat, msg int64, step, arg string)
 			}
 			t += "\n\nСкачаю сборку для этого роутера, сверю контрольную сумму, заменю rtk (прежняя версия сохранится) и перезапущу. " +
 				"Бот ненадолго замолчит и напишет, когда вернётся. Если новая версия не запустится, вернётся прежняя."
-			b.show(ctx, chat, msg, t, [][]button{{{"⬇️ Обновить до " + info.Latest, "w:suy:" + info.Latest}}, {again}, menuBack(menu.Entware)})
+			data := "w:suy:" + info.Latest
+			if info.Channel != "" {
+				data += "@" + info.Channel
+			}
+			b.show(ctx, chat, msg, t+chText, rows([]button{{"⬇️ Обновить до " + info.Latest, data}}))
 		}()
 	case "suy":
-		tag := arg
+		tag, ch, hasCh := strings.Cut(arg, "@")
 		if tag == "" {
+			return
+		}
+		if hasCh && h.UpdateChannel != nil && ch != h.UpdateChannel() {
+			// Кнопка осталась от другого канала — показать актуальный экран, ничего не устанавливая.
+			b.updateStep(ctx, chat, msg, "su", "")
 			return
 		}
 		if !b.beginUpdate(chat, msg, tag) {
@@ -142,4 +179,26 @@ func curVersion(h Hooks) string {
 		return h.UpdateCurrent()
 	}
 	return "прежняя версия"
+}
+
+func updateChannelText(h Hooks, info UpdateInfo) string {
+	if h.UpdateChannel == nil {
+		return ""
+	}
+	ch := h.UpdateChannel()
+	t := "\n\nКанал обновлений: " + ch + "\nmain — стабильные версии, dev — тестовые сборки."
+	if info.Fallback && ch == "main" {
+		t += "\nСтабильных версий пока нет, поэтому main получает новейшую тестовую сборку."
+	}
+	return t
+}
+
+func updateChannelRows(h Hooks) [][]button {
+	if h.UpdateChannel == nil || h.SetUpdateChannel == nil {
+		return nil
+	}
+	if h.UpdateChannel() == "dev" {
+		return [][]button{{{"🔁 Переключить на main (стабильные версии)", "w:suc:main"}}}
+	}
+	return [][]button{{{"🔁 Переключить на dev (тестовые сборки)", "w:suc:dev"}}}
 }

@@ -4,6 +4,8 @@
 # Повторный запуск = обновление до новейшего релиза (конфиг сохраняется, демон перезапускается).
 #
 # Переменные окружения (все необязательные):
+#   RTK_CHANNEL=main|dev    канал обновлений (по умолчанию сохранённый в конфиге, иначе main);
+#                           явно заданный канал сохраняется в конфиг
 #   RTK_VERSION=v0.1.9-dev  поставить конкретную версию (тег релиза) вместо новейшей
 #   RTK_REPO=owner/repo     другой репозиторий (по умолчанию nightyshell/router-toolkit)
 #   RTK_DRY_RUN=1           только скачать и проверить контрольные суммы, ничего не устанавливать
@@ -66,11 +68,151 @@ if ! $CURL -o /dev/null "https://api.github.com/" 2>/dev/null; then
   $CURL -o /dev/null "https://api.github.com/" 2>/dev/null || die "нет HTTPS-соединения с GitHub (проверьте интернет и время на роутере; крайний случай — RTK_INSECURE=1)"
 fi
 
-# --- какая версия: заданная или новейшая, включая предрелизы (releases/latest их не видит) ---
+# --- какая версия: заданная или новейшая в выбранном канале ---
+# RTK_CHANNEL=main|dev. Без переменной — канал из сохранённого конфига, иначе main.
+# main: только стабильные релизы; пока их нет — новейший предрелиз. dev: новейшая версия среди всех.
+saved_channel() {
+  [ -r "$ETC/rtk.conf" ] || return 0
+  awk -F= '
+    /^[[:space:]]*#/ { next }
+    {
+      k = $1; gsub(/[[:space:]]/, "", k)
+      if (k == "update.channel") {
+        v = substr($0, index($0, "=") + 1); gsub(/[[:space:]"]/, "", v)
+        c = v
+      }
+    }
+    END { print c }' "$ETC/rtk.conf"
+}
+CHANNEL=${RTK_CHANNEL:-}
+if [ -z "$CHANNEL" ]; then
+  CHANNEL=$(saved_channel)
+  [ "$CHANNEL" = dev ] || CHANNEL=main
+fi
+case "$CHANNEL" in
+  main|dev) ;;
+  *) die "RTK_CHANNEL должен быть main или dev" ;;
+esac
+say "канал обновлений: $CHANNEL"
+
+release_awk() {
+  awk -v channel="$CHANNEL" -v mode="$1" '
+function cmpver(a, b,   x, y, sa, sb, i, nx, ny, p, q, X, Y) {
+  sub(/^v/, "", a); sub(/^v/, "", b)
+  sa = ""; sb = ""
+  if ((i = index(a, "-")) > 0) { sa = substr(a, i + 1); a = substr(a, 1, i - 1) }
+  if ((i = index(b, "-")) > 0) { sb = substr(b, i + 1); b = substr(b, 1, i - 1) }
+  if (a !~ /^[0-9]+(\.[0-9]+)*$/) return -1
+  if (b !~ /^[0-9]+(\.[0-9]+)*$/) return 1
+  nx = split(a, X, "."); ny = split(b, Y, ".")
+  for (i = 1; i <= nx || i <= ny; i++) {
+    p = (i <= nx) ? X[i] + 0 : 0
+    q = (i <= ny) ? Y[i] + 0 : 0
+    if (p > q) return 1
+    if (p < q) return -1
+  }
+  if (sa == sb) return 0
+  if (sa == "") return 1
+  if (sb == "") return -1
+  return (sa > sb) ? 1 : -1
+}
+function add(tag, pre) {
+  if (tag == "") return
+  if (mode == "list") { listing[++listed] = tag " " (pre ? 1 : 0); return }
+  if (any == "" || cmpver(tag, any) > 0) any = tag
+  if (!pre && (stable == "" || cmpver(tag, stable) > 0)) stable = tag
+}
+function finish() {
+  count++
+  if (!draft) add(tag, pre)
+}
+function literal() {
+  if (depth == 2 && expectval) {
+    if (key == "draft") draft = (lit == "true")
+    if (key == "prerelease") pre = (lit == "true")
+    expectval = 0
+  }
+  lit = ""
+}
+{
+  if (mode == "select") { add($1, $2 == 1); next }
+  line = $0
+  n = length(line)
+  for (i = 1; i <= n; i++) {
+    c = substr(line, i, 1)
+    if (instr) {
+      if (esc) { esc = 0; str = str c }
+      else if (c == "\\") esc = 1
+      else if (c == "\"") {
+        instr = 0
+        if (depth == 2) {
+          if (expectval) {
+            if (key == "tag_name") tag = str
+            expectval = 0
+          } else key = str
+        }
+      } else if (depth == 2) str = str c
+      continue
+    }
+    if (c == "\"") { instr = 1; str = ""; continue }
+    if (c == "{" || c == "[") {
+      depth++
+      if (depth == 2 && c == "{") { tag = ""; pre = 0; draft = 0; key = ""; expectval = 0 }
+      continue
+    }
+    if (c == "}" || c == "]") {
+      if (lit != "") literal()
+      if (depth == 2 && c == "}") finish()
+      depth--
+      continue
+    }
+    if (depth == 2) {
+      if (c == ":") { expectval = 1; continue }
+      if (c == ",") { if (lit != "") literal(); expectval = 0; continue }
+      if (c == "t" || c == "r" || c == "u" || c == "e" || c == "f" || c == "a" || c == "l" || c == "s" || c == "n") {
+        if (expectval) lit = lit c
+      }
+    }
+  }
+}
+END {
+  if (mode == "list") {
+    for (j = 1; j <= listed; j++) print listing[j]
+    exit
+  }
+  if (mode == "count") { print count + 0; exit }
+  if (channel == "dev") print any
+  else if (stable != "") print stable
+  else print any
+}
+'
+}
+
 if [ -z "$VER" ]; then
-  VER=$($CURL "https://api.github.com/repos/$REPO/releases?per_page=1" 2>/dev/null | grep -m1 '"tag_name"' | sed 's/.*"tag_name"[^"]*"\([^"]*\)".*/\1/' || true)
+  RELTMP=${TMPDIR:-/tmp}/rtk-releases.$$
+  : > "$RELTMP"
+  PAGE=1
+  APIOK=1
+  while [ "$PAGE" -le 10 ]; do
+    if PAGEJSON=$($CURL "https://api.github.com/repos/$REPO/releases?per_page=20&page=$PAGE" 2>/dev/null); then
+      COUNT=$(printf '%s\n' "$PAGEJSON" | release_awk count)
+      printf '%s\n' "$PAGEJSON" | release_awk list >> "$RELTMP"
+      PAGEJSON=
+      [ "$COUNT" -ge 20 ] 2>/dev/null || break
+    else
+      APIOK=0
+      break
+    fi
+    PAGE=$((PAGE + 1))
+  done
+  if [ "$APIOK" = 1 ]; then
+    VER=$(release_awk select < "$RELTMP")
+  fi
+  rm -f "$RELTMP"
   if [ -z "$VER" ]; then # лимит API (60 запросов в час с одного адреса) — берём страницу релизов
-    VER=$($CURL "https://github.com/$REPO/releases" 2>/dev/null | grep -o "/$REPO/releases/tag/[^\"]*" | head -1 | sed 's#.*/tag/##' || true)
+    VER=$($CURL "https://github.com/$REPO/releases" 2>/dev/null | grep -o "/$REPO/releases/tag/[^\"]*" | sed 's#.*/tag/##' | while read -r T; do
+      case "$T" in *-*) echo "$T 1" ;; *) echo "$T 0" ;; esac
+    done | release_awk select || true)
   fi
   [ -n "$VER" ] || die "не удалось узнать новейшую версию. Укажите её сами: RTK_VERSION=v0.1.9-dev"
 fi
@@ -78,9 +220,19 @@ BASE="https://github.com/$REPO/releases/download/$VER"
 WANT=${VER#v}
 say "версия релиза: $VER"
 
+save_channel() {
+  if [ -n "${RTK_CHANNEL:-}" ]; then
+    if "$BIN" update channel >/dev/null 2>&1; then
+      "$BIN" update channel "$RTK_CHANNEL" >/dev/null || die "не удалось сохранить канал обновлений"
+    else
+      say "эта версия rtk не поддерживает выбор канала; канал не сохранён"
+    fi
+  fi
+}
+
 if [ "$DRY" != 1 ] && [ "${RTK_FORCE:-0}" != 1 ] && [ -x "$BIN" ]; then
   HAVE=$("$BIN" version 2>/dev/null | awk '{print $2}' || true)
-  if [ "$HAVE" = "$WANT" ]; then say "уже установлена версия $HAVE (RTK_FORCE=1 — переустановить)"; exit 0; fi
+  if [ "$HAVE" = "$WANT" ]; then save_channel; say "уже установлена версия $HAVE (RTK_FORCE=1 — переустановить)"; exit 0; fi
   [ -n "$HAVE" ] && say "сейчас стоит $HAVE, обновляю до $WANT"
 fi
 
@@ -152,6 +304,8 @@ cp "$TMP/S99rtk" /opt/etc/init.d/S99rtk && chmod 755 /opt/etc/init.d/S99rtk
 cp "$TMP/50-rtk-netfilter.sh" /opt/etc/ndm/netfilter.d/50-rtk.sh && chmod 755 /opt/etc/ndm/netfilter.d/50-rtk.sh
 [ -f "$ETC/rtk.conf" ] || cp "$TMP/rtk.conf.example" "$ETC/rtk.conf"
 chmod 600 "$ETC/rtk.conf"
+
+save_channel
 
 say "установлено: rtk $NEWV"
 if grep -q '^bot.token' "$ETC/rtk.conf" 2>/dev/null; then

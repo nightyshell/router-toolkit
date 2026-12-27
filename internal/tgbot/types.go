@@ -86,6 +86,8 @@ type UpdateInfo struct {
 	Current, Latest string
 	Notes           string
 	Newer           bool
+	Channel         string
+	Fallback        bool // main, но стабильных версий ещё нет
 }
 
 // Hooks — внешние функции, которые бот использует для мастеров и настроек.
@@ -164,8 +166,10 @@ type Hooks struct {
 	WifiSecret func(ctx context.Context, id string) (ssid, pass string, err error)
 
 	// Самообновление rtk (только владелец — по DebugAllowed): проверка и установка выпуска tag с перезапуском.
-	UpdateCheck func(ctx context.Context) (UpdateInfo, error)
-	UpdateRun   func(ctx context.Context, tag string, out io.Writer) error
+	UpdateCheck      func(ctx context.Context) (UpdateInfo, error)
+	UpdateRun        func(ctx context.Context, tag string, out io.Writer) error
+	UpdateChannel    func() string
+	SetUpdateChannel func(channel string) error
 	// IsDetached — сообщение chat/msg отдельное (сессия отладки): по данным демона, на случай перезапуска бота.
 	IsDetached func(chat, msg int64) bool
 

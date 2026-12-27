@@ -60,7 +60,7 @@ func (b *Bot) wizardMore(ctx context.Context, chat, msg int64, step, arg string)
 		}
 		n, _ := strconv.Atoi(f[2])
 		b.monitorScreen(ctx, chat, msg, f[0], f[1], n)
-	case "su", "suy":
+	case "su", "suy", "suc":
 		b.updateStep(ctx, chat, msg, step, arg)
 	case "nf", "nt", "nq":
 		b.notifyStep(ctx, chat, msg, step, arg)

@@ -64,19 +64,22 @@ type UpdateInfo struct {
 	Current, Latest string
 	Notes           string
 	Newer           bool
+	Channel         string
+	Fallback        bool
 }
 
 func updCheck(ctx context.Context, env *core.Env, fallback bool) (UpdateInfo, error) {
 	var rel selfupdate.Release
+	ch := updChannel(env)
 	err := updNet(ctx, env, fallback, 30*time.Second, func(hc *http.Client) error {
-		r, err := selfupdate.Latest(ctx, hc, updRepo(env))
+		r, err := updLatest(ctx, hc, env, ch)
 		rel = r
 		return err
 	})
 	if err != nil {
-		return UpdateInfo{Current: version}, err
+		return UpdateInfo{Current: version, Channel: ch}, err
 	}
-	return UpdateInfo{Current: version, Latest: rel.Tag, Notes: rel.Notes, Newer: selfupdate.Newer(version, rel.Tag)}, nil
+	return UpdateInfo{Current: version, Latest: rel.Tag, Notes: rel.Notes, Newer: selfupdate.Newer(version, rel.Tag), Channel: ch, Fallback: rel.Fallback}, nil
 }
 
 // updApply — заменить бинарник выпуском tag и (если restart) перезапустить демон.
@@ -116,6 +119,9 @@ func updApply(ctx context.Context, env *core.Env, tag string, restart bool, out 
 
 // runSelfUpdate — `rtk self-update [--version vX] [--check] [--no-restart] [--force]`.
 func runSelfUpdate(ctx context.Context, env *core.Env, args []string) int {
+	if len(args) > 0 && args[0] == "channel" {
+		return runUpdateChannel(env, args[1:])
+	}
 	fs := flag.NewFlagSet("self-update", flag.ContinueOnError)
 	ver := fs.String("version", "", "поставить эту версию (тег релиза), а не новейшую")
 	check := fs.Bool("check", false, "только проверить, есть ли новая версия")
@@ -130,6 +136,10 @@ func runSelfUpdate(ctx context.Context, env *core.Env, args []string) int {
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "ошибка: не удалось проверить версию:", err)
 			return 1
+		}
+		fmt.Println("канал обновлений:", selfupdate.DescribeChannel(info.Channel))
+		if info.Fallback {
+			fmt.Println("стабильных версий пока нет — используется новейшая тестовая сборка")
 		}
 		fmt.Printf("сейчас %s, новейшая %s\n", info.Current, info.Latest)
 		if *check {
@@ -166,6 +176,7 @@ var (
 	relAt    time.Time
 	relCache UpdateInfo
 	relOK    bool
+	relCh    string
 )
 
 // updReleaseProbe — для монитора: не чаще раза в 6 часов (при ошибке — раз в 30 минут).
@@ -177,6 +188,13 @@ func updReleaseProbe(env *core.Env) func(ctx context.Context) (tag, notes string
 		if !relOK {
 			wait = 30 * time.Minute
 		}
+		ch := updChannel(env)
+		if relCh != ch { // канал сменили в боте или из CLI — проверить заново
+			relAt = time.Time{}
+			relCache = UpdateInfo{}
+			relOK = false
+			relCh = ch
+		}
 		if !relAt.IsZero() && time.Since(relAt) < wait {
 			return relCache.Latest, relCache.Notes, relOK
 		}
@@ -184,6 +202,7 @@ func updReleaseProbe(env *core.Env) func(ctx context.Context) (tag, notes string
 		cctx, cancel := context.WithTimeout(ctx, 40*time.Second)
 		defer cancel()
 		info, err := updCheck(cctx, env, false) // без запасных маршрутов: не гоняем пробы Telegram ради уведомления
+		relCh = info.Channel
 		relOK = err == nil
 		if err == nil {
 			relCache = info

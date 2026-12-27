@@ -59,9 +59,9 @@ func (xMod) Commands() []core.Command {
 `./scripts/release.sh aarch64-k3.10 mipselsf-k3.4` → `release/` (gz + SHA256SUMS + install.sh + init/hook/конфиг), затем
 `./scripts/build-ipk.sh <версия> aarch64-k3.10 mipselsf-k3.4` (.ipk), `./scripts/sums.sh` (SHA256SUMS на все файлы — запускать последним), затем `./scripts/sums.sh` (SHA256SUMS на все файлы) и `RTK_REPO=nightyshell/router-toolkit installer-fork/make-installer.sh`
 (установщики Entware + rtk в `installer-fork/out-installer/`). В `SHA256SUMS` попадают все файлы релиза (бинарники, .ipk, S99rtk, хук, пример конфига, установщики).
-Публикация: `gh release create vX.Y.Z-dev --prerelease release/* installer-fork/out-installer/*`.
+Публикация тестовой сборки: `gh release create vX.Y.Z-dev --prerelease release/* installer-fork/out-installer/*`. Стабильная версия для канала `main` публикуется без `--prerelease`.
 Репозиторий: https://github.com/nightyshell/router-toolkit (модуль Go `github.com/nightyshell/router-toolkit`).
-`install.sh` берёт новейший релиз через GitHub API (`/releases?per_page=1`, видит и предрелизы — в отличие от `releases/latest`),
+`install.sh` берёт новейший релиз выбранного канала через GitHub API (`RTK_CHANNEL=main|dev`; без переменной — сохранённый канал или `main`; пока стабильных релизов нет, `main` получает новейший предрелиз),
 запасной путь — страница `/releases`; закрепить версию можно `RTK_VERSION=<тег>`. Проверка без установки: `RTK_DRY_RUN=1`.
 
 

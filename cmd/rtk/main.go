@@ -75,6 +75,8 @@ func main() {
 		return
 	case "self-update":
 		os.Exit(runSelfUpdate(ctx, env, args[1:]))
+	case "update":
+		os.Exit(runUpdateCLI(ctx, env, args[1:]))
 	case "daemon":
 		signal.Ignore(syscall.SIGHUP) // закрытие SSH-сессии, из которой запущен init-скрипт, не должно убивать демона
 		runDaemon(ctx, env)
@@ -162,6 +164,7 @@ func usage() {
   rtk setup                   первичная настройка Telegram-бота (--status, --reset)
   rtk daemon                  фоновый режим (Telegram-бот, таймеры)
   rtk self-update             обновить rtk из релиза GitHub (--version vX, --check, --no-restart, --force)
+  rtk update channel [main|dev]  показать или выбрать канал обновлений (main — стабильные, dev — тестовые)
   rtk version
 флаги: -c %s
 `, version, config.DefaultPath)

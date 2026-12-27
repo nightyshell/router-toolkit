@@ -1,4 +1,4 @@
-// Package selfupdate — обновление rtk из релизов GitHub (включая предрелизы, как install.sh): проверка новейшей
+// Package selfupdate — обновление rtk из релизов GitHub (канал main или dev, как install.sh): проверка новейшей
 // версии, скачивание сборки под архитектуру роутера, сверка с SHA256SUMS, проверка свободного места, замена
 // бинарника с сохранением копии и перезапуск демона отдельным процессом с проверкой запуска и откатом.
 package selfupdate
@@ -8,7 +8,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"github.com/nightyshell/router-toolkit/internal/rlog"
@@ -39,6 +38,7 @@ type Release struct {
 	Tag        string
 	Notes      string // описание релиза (может быть пустым, если API недоступен)
 	Prerelease bool
+	Fallback   bool // канал main, но стабильных релизов ещё нет — взят предрелиз
 }
 
 func get(ctx context.Context, hc *http.Client, url string) (*http.Response, error) {
@@ -60,44 +60,6 @@ func get(ctx context.Context, hc *http.Client, url string) (*http.Response, erro
 
 var tagRe = regexp.MustCompile(`/releases/tag/([^"'<>?#\s]+)`)
 
-// Latest — новейший релиз, предрелизы включены (releases/latest их не видит). Запасной путь — страница релизов.
-func Latest(ctx context.Context, hc *http.Client, repo string) (Release, error) {
-	resp, err := get(ctx, hc, APIBase+"/repos/"+repo+"/releases?per_page=5")
-	if err == nil {
-		defer resp.Body.Close()
-		var list []struct {
-			Tag   string `json:"tag_name"`
-			Body  string `json:"body"`
-			Draft bool   `json:"draft"`
-			Pre   bool   `json:"prerelease"`
-		}
-		if json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&list) == nil {
-			for _, r := range list {
-				if !r.Draft && r.Tag != "" {
-					return Release{Tag: r.Tag, Notes: r.Body, Prerelease: r.Pre}, nil
-				}
-			}
-		}
-	}
-	// лимит API (60 запросов в час с адреса) — берём страницу релизов
-	resp, err2 := get(ctx, hc, SiteBase+"/"+repo+"/releases.atom")
-	if err2 != nil {
-		resp, err2 = get(ctx, hc, SiteBase+"/"+repo+"/releases")
-	}
-	if err2 != nil {
-		if err != nil {
-			return Release{}, err
-		}
-		return Release{}, err2
-	}
-	defer resp.Body.Close()
-	b, _ := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
-	if m := tagRe.FindSubmatch(b); m != nil {
-		return Release{Tag: string(m[1]), Prerelease: strings.Contains(string(m[1]), "-")}, nil
-	}
-	return Release{}, errors.New("не удалось узнать новейшую версию")
-}
-
 func parseVer(v string) (nums []int, suffix string, ok bool) {
 	v = strings.TrimPrefix(strings.TrimSpace(v), "v")
 	core, suffix, _ := strings.Cut(v, "-")
@@ -111,7 +73,8 @@ func parseVer(v string) (nums []int, suffix string, ok bool) {
 	return nums, suffix, len(nums) > 0
 }
 
-// Newer — тег latest новее текущей версии cur. Версии вида v0.1.16-dev, v0.1.15.1-dev; суффикс не сравнивается.
+// Newer — тег latest новее текущей версии cur. Версии вида v0.1.16-dev, v0.1.15.1-dev.
+// При одинаковых числах новее только переход с предрелиза на стабильный выпуск.
 // Если текущая версия не разобрана (сборка «dev»), новее любая другая.
 func Newer(cur, latest string) bool {
 	a, _, ok1 := parseVer(cur)
@@ -134,7 +97,10 @@ func Newer(cur, latest string) bool {
 			return y > x
 		}
 	}
-	return false
+	// Стабильный выпуск новее предрелиза с тем же номером: v0.1.25-dev → v0.1.25.
+	_, sa, _ := parseVer(cur)
+	_, sb, _ := parseVer(latest)
+	return sa != "" && sb == ""
 }
 
 // Asset — имя сборки в релизе (rtk-<Asset>.gz) для архитектуры этого процесса.

@@ -18,6 +18,7 @@ import (
 	"github.com/nightyshell/router-toolkit/internal/keenetic"
 	"github.com/nightyshell/router-toolkit/internal/pkg"
 	"github.com/nightyshell/router-toolkit/internal/render"
+	"github.com/nightyshell/router-toolkit/internal/selfupdate"
 	"github.com/nightyshell/router-toolkit/internal/textx"
 	"github.com/nightyshell/router-toolkit/internal/tgbot"
 )
@@ -431,7 +432,12 @@ var notifyKinds = []struct{ ID, Title string }{
 func fillUpdateHooks(h *tgbot.Hooks, env *core.Env) {
 	h.UpdateCheck = func(ctx context.Context) (tgbot.UpdateInfo, error) {
 		i, err := updCheck(ctx, env, true)
-		return tgbot.UpdateInfo{Current: i.Current, Latest: i.Latest, Notes: i.Notes, Newer: i.Newer}, err
+		return tgbot.UpdateInfo{Current: i.Current, Latest: i.Latest, Notes: i.Notes, Newer: i.Newer, Channel: i.Channel, Fallback: i.Fallback}, err
+	}
+	h.UpdateChannel = func() string { return updChannel(env) }
+	h.SetUpdateChannel = func(ch string) error {
+		_, err := selfupdate.SetChannel(env.Cfg, ch)
+		return err
 	}
 	h.UpdateRun = func(ctx context.Context, tag string, out io.Writer) error {
 		return updApply(ctx, env, tag, true, out)
