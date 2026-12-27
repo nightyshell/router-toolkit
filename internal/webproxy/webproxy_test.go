@@ -182,8 +182,8 @@ func TestFindTarget(t *testing.T) {
 
 func TestRewriteLocation(t *testing.T) {
 	for in, want := range map[string]string{
-		"http://192.168.1.1/a?b=1":  "/a?b=1",
-		"http://192.168.1.1:80":     "/",
+		"http://192.168.1.1/a?b=1":   "/a?b=1",
+		"http://192.168.1.1:80":      "/",
 		"https://example.com/x":      "https://example.com/x",
 		"/rel":                       "/rel",
 		"http://my.keenetic.local/z": "/z",
