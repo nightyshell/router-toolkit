@@ -16,7 +16,7 @@ const realInternetStatus = `{"checked":"2026-12-03T00:00:00","enabled":false,"re
 const realWansInner = `{"version":1,"wan":{"id":"WifiMaster1/WifiStation0","ut":"15260","ip":"192.168.1.38","wb":"80","wr":"1201","wm":"802.11ax","we":"wpa2"},"wbk":[]}`
 
 const ifaceDownISPUpStation = `{
-  "Bridge0": {"id":"Bridge0","type":"Bridge","address":"192.168.10.1","connected":"yes","link":"up","global":false},
+  "Bridge0": {"id":"Bridge0","type":"Bridge","address":"192.168.1.1","connected":"yes","link":"up","global":false},
   "GigabitEthernet0/Vlan2": {
     "id":"GigabitEthernet0/Vlan2","type":"Vlan","interface-name":"ISP",
     "address":"","connected":"no","link":"down","state":"down",
@@ -142,7 +142,7 @@ func TestDownISPNeverBeatsLive(t *testing.T) {
 }
 
 func TestDetectWANOverrideAndNoEth3(t *testing.T) {
-	srv := wanServer(`{"Bridge0":{"id":"Bridge0","address":"192.168.10.1","connected":"yes","link":"up"}}`, "", "", "")
+	srv := wanServer(`{"Bridge0":{"id":"Bridge0","address":"192.168.1.1","connected":"yes","link":"up"}}`, "", "", "")
 	defer srv.Close()
 	r := New()
 	r.Base = srv.URL + "/rci"

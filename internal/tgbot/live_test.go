@@ -307,10 +307,10 @@ func (f *fakeHooks) devices() []Device {
 			Icon: render.ClientIcon(c), Card: render.ClientCardX(c, map[string]string{"Policy0": "Гости"}, ""), C: c, PolTitle: pol}
 	}
 	return []Device{
-		mk(render.Client{Name: "phone", IP: "192.168.10.11", MAC: "02:00:00:00:00:11", Online: true, Wifi: true, Band: "5 ГГц", SSID: "TestNet", Private: true, RxBytes: 5e6, TxBytes: 2e6, Uptime: 3600}, ""),
-		mk(render.Client{Name: "tv", IP: "192.168.10.12", MAC: "00:00:00:00:00:12", Access: "deny", Known: true}, ""),
-		mk(render.Client{Name: "laptop", IP: "192.168.10.13", MAC: "00:00:00:00:00:13", Online: true, Known: true, Port: "1", Policy: "Policy0", RxBytes: 9e9, TxBytes: 1e9}, "Гости"),
-		mk(render.Client{Name: "nas", IP: "192.168.10.14", MAC: "00:00:00:00:00:14", Known: true}, ""),
+		mk(render.Client{Name: "phone", IP: "192.168.1.11", MAC: "02:00:00:00:00:11", Online: true, Wifi: true, Band: "5 ГГц", SSID: "TestNet", Private: true, RxBytes: 5e6, TxBytes: 2e6, Uptime: 3600}, ""),
+		mk(render.Client{Name: "tv", IP: "192.168.1.12", MAC: "00:00:00:00:00:12", Access: "deny", Known: true}, ""),
+		mk(render.Client{Name: "laptop", IP: "192.168.1.13", MAC: "00:00:00:00:00:13", Online: true, Known: true, Port: "1", Policy: "Policy0", RxBytes: 9e9, TxBytes: 1e9}, "Гости"),
+		mk(render.Client{Name: "nas", IP: "192.168.1.14", MAC: "00:00:00:00:00:14", Known: true}, ""),
 	}
 }
 
@@ -371,7 +371,7 @@ func (f *fakeHooks) hooks() Hooks {
 			return ClientOpts{
 				Policies:  []PickOpt{{"Policy0", "Гости"}, {"Policy1", "Дети"}},
 				Schedules: []PickOpt{{"night", "Ночью"}},
-				Band:      "5", VHTKnown: true, StaticKnown: true, CurrentIP: "192.168.10.13", UPnPKnown: true,
+				Band:      "5", VHTKnown: true, StaticKnown: true, CurrentIP: "192.168.1.13", UPnPKnown: true,
 			}, nil
 		},
 		Wifi: func(context.Context) ([]WifiNet, error) {

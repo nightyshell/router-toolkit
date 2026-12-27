@@ -6,10 +6,10 @@ import (
 )
 
 const hotspotJSON = `{"host":[
- {"mac":"02:00:00:00:00:11","hostname":"phone-x","name":"","ip":"192.168.10.11","registered":false,"access":"permit","link":"up","interface":{"id":"Bridge0","name":"Bridge0","description":"Home"},"ap":"WifiMaster1/AccessPoint0","ssid":"TestNet","rxbytes":5000000,"txbytes":2000000,"uptime":3600,"mode":"11ax","security":"wpa3","ip6":["fd00::1","fd00::2"]},
- {"mac":"00:00:00:00:00:13","hostname":"laptop","name":"laptop","ip":"192.168.10.13","registered":true,"access":"permit","policy":"Policy0","priority":3,"schedule":"night","link":"up","port":"1","speed":1000,"interface":{"id":"Bridge0","description":"Home"},"traffic-shape":{"rx":5000,"tx":2000},"rxbytes":9000000000,"txbytes":1000000000,"uptime":7300},
- {"mac":"00:00:00:00:00:14","name":"nas","ip":"192.168.10.14","registered":true,"link":"down"},
- {"mac":"00:00:00:00:00:12","name":"tv","ip":"192.168.10.12","registered":true,"access":"deny","link":"down"}
+ {"mac":"02:00:00:00:00:11","hostname":"phone-x","name":"","ip":"192.168.1.11","registered":false,"access":"permit","link":"up","interface":{"id":"Bridge0","name":"Bridge0","description":"Home"},"ap":"WifiMaster1/AccessPoint0","ssid":"TestNet","rxbytes":5000000,"txbytes":2000000,"uptime":3600,"mode":"11ax","security":"wpa3","ip6":["fd00::1","fd00::2"]},
+ {"mac":"00:00:00:00:00:13","hostname":"laptop","name":"laptop","ip":"192.168.1.13","registered":true,"access":"permit","policy":"Policy0","priority":3,"schedule":"night","link":"up","port":"1","speed":1000,"interface":{"id":"Bridge0","description":"Home"},"traffic-shape":{"rx":5000,"tx":2000},"rxbytes":9000000000,"txbytes":1000000000,"uptime":7300},
+ {"mac":"00:00:00:00:00:14","name":"nas","ip":"192.168.1.14","registered":true,"link":"down"},
+ {"mac":"00:00:00:00:00:12","name":"tv","ip":"192.168.1.12","registered":true,"access":"deny","link":"down"}
 ]}`
 
 const ifacesJSON = `{"WifiMaster0":{"id":"WifiMaster0","type":"WifiMaster","channel":6,"state":"up"},"WifiMaster1":{"id":"WifiMaster1","type":"WifiMaster","channel":36,"state":"up"}}`
@@ -70,7 +70,7 @@ func TestClientListCounterAndFilter(t *testing.T) {
 	if lp.Online != 1 || lp.Total != 2 || len(lp.Idx) != 1 || !strings.Contains(lp.Text, "В сети: <b>1/2</b>") {
 		t.Fatalf("%+v\n%s", lp, lp.Text)
 	}
-	for _, w := range []string{"laptop", "192.168.10.13", "порт 1", "↓", "↑", "Гости"} {
+	for _, w := range []string{"laptop", "192.168.1.13", "порт 1", "↓", "↑", "Гости"} {
 		if !strings.Contains(lp.Text, w) {
 			t.Errorf("строка клиента: нет %q в %s", w, lp.Text)
 		}
@@ -104,7 +104,7 @@ func TestClientListCounterAndFilter(t *testing.T) {
 func TestClientCardFields(t *testing.T) {
 	cl := clients(t)
 	c := ClientCardX(byMAC(cl, "02:00:00:00:00:11"), nil, "")
-	for _, w := range []string{"Имя устройства", "Wi-Fi 5 ГГц · TestNet", "02:00:00:00:00:11", "Приватный MAC", "192.168.10.11", "IPv6: 2", "В сети", "1ч 0м", "Отправлено клиентом", "Принято клиентом", "не зарегистрирован", "Политика доступа"} {
+	for _, w := range []string{"Имя устройства", "Wi-Fi 5 ГГц · TestNet", "02:00:00:00:00:11", "Приватный MAC", "192.168.1.11", "IPv6: 2", "В сети", "1ч 0м", "Отправлено клиентом", "Принято клиентом", "не зарегистрирован", "Политика доступа"} {
 		if !strings.Contains(c, w) {
 			t.Errorf("карточка: нет %q\n%s", w, c)
 		}
@@ -124,20 +124,20 @@ func TestClientCardFields(t *testing.T) {
 func TestClientNoticeAndUPnP(t *testing.T) {
 	cl := clients(t)
 	n := ClientNotice(byMAC(cl, "02:00:00:00:00:11"))
-	for _, w := range []string{"Новое устройство", "phone-x", "Wi-Fi 5 ГГц · TestNet", "Приватный MAC", "192.168.10.11", "Не зарегистрирован"} {
+	for _, w := range []string{"Новое устройство", "phone-x", "Wi-Fi 5 ГГц · TestNet", "Приватный MAC", "192.168.1.11", "Не зарегистрирован"} {
 		if !strings.Contains(n, w) {
 			t.Errorf("уведомление: нет %q\n%s", w, n)
 		}
 	}
-	raw := `{"redirect":[{"protocol":"tcp","port":5000,"destination":"192.168.10.13:5000","description":"app"},{"protocol":"udp","port":6000,"destination":"192.168.10.99:6000"}]}`
-	l := ClientUPnP([]byte(raw), "192.168.10.13")
+	raw := `{"redirect":[{"protocol":"tcp","port":5000,"destination":"192.168.1.13:5000","description":"app"},{"protocol":"udp","port":6000,"destination":"192.168.1.99:6000"}]}`
+	l := ClientUPnP([]byte(raw), "192.168.1.13")
 	if len(l) != 1 || !strings.Contains(l[0], "TCP 5000") || !strings.Contains(l[0], "app") {
 		t.Fatalf("%v", l)
 	}
-	if got := ClientUPnP([]byte(`{}`), "192.168.10.13"); len(got) != 0 {
+	if got := ClientUPnP([]byte(`{}`), "192.168.1.13"); len(got) != 0 {
 		t.Fatalf("%v", got)
 	}
-	if got := ClientUPnP([]byte(`мусор`), "192.168.10.13"); len(got) != 0 {
+	if got := ClientUPnP([]byte(`мусор`), "192.168.1.13"); len(got) != 0 {
 		t.Fatalf("%v", got)
 	}
 }

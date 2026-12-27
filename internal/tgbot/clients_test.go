@@ -211,9 +211,9 @@ func TestClientSettings(t *testing.T) {
 	// постоянный IP: закрепить текущий; затем свой
 	b.dispatch(ctx, cb(10, 101, "cl:ic:"+macLaptop))
 	b.dispatch(ctx, cb(10, 101, "cl:in:"+macLaptop))
-	b.dispatch(ctx, txtID(10, 92, "192.168.10.50"))
+	b.dispatch(ctx, txtID(10, 92, "192.168.1.50"))
 	b.dispatch(ctx, cb(10, 101, "cl:wk:"+macLaptop))
-	want := []string{"priority 3", "schedule night", "limit 5 Мбит/с", "ip 192.168.10.13", "ip 192.168.10.50", "wake "}
+	want := []string{"priority 3", "schedule night", "limit 5 Мбит/с", "ip 192.168.1.13", "ip 192.168.1.50", "wake "}
 	var got []string
 	for _, o := range fh.clOps {
 		got = append(got, strings.TrimPrefix(o, macLaptop+" "))

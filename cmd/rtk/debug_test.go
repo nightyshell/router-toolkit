@@ -35,12 +35,12 @@ func TestDebugClientURL(t *testing.T) {
 }
 
 func TestDebugTextFitsTelegram(t *testing.T) {
-	st := debugState{Open: true, HostFP: "SHA256:fq7Q/xyvM2bRZZq63PM1o3YdQC8keZhv2BmDpEDKurQ", Local: 40000}
+	st := debugState{Open: true, HostFP: "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", Local: 40000}
 	for _, n := range []string{"https-cloudpub", "https-loca.lt", "https-pinggy", "https-localhost.run", "https-cloudflared"} {
 		st.Addrs = append(st.Addrs, debugAddr{Name: n, URL: "https://some-long-generated-name-1234.example-tunnel-domain.link/ws/1d429a3c8359959ba26d0013"})
 	}
 	st.Addrs = append(st.Addrs, debugAddr{Name: "pinggy", Host: "xnblm-1-2-3-4.run.pinggy-free.link", Port: 32853},
-		debugAddr{Name: "cloudflared", Host: "alert-discount-fate-actors.trycloudflare.com"}, debugAddr{Name: "bore.pub", Host: "bore.pub", Port: 41234})
+		debugAddr{Name: "cloudflared", Host: "example-tunnel-one.trycloudflare.com"}, debugAddr{Name: "bore.pub", Host: "bore.pub", Port: 41234})
 	s := debugText(st)
 	if n := len([]rune(s)); n > debugMaxText || !strings.Contains(s, "/rci/parse") || strings.Count(s, "debug connect") != 5 || strings.Count(s, "curl ") != 1 {
 		t.Fatalf("длина %d:\n%s", n, s)

@@ -303,7 +303,7 @@
   "mtu": 1500,
   "tx-queue-length": 0,
   "admin-only": false,
-  "address": "192.168.10.1",
+  "address": "192.168.1.1",
   "mask": "255.255.255.0",
   "uptime": 90722,
   "global": false,

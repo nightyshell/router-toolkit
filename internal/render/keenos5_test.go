@@ -36,7 +36,7 @@ func TestKeenOS5ClientsDedup(t *testing.T) {
 		t.Fatalf("одно устройство с двумя IP должно быть одной записью: %+v", cl)
 	}
 	c := cl[0]
-	if c.Name != "LAPTOP-1" || c.IP != "192.168.10.77" || len(c.IPs) != 2 || c.Port != "1" || c.Wifi {
+	if c.Name != "LAPTOP-1" || c.IP != "192.168.1.77" || len(c.IPs) != 2 || c.Port != "1" || c.Wifi {
 		t.Fatalf("%+v", c)
 	}
 	if !strings.Contains(ClientCard(c), "порт 1") {
@@ -59,7 +59,7 @@ func TestClientName(t *testing.T) {
 
 func TestKeenOS5NAT(t *testing.T) {
 	out := NAT(fixture(t, "show_ip_nat"))
-	if !strings.Contains(out, "Соединения через NAT: 3") || !strings.Contains(out, "192.168.10.77:") {
+	if !strings.Contains(out, "Соединения через NAT: 3") || !strings.Contains(out, "192.168.1.77:") {
 		t.Fatal(out)
 	}
 }

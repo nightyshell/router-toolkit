@@ -18,9 +18,9 @@ func origin(t *testing.T) (*httptest.Server, *http.Header) {
 		seen.Set("X-Test-Host", r.Host)
 		switch r.URL.Path {
 		case "/redir":
-			http.Redirect(w, r, "http://192.168.10.1/login", http.StatusFound)
+			http.Redirect(w, r, "http://192.168.1.1/login", http.StatusFound)
 		case "/cookie":
-			w.Header().Add("Set-Cookie", "a=b; Domain=192.168.10.1; Path=/; HttpOnly")
+			w.Header().Add("Set-Cookie", "a=b; Domain=192.168.1.1; Path=/; HttpOnly")
 			w.Header().Add("Set-Cookie", "c=d; Path=/")
 		default:
 			io.WriteString(w, "login page")
@@ -182,13 +182,13 @@ func TestFindTarget(t *testing.T) {
 
 func TestRewriteLocation(t *testing.T) {
 	for in, want := range map[string]string{
-		"http://192.168.10.1/a?b=1":  "/a?b=1",
-		"http://192.168.10.1:80":     "/",
+		"http://192.168.1.1/a?b=1":  "/a?b=1",
+		"http://192.168.1.1:80":     "/",
 		"https://example.com/x":      "https://example.com/x",
 		"/rel":                       "/rel",
 		"http://my.keenetic.local/z": "/z",
 	} {
-		if g := RewriteLocation(in, "192.168.10.1:80"); g != want {
+		if g := RewriteLocation(in, "192.168.1.1:80"); g != want {
 			t.Errorf("%s → %s, want %s", in, g, want)
 		}
 	}

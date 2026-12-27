@@ -49,7 +49,7 @@ func TestClientCommands(t *testing.T) {
 		{reg, "limit", "5000", "ip traffic-shape host " + tmac + " rate 5000"},
 		{reg, "limit", "10000/2000", "ip traffic-shape host " + tmac + " rate 10000 asymmetric 2000"},
 		{reg, "limit", "off", "no ip traffic-shape host " + tmac},
-		{unreg, "ip", "192.168.10.50", "ip dhcp host phone " + tmac + " 192.168.10.50"}, // регистрация не нужна
+		{unreg, "ip", "192.168.1.50", "ip dhcp host phone " + tmac + " 192.168.1.50"}, // регистрация не нужна
 		{clientInfo{MAC: tmac, DHCPName: "fixed"}, "ip", "off", "no ip dhcp host fixed"},
 		{reg, "band", "2.4", "interface Bridge0 mac band " + tmac + " 0"},
 		{reg, "band", "5", "interface Bridge0 mac band " + tmac + " 1"},
@@ -137,7 +137,7 @@ func (r *fakeRouter) install(t *testing.T) {
 	t.Cleanup(func() { ndmcRun, rciRaw = oldN, oldR })
 }
 
-const hsJSON = `{"host":[{"mac":"02:00:00:00:00:11","hostname":"phone","ip":"192.168.10.11","registered":false,"link":"up","interface":{"id":"Bridge0","description":"Home"},"ap":"WifiMaster1/AccessPoint0"}]}`
+const hsJSON = `{"host":[{"mac":"02:00:00:00:00:11","hostname":"phone","ip":"192.168.1.11","registered":false,"link":"up","interface":{"id":"Bridge0","description":"Home"},"ap":"WifiMaster1/AccessPoint0"}]}`
 const ifJSON = `{"WifiMaster0":{"id":"WifiMaster0","type":"WifiMaster","channel":6},"WifiMaster1":{"id":"WifiMaster1","type":"WifiMaster","channel":36}}`
 
 func newRouter() *fakeRouter {
@@ -235,14 +235,14 @@ func TestClientOpts(t *testing.T) {
 	r := newRouter()
 	r.rci["interface/Bridge0/mac/band"] = `{"` + tmac + `":"1"}`
 	r.rci["interface/WifiMaster1/mac/vht40"] = `["` + tmac + `"]`
-	r.rci["ip/dhcp/host"] = `{"fixed":{"mac":"` + tmac + `","ip":"192.168.10.50"}}`
-	r.rci["show/upnp/redirect"] = `{"redirect":[{"protocol":"tcp","port":80,"destination":"192.168.10.11:80"}]}`
+	r.rci["ip/dhcp/host"] = `{"fixed":{"mac":"` + tmac + `","ip":"192.168.1.50"}}`
+	r.rci["show/upnp/redirect"] = `{"redirect":[{"protocol":"tcp","port":80,"destination":"192.168.1.11:80"}]}`
 	r.install(t)
 	o, err := clientOpts(context.Background(), tmac)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if o.Band != "5" || !o.VHT || !o.VHTKnown || o.StaticIP != "192.168.10.50" || !o.StaticKnown || len(o.UPnP) != 1 || o.CurrentIP != "192.168.10.11" {
+	if o.Band != "5" || !o.VHT || !o.VHTKnown || o.StaticIP != "192.168.1.50" || !o.StaticKnown || len(o.UPnP) != 1 || o.CurrentIP != "192.168.1.11" {
 		t.Fatalf("%+v", o)
 	}
 	if len(o.Policies) != 1 || o.Policies[0].Title != "Гости" || len(o.Schedules) != 1 {

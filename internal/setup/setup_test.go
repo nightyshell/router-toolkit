@@ -307,7 +307,7 @@ func TestSetupExpectedIDWrongUserThenRight(t *testing.T) {
 }
 
 func TestSetupIDRejectsUsername(t *testing.T) {
-	e := newEnv(t, "д\n"+goodToken+"\n@roman\n888\n\n\n", "")
+	e := newEnv(t, "д\n"+goodToken+"\n@testuser\n888\n\n\n", "")
 	e.tg.script = []func(string) []map[string]any{
 		func(code string) []map[string]any { return []map[string]any{startMsg(888, "/start "+code)} },
 	}

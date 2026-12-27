@@ -60,13 +60,13 @@ func TestSysMonitorEmpty(t *testing.T) {
 }
 
 const hostsA = `{"host":[
- {"mac":"02:00:00:00:00:11","ip":"192.168.10.2","name":"phone","active":true,"rxbytes":1000,"txbytes":500,"interface":{"id":"Bridge0"},"ssid":"HomeNet","ap":"WifiMaster1/AccessPoint0","rssi":-48,"txrate":866},
- {"mac":"02:00:00:00:00:12","ip":"192.168.10.3","name":"tv","active":true,"rxbytes":5000000,"txbytes":100000,"interface":{"id":"Bridge0"},"port":"2"},
- {"mac":"02:00:00:00:00:13","ip":"192.168.10.4","hostname":"old","active":false,"rxbytes":9000,"txbytes":9000,"interface":{"id":"Bridge0"}}]}`
+ {"mac":"02:00:00:00:00:11","ip":"192.168.1.2","name":"phone","active":true,"rxbytes":1000,"txbytes":500,"interface":{"id":"Bridge0"},"ssid":"HomeNet","ap":"WifiMaster1/AccessPoint0","rssi":-48,"txrate":866},
+ {"mac":"02:00:00:00:00:12","ip":"192.168.1.3","name":"tv","active":true,"rxbytes":5000000,"txbytes":100000,"interface":{"id":"Bridge0"},"port":"2"},
+ {"mac":"02:00:00:00:00:13","ip":"192.168.1.4","hostname":"old","active":false,"rxbytes":9000,"txbytes":9000,"interface":{"id":"Bridge0"}}]}`
 const hostsB = `{"host":[
- {"mac":"02:00:00:00:00:11","ip":"192.168.10.2","name":"phone","active":true,"rxbytes":1000126000,"txbytes":25500,"interface":{"id":"Bridge0"},"ssid":"HomeNet","ap":"WifiMaster1/AccessPoint0","rssi":-48},
- {"mac":"02:00:00:00:00:12","ip":"192.168.10.3","name":"tv","active":true,"rxbytes":5250000,"txbytes":100000,"interface":{"id":"Bridge0"},"port":"2"},
- {"mac":"02:00:00:00:00:13","ip":"192.168.10.4","hostname":"old","active":false,"rxbytes":9000,"txbytes":9000,"interface":{"id":"Bridge0"}}]}`
+ {"mac":"02:00:00:00:00:11","ip":"192.168.1.2","name":"phone","active":true,"rxbytes":1000126000,"txbytes":25500,"interface":{"id":"Bridge0"},"ssid":"HomeNet","ap":"WifiMaster1/AccessPoint0","rssi":-48},
+ {"mac":"02:00:00:00:00:12","ip":"192.168.1.3","name":"tv","active":true,"rxbytes":5250000,"txbytes":100000,"interface":{"id":"Bridge0"},"port":"2"},
+ {"mac":"02:00:00:00:00:13","ip":"192.168.1.4","hostname":"old","active":false,"rxbytes":9000,"txbytes":9000,"interface":{"id":"Bridge0"}}]}`
 
 func TestTrafficMonitor(t *testing.T) {
 	a, b := ParseHostsT([]byte(hostsA)), ParseHostsT([]byte(hostsB))

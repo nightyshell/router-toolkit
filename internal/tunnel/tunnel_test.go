@@ -20,7 +20,7 @@ func TestFindURL(t *testing.T) {
 		{"pinggy", "https://nseos-195-133-255-210.free.pinggy.net", "https://nseos-195-133-255-210.free.pinggy.net"},
 		{"serveo", "Forwarding HTTP traffic from https://ea2e1f9de7d331c7-195-133-255-210.serveousercontent.com", "https://ea2e1f9de7d331c7-195-133-255-210.serveousercontent.com"},
 		{"serveo", "Tip (1): Add your SSH key ... https://console.serveo.net/settings?n=1", ""},
-		{"cloudflared", "2026-12-09T08:12:14Z INF |  https://they-operational-richard-farmer.trycloudflare.com    |", "https://they-operational-richard-farmer.trycloudflare.com"},
+		{"cloudflared", "2026-12-09T08:12:14Z INF |  https://example-tunnel-two.trycloudflare.com    |", "https://example-tunnel-two.trycloudflare.com"},
 		{"cloudflared", "Requesting new quick Tunnel on trycloudflare.com...", ""},
 		{"cloudflared", "failed to request quick Tunnel: Post \"https://api.trycloudflare.com/tunnel\"", ""},
 	}
@@ -112,8 +112,8 @@ func TestCloudPubURL(t *testing.T) {
 	if !ok || !p.RF || p.Prepare == nil || Providers[0].ID != "cloudpub" {
 		t.Fatal("cloudpub должен быть первым и российским")
 	}
-	line := "Сервис опубликован: [rtk] http://127.0.0.1:8080 -> https://wildly-suitable-fish.cloudpub.ru:443/"
-	if u := FindURL(p, line); u != "https://wildly-suitable-fish.cloudpub.ru" {
+	line := "Сервис опубликован: [rtk] http://127.0.0.1:8080 -> https://example-tunnel.cloudpub.ru:443/"
+	if u := FindURL(p, line); u != "https://example-tunnel.cloudpub.ru" {
 		t.Fatalf("URL: %q", u)
 	}
 	if u := FindURL(p, "см. https://cloudpub.ru/docs"); u != "" {

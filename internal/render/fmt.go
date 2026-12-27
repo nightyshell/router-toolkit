@@ -605,7 +605,7 @@ func clientName(name, host string) string {
 
 var autoNameRe = regexp.MustCompile(` - .+ - \d{4}-\d{2}-\d{2} \d{2}:\d{2}$`)
 
-// dedupClients склеивает записи одного MAC (на железе: одно устройство с двумя IP — 192.168.10.77
+// dedupClients склеивает записи одного MAC (на железе: одно устройство с двумя IP — 192.168.1.77
 // по DHCP и 172.16.x.x — давало две строки). Основной IP — из записи с DHCP-арендой.
 func dedupClients(in []Client) []Client {
 	idx := map[string]int{}
