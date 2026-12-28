@@ -31,6 +31,7 @@ type Manifest struct {
 	LaterFiles    []string            `json:"later_files,omitempty"`     // их файлы, перенесённые на USB
 	LaterPkgFiles map[string][]string `json:"later_pkg_files,omitempty"` // файлы каждого доустановленного пакета
 	Updated       int64               `json:"updated"`
+	InstalledAt   int64               `json:"installed_at,omitempty"` // когда rtk записал установку приложения (ставится один раз)
 }
 
 // protectedPkgs — базовые пакеты Entware/rtk: никогда не записываем и не удаляем.
@@ -179,8 +180,12 @@ func merge(a, b []string) []string {
 // panel=true — изменения от установки веб-панели z2k (помечаются отдельно).
 func recordManifest(root string, a App, before snap, usb string, panel bool) {
 	after := takeSnap(root, a)
+	_, hadManifest := LoadManifest(root, a.ID)
 	m, _ := LoadManifest(root, a.ID)
 	m.ID = a.ID
+	if !hadManifest && !panel && m.InstalledAt == 0 {
+		m.InstalledAt = time.Now().Unix() // только при первой записи: обновление и панель время не сдвигают
+	}
 	inits := diffNew(before.inits, after.inits, func(n string) bool { return !protectedInit(n) })
 	repos := diffNew(before.repos, after.repos, nil)
 	pkgs := diffNew(before.pkgs, after.pkgs, func(n string) bool { return !protectedPkgs[n] })

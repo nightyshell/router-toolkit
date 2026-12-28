@@ -3,7 +3,9 @@ package appcat
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 )
 
 type fakePkg struct {
@@ -190,6 +192,10 @@ func TestExistingCandidatesByProcess(t *testing.T) {
 		{"nano", "", []string{"opt/bin/nano"}},
 	})
 	usbApp(t, root, "awg-manager")
+	base := time.Now().Add(-time.Hour)
+	setListTime(t, root, "awg-manager", base)
+	setListTime(t, root, "ttyd", base.Add(time.Minute))
+	setListTime(t, root, "libfoo", base.Add(time.Minute))
 	fakeProc(t, map[string][3]string{
 		"100": {"1", filepath.Join(root, "usb/rtk-apps/awg-manager/opt/bin/awg-manager"), "awg-manager"},
 		"101": {"100", filepath.Join(root, "opt/bin/ttyd"), "ttyd"},
@@ -225,5 +231,120 @@ func TestRemoveLaterKeepsNeeded(t *testing.T) {
 	users := st.reverseUsers("libfoo")
 	if len(users) != 2 {
 		t.Fatalf("reverseUsers: %v", users)
+	}
+}
+
+func setListTime(t *testing.T, root, pkg string, at time.Time) {
+	p := filepath.Join(root, "opt/lib/opkg/info", pkg+".list")
+	if err := os.Chtimes(p, at, at); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func setMaps(t *testing.T, pid, content string) {
+	if err := os.WriteFile(filepath.Join(ProcRoot, pid, "maps"), []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func candNames(c []LaterCandidate) []string {
+	var n []string
+	for _, x := range c {
+		n = append(n, x.Pkg)
+	}
+	return n
+}
+
+// z2k: lighttpd (веб-панель) запущен скриптом z2k, но нужен lighttpd-mod-cgi — не кандидат,
+// поэтому его библиотеки libnettle и libgmp тоже не предлагаются.
+func TestExistingCandidatesZ2KLighttpdLibsNotOffered(t *testing.T) {
+	root := setupRoot(t, []fakePkg{
+		{"lighttpd", "libnettle, libgmp, libpcre2, libc", []string{"opt/sbin/lighttpd"}},
+		{"lighttpd-mod-cgi", "lighttpd", []string{"opt/lib/lighttpd/mod_cgi.so"}},
+		{"libnettle", "libgmp, libc", []string{"opt/lib/libnettle.so.8"}},
+		{"libgmp", "libc", []string{"opt/lib/libgmp.so.10"}},
+		{"libpcre2", "libc", []string{"opt/lib/libpcre2-8.so.0"}},
+		{"libc", "", nil},
+	})
+	usbApp(t, root, "z2k")
+	base := time.Now().Add(-2 * time.Hour)
+	mp := manifestPath(root, "z2k")
+	if err := os.Chtimes(mp, base, base); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{"lighttpd", "lighttpd-mod-cgi", "libnettle", "libgmp", "libpcre2"} {
+		setListTime(t, root, p, base.Add(time.Hour))
+	}
+	fakeProc(t, map[string][3]string{
+		"100": {"1", "/bin/sh", "sh|/opt/etc/init.d/S99z2k|start"},
+		"101": {"100", filepath.Join(root, "opt/sbin/lighttpd"), "lighttpd|-f|/opt/etc/lighttpd/z2k.conf"},
+	})
+	setMaps(t, "101", "77a0 r-xp /opt/lib/libnettle.so.8\n77b0 r-xp /opt/lib/libgmp.so.10\n77c0 r-xp /opt/lib/libpcre2-8.so.0\n")
+	if got := candNames(ExistingLaterCandidates(root, mustApp(t, "z2k"))); len(got) != 0 {
+		t.Fatalf("z2k: лишние кандидаты %v", got)
+	}
+
+	// даже если от lighttpd никто не зависит, но он поставлен раньше z2k — не кандидат, и его библиотеки тоже
+	root2 := setupRoot(t, []fakePkg{
+		{"lighttpd", "libnettle, libgmp", []string{"opt/sbin/lighttpd"}},
+		{"libnettle", "libgmp", []string{"opt/lib/libnettle.so.8"}},
+		{"libgmp", "", []string{"opt/lib/libgmp.so.10"}},
+	})
+	usbApp(t, root2, "z2k")
+	mp2 := manifestPath(root2, "z2k")
+	_ = os.Chtimes(mp2, base, base)
+	for _, p := range []string{"lighttpd", "libnettle", "libgmp"} {
+		setListTime(t, root2, p, base.Add(-time.Hour))
+	}
+	fakeProc(t, map[string][3]string{
+		"100": {"1", "/bin/sh", "sh|/opt/etc/init.d/S99z2k|start"},
+		"101": {"100", filepath.Join(root2, "opt/sbin/lighttpd"), "lighttpd"},
+	})
+	if got := candNames(ExistingLaterCandidates(root2, mustApp(t, "z2k"))); len(got) != 0 {
+		t.Fatalf("z2k: пакет, поставленный раньше приложения, предложен: %v", got)
+	}
+}
+
+// AWG Manager: ttyd — потомок awg-manager, поставлен позже; его библиотеки того же времени — кандидаты,
+// libcap (поставлен раньше) и общие zlib/libopenssl — нет.
+func TestExistingCandidatesAWGMTtyd(t *testing.T) {
+	root := setupRoot(t, []fakePkg{
+		{"awg-manager", "libopenssl, zlib", []string{"opt/bin/awg-manager"}},
+		{"ttyd", "libwebsockets-full, libcap, libc", []string{"opt/bin/ttyd"}},
+		{"libwebsockets-full", "libuv, libcap, zlib, libopenssl", []string{"opt/lib/libwebsockets.so.19"}},
+		{"libuv", "libc", []string{"opt/lib/libuv.so.1"}},
+		{"libjson-c", "libc", []string{"opt/lib/libjson-c.so.5"}},
+		{"libubox", "libc", []string{"opt/lib/libubox.so"}},
+		{"libcap", "libc", []string{"opt/lib/libcap.so.2"}},
+		{"zlib", "libc", []string{"opt/lib/libz.so.1"}},
+		{"libopenssl", "libc", []string{"opt/lib/libssl.so.3"}},
+		{"curl", "zlib, libopenssl", []string{"opt/bin/curl"}},
+		{"libc", "", nil},
+	})
+	// libjson-c и libubox — зависимости libwebsockets-full (отдельными строками status не задать через deps выше)
+	sp := filepath.Join(root, "opt/lib/opkg/status")
+	b, _ := os.ReadFile(sp)
+	s := strings.Replace(string(b), "Depends: libuv, libcap, zlib, libopenssl", "Depends: libuv, libjson-c, libubox, libcap, zlib, libopenssl", 1)
+	_ = os.WriteFile(sp, []byte(s), 0o644)
+	usbApp(t, root, "awg-manager")
+	base := time.Now().Add(-3 * time.Hour)
+	setListTime(t, root, "awg-manager", base)
+	setListTime(t, root, "libcap", base.Add(-time.Hour))
+	setListTime(t, root, "zlib", base.Add(-2*time.Hour))
+	setListTime(t, root, "libopenssl", base.Add(-2*time.Hour))
+	for _, p := range []string{"ttyd", "libwebsockets-full", "libuv", "libjson-c", "libubox"} {
+		setListTime(t, root, p, base.Add(time.Hour))
+	}
+	fakeProc(t, map[string][3]string{
+		"100": {"1", filepath.Join(root, "usb/rtk-apps/awg-manager/opt/bin/awg-manager"), "awg-manager"},
+		"101": {"100", filepath.Join(root, "opt/bin/ttyd"), "ttyd"},
+		"102": {"1", filepath.Join(root, "opt/bin/curl"), "curl"},
+	})
+	setMaps(t, "101", "1 r-xp /opt/lib/libwebsockets.so.19\n2 r-xp /opt/lib/libuv.so.1\n3 r-xp /opt/lib/libjson-c.so.5\n4 r-xp /opt/lib/libubox.so\n5 r-xp /opt/lib/libcap.so.2\n")
+	setMaps(t, "100", "1 r-xp /opt/lib/libssl.so.3\n2 r-xp /opt/lib/libz.so.1\n")
+	got := candNames(ExistingLaterCandidates(root, mustApp(t, "awg-manager")))
+	want := []string{"libjson-c", "libubox", "libuv", "libwebsockets-full", "ttyd"}
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("AWGM: кандидаты %v, ожидались %v", got, want)
 	}
 }

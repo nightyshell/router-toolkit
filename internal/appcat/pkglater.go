@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -339,47 +340,119 @@ type LaterCandidate struct {
 
 // ExistingLaterCandidates — уже установленные пакеты, поставленные приложением (по работающим процессам:
 // программа пакета запущена самим приложением), плюс их зависимости, поставленные в то же время.
+//
+// Правила (строгие, чтобы не предлагать чужое):
+//   - пакет поставлен позже самого приложения;
+//   - программа-кандидат запущена приложением, и сам пакет никому, кроме набора, не нужен;
+//   - библиотека добавляется, только если каждый установленный пакет, который от неё зависит,
+//     входит в набор кандидатов, и каждый процесс, который держит её в памяти, — программа
+//     из пакета-кандидата (или само приложение).
 func ExistingLaterCandidates(root string, a App) []LaterCandidate {
-	m, _ := LoadManifest(root, a.ID)
+	m, haveManifest := LoadManifest(root, a.ID)
 	st := readStatus(root)
 	own := opkgOwners(root)
-	seed := map[string]bool{}
-	for _, p := range allProcs() {
-		if p.exe == "" || appOfProc(p) != "" {
-			continue
+	appTime := appInstallTime(root, a, m, haveManifest)
+	procs := allProcs()
+
+	pkgOf := func(p procEntry) string {
+		if p.exe == "" {
+			return ""
+		}
+		prefix := strings.TrimSuffix(root, "/") + "/"
+		rel := strings.TrimPrefix(p.exe, prefix)
+		rel = strings.TrimPrefix(rel, "/")
+		if pkg, ok := ownerOf(own, rel); ok {
+			return pkg
 		}
 		exe := p.exe
 		if r, err := filepath.EvalSymlinks(exe); err == nil {
 			exe = r
 		}
-		rel := strings.TrimPrefix(p.exe, strings.TrimSuffix(root, "/")+"/")
-		rel = strings.TrimPrefix(rel, "/")
-		pkg, ok := ownerOf(own, rel)
-		if !ok {
-			// exe может вести на USB-копию
-			if i := strings.Index(exe, "/rtk-apps/"); i >= 0 {
-				continue
+		if i := strings.Index(exe, "/rtk-apps/"); i >= 0 {
+			rest := exe[i+len("/rtk-apps/"):]
+			if j := strings.Index(rest, "/"); j >= 0 {
+				if pkg, ok := ownerOf(own, rest[j+1:]); ok {
+					return pkg
+				}
 			}
+		}
+		return ""
+	}
+
+	// программы, запущенные приложением
+	launched := map[string]bool{}
+	for _, p := range procs {
+		if p.exe == "" || appOfProc(p) != "" {
 			continue
 		}
-		if inSet(m.LaterPkgs, pkg) || !eligible(root, a, pkg, st) {
+		pkg := pkgOf(p)
+		if pkg == "" {
 			continue
 		}
 		if chainApp(p.pid) == a.ID || parentApp(p) == a.ID {
-			seed[pkg] = true
+			launched[pkg] = true
 		}
 	}
-	set := map[string]bool{}
-	for s := range seed {
-		for _, p := range withDeps(root, a, []string{s}, st, listTime(root, s), nil) {
-			set[p] = true
+
+	afterApp := func(pkg string) bool {
+		if appTime.IsZero() {
+			return true // время установки приложения неизвестно — решают остальные проверки
 		}
+		t := pkgInstallTime(root, pkg)
+		return !t.IsZero() && t.After(appTime)
 	}
-	var r []LaterCandidate
-	for p := range set {
-		if !safeForApp(root, a, p, set, st) {
+	recorded := func(pkg string) bool {
+		return inSet(m.Pkgs, pkg) || inSet(m.PanelPkg, pkg) || inSet(m.LaterPkgs, pkg)
+	}
+
+	cand := map[string]bool{}
+	for pkg := range launched {
+		if recorded(pkg) || !eligible(root, a, pkg, st) || !afterApp(pkg) {
 			continue
 		}
+		cand[pkg] = true
+	}
+	// программа не должна быть нужна никому вне набора (например, lighttpd нужен lighttpd-mod-cgi)
+	for changed := true; changed; {
+		changed = false
+		for pkg := range cand {
+			if !safeForApp(root, a, pkg, cand, st) {
+				delete(cand, pkg)
+				changed = true
+			}
+		}
+	}
+
+	// библиотеки: только зависимости кандидатов, нужные только кандидатам
+	for changed := true; changed; {
+		changed = false
+		for p := range cand {
+			for _, d := range st[p] {
+				if cand[d] || recorded(d) || !eligible(root, a, d, st) || !afterApp(d) {
+					continue
+				}
+				dt := listTime(root, d).Sub(listTime(root, p))
+				if dt < -3*time.Minute || dt > 3*time.Minute {
+					continue
+				}
+				users := st.reverseUsers(d)
+				ok := len(users) > 0
+				for _, u := range users {
+					if !cand[u] {
+						ok = false
+					}
+				}
+				if !ok || mappedOutsideCandidates(root, a.ID, d, cand, pkgOf) || mappedByOthers(root, a.ID, pkgFiles(root, d)) {
+					continue
+				}
+				cand[d] = true
+				changed = true
+			}
+		}
+	}
+
+	var r []LaterCandidate
+	for p := range cand {
 		c := LaterCandidate{Pkg: p, Files: pkgFiles(root, p)}
 		for _, f := range c.Files {
 			if fi, err := os.Lstat(filepath.Join(root, f)); err == nil && fi.Mode().IsRegular() {
@@ -390,6 +463,81 @@ func ExistingLaterCandidates(root string, a App) []LaterCandidate {
 	}
 	sort.Slice(r, func(i, j int) bool { return r[i].Pkg < r[j].Pkg })
 	return r
+}
+
+// appInstallTime — когда установлено приложение: записанное время, иначе время пакета приложения,
+// иначе время последней записи манифеста (не раньше установки). Нулевое — неизвестно.
+func appInstallTime(root string, a App, m Manifest, have bool) time.Time {
+	if m.InstalledAt > 0 {
+		return time.Unix(m.InstalledAt, 0)
+	}
+	if a.Pkg != "" {
+		if t := pkgInstallTime(root, a.Pkg); !t.IsZero() {
+			return t
+		}
+	}
+	if have {
+		if fi, err := os.Stat(manifestPath(root, a.ID)); err == nil {
+			return fi.ModTime()
+		}
+	}
+	return time.Time{}
+}
+
+// pkgInstallTime — время установки пакета: Installed-Time из базы opkg, иначе время файла .list.
+func pkgInstallTime(root, pkg string) time.Time {
+	b, _ := os.ReadFile(filepath.Join(root, "opt/lib/opkg/status"))
+	cur := ""
+	for _, l := range strings.Split(string(b), "\n") {
+		switch {
+		case strings.HasPrefix(l, "Package: "):
+			cur = strings.TrimSpace(l[9:])
+		case strings.HasPrefix(l, "Installed-Time: ") && cur == pkg:
+			var sec int64
+			if _, err := fmt.Sscanf(strings.TrimSpace(l[16:]), "%d", &sec); err == nil && sec > 0 {
+				return time.Unix(sec, 0)
+			}
+		}
+	}
+	return listTime(root, pkg)
+}
+
+// mappedOutsideCandidates — библиотеку пакета держат в памяти процессы, которые не являются
+// программами из пакетов-кандидатов и не принадлежат самому приложению.
+func mappedOutsideCandidates(root, appID, pkg string, cand map[string]bool, pkgOf func(procEntry) string) bool {
+	var libs []string
+	for _, f := range pkgFiles(root, pkg) {
+		if strings.HasPrefix(f, "opt/lib/") {
+			libs = append(libs, filepath.Base(f))
+		}
+	}
+	if len(libs) == 0 {
+		return false
+	}
+	for _, p := range allProcs() {
+		if p.pid == os.Getpid() {
+			continue
+		}
+		b, err := os.ReadFile(filepath.Join(ProcRoot, strconv.Itoa(p.pid), "maps"))
+		if err != nil {
+			continue
+		}
+		hit := false
+		for _, lib := range libs {
+			if strings.Contains(string(b), "/"+lib) {
+				hit = true
+				break
+			}
+		}
+		if !hit {
+			continue
+		}
+		if cand[pkgOf(p)] || appOfProc(p) == appID {
+			continue
+		}
+		return true
+	}
+	return false
 }
 
 func parentApp(p procEntry) string {
