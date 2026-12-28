@@ -307,6 +307,7 @@ func HandlePkgChanges(root string, changed, removed []string, apps map[string]bo
 // ReconcileLater доделывает отложенное: переносит записанные пакеты, чьи файлы снова оказались
 // во встроенной памяти (после обновления пакета или когда USB был недоступен).
 func ReconcileLater(root string, out io.Writer) {
+	defer reconcileLoose(root, out)
 	for _, a := range Catalog {
 		m, ok := LoadManifest(root, a.ID)
 		if !ok || (len(m.LaterPkgs) == 0 && len(m.LaterPending) == 0) {
@@ -462,6 +463,8 @@ func ExistingLaterCandidates(root string, a App) []LaterCandidate {
 		r = append(r, c)
 	}
 	sort.Slice(r, func(i, j int) bool { return r[i].Pkg < r[j].Pkg })
+	r = append(r, looseCandidates(root, a)...)
+	sort.Slice(r, func(i, j int) bool { return r[i].Pkg < r[j].Pkg })
 	return r
 }
 
@@ -600,6 +603,13 @@ func RemoveLaterPkgs(ctx context.Context, root string, a App, out io.Writer) {
 			if t, _ := os.Readlink(p); m.USBDir != "" && strings.HasPrefix(t, m.USBDir+"/") {
 				_ = os.Remove(p)
 			}
+		}
+	}
+	// отдельные файлы, которые ещё не были перенесены (USB был недоступен)
+	for _, f := range m.LaterLoosePending {
+		p := filepath.Join(root, f)
+		if st, err := os.Lstat(p); err == nil && st.Mode().IsRegular() && isLooseCandidate(f) {
+			_ = os.Remove(p)
 		}
 	}
 }

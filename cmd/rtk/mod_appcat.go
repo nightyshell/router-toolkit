@@ -33,6 +33,7 @@ func (appcatMod) Name() string { return "apps" }
 func (appcatMod) Start(ctx context.Context, _ *core.Env) error {
 	// слежение за пакетами, которые приложения каталога доустанавливают сами (перенос на USB)
 	safe.Go("apps: слежение за opkg", func() { appcat.WatchOpkg(ctx, appRoot, log.Writer()) })
+	safe.Go("apps: слежение за файлами приложений", func() { appcat.WatchLooseFiles(ctx, appRoot, log.Writer()) })
 	return nil
 }
 
@@ -251,7 +252,7 @@ func cmdAppCatalog(ctx context.Context, env *core.Env, a []string) error {
 			return err
 		}
 		defer release()
-		n, err := appcat.MoveLaterPkgs(appRoot, app, names, env.Out)
+		n, err := appcat.MoveLaterCandidates(appRoot, app, names, env.Out)
 		rlog.PersistEvent("apps later to usb: %s — %d файлов", app.ID, n)
 		if err != nil {
 			return err
