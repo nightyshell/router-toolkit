@@ -218,7 +218,7 @@ func TestAdminsRightsSuspendRemove(t *testing.T) {
 		t.Fatal("закрытый администратор должен быть как посторонний")
 	}
 	c, _ = e.m.last("editMessageText")
-	if !strings.Contains(c.Form["text"], "доступ закрыт") || !strings.Contains(c.Form["reply_markup"], "w:ado:2002") {
+	if !strings.Contains(c.Form["text"], "приостановлен") || !strings.Contains(c.Form["reply_markup"], "w:ado:2002") {
 		t.Fatalf("после закрытия: %v", c.Form)
 	}
 	// снова открыть на 3 дня

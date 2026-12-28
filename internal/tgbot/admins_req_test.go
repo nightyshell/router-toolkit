@@ -36,7 +36,7 @@ func TestAdminsAccessRequest(t *testing.T) {
 	// экран администраторов показывает запрос
 	b.dispatch(ctx, cbFrom(tOwner, tOwner, "w:adm:"))
 	r, _ := e.m.last("editMessageText")
-	if !strings.Contains(r.Form["text"], "Запросы доступа") || !strings.Contains(r.Form["reply_markup"], "w:adq:2002") {
+	if !strings.Contains(r.Form["text"], "Запросы доступа") || !strings.Contains(r.Form["reply_markup"], "w:arq:2002") {
 		t.Fatalf("экран: %v", r.Form)
 	}
 	// администратор не может одобрить

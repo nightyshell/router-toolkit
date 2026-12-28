@@ -55,6 +55,7 @@ type admCand struct {
 	Name     string
 	User     string
 	Reenable bool
+	Change   bool
 }
 
 type knownUser struct {
@@ -586,7 +587,7 @@ func (b *Bot) admScreen(ctx context.Context, chat, msg int64, note string) {
 	if note != "" {
 		t.WriteString(note + "\n\n")
 	}
-	t.WriteString("👑 <b>Администраторы</b>\nАдминистратор может делать всё то же, что владелец, но не может добавлять, закрывать и удалять администраторов.\n")
+	t.WriteString("👑 <b>Администраторы</b>\nАдминистратор может делать всё то же, что владелец, но не может добавлять, приостанавливать и удалять администраторов.\n")
 	var rows [][]button
 	if len(list) == 0 {
 		t.WriteString("\nАдминистраторов пока нет.")
@@ -596,34 +597,47 @@ func (b *Bot) admScreen(ctx context.Context, chat, msg int64, note string) {
 		st := ""
 		switch {
 		case a.Exp:
-			st = "⌛ срок истёк, доступ закрыт"
+			st = "⌛ срок истёк, ⏸ приостановлен"
 		case a.Off:
-			st = "⏸ доступ закрыт"
+			st = "⏸ приостановлен"
 		case a.Until == 0:
-			st = "✅ доступ открыт, бессрочно"
+			st = "✅ активен, бессрочно"
 		case !trusted:
-			st = "⏳ доступ открыт до " + time.Unix(a.Until, 0).Local().Format("02.01 15:04") + " (часы роутера ещё не точны)"
+			st = "⏳ активен до " + time.Unix(a.Until, 0).Local().Format("02.01 15:04") + " (часы роутера ещё не точны)"
 		default:
-			st = "✅ доступ открыт, осталось " + admRemain(a.Until-now)
+			st = "✅ активен, осталось " + admRemain(a.Until-now)
 		}
 		fmt.Fprintf(&t, "\n• %s\n   %s", admLabel(a), st)
-		if owner {
-			if a.Off {
-				rows = append(rows, []button{{"▶️ Открыть доступ: " + truncRunes(admShort(a), 18), "w:ado:" + id},
-					{"🗑 " + truncRunes(admShort(a), 14), "w:add:" + id}})
-			} else {
-				rows = append(rows, []button{{"⏸ Закрыть доступ: " + truncRunes(admShort(a), 18), "w:ads:" + id},
-					{"🗑 " + truncRunes(admShort(a), 14), "w:add:" + id}})
-			}
-		}
+		rows = append(rows, []button{{"👤 " + admShortName(a.Name, a.User, a.ID) + " · " + admStatusShort(a, now, trusted), "w:adu:" + id}})
 	}
 	if owner {
 		b.amu.Lock()
 		reqs := append([]accessReq(nil), b.reqs...)
+		invs := append([]adminInvite(nil), b.invites...)
+		invNow, invTrusted := b.admNowLocked()
 		b.amu.Unlock()
+		pending := map[int64]bool{}
 		n := 0
+		for _, v := range invs {
+			if v.PendID == 0 && !inviteActive(v, invNow, invTrusted) {
+				continue
+			}
+			if n == 0 {
+				t.WriteString("\n\n✉️ <b>Приглашения:</b>")
+			}
+			n++
+			d, _ := admDuration(v.Dur)
+			lbl := "✉️ Приглашение · " + d.Label + " · до " + time.Unix(v.Expires, 0).Local().Format("15:04")
+			if v.PendID != 0 {
+				pending[v.PendID] = true
+				lbl = "✉️ " + admShortName(v.PendNm, v.PendUsr, v.PendID) + " · ждёт решения"
+			}
+			t.WriteString("\n• " + htmlEsc(strings.TrimPrefix(lbl, "✉️ ")))
+			rows = append(rows, []button{{lbl, "w:aip:" + v.Code}})
+		}
+		n = 0
 		for _, r := range reqs {
-			if r.Ignored {
+			if r.Ignored || pending[r.ID] {
 				continue
 			}
 			if n == 0 {
@@ -631,8 +645,7 @@ func (b *Bot) admScreen(ctx context.Context, chat, msg int64, note string) {
 			}
 			n++
 			t.WriteString("\n• " + reqLabel(r))
-			id := strconv.FormatInt(r.ID, 10)
-			rows = append(rows, []button{{"👑 Сделать администратором: " + truncRunes(reqShort(r), 16), "w:adq:" + id}, {"🚫", "w:adi:" + id}})
+			rows = append(rows, []button{{"🙋 " + admShortName(r.Name, r.User, r.ID), "w:arq:" + strconv.FormatInt(r.ID, 10)}})
 		}
 		t.WriteString("\n\nСамый простой способ: «🔗 Пригласить по ссылке» — бот сделает одноразовую ссылку, отправьте её нужному человеку.\n\nДругие способы:\n🙋 попросить человека написать этому боту /start — вам придёт запрос с кнопкой «Сделать администратором»;\n📇 выбрать человека из контактов кнопкой внизу экрана;\n✉️ переслать сюда любое его сообщение;\n✏️ прислать его @ник — если он уже писал этому боту.")
 		rows = append(rows, []button{{"🔗 Пригласить по ссылке", "w:aiv:"}}, []button{{"📇 Выбрать из контактов", "w:adc:"}}, []button{{"✉️ Переслать сообщение или ввести @ник", "w:adf:"}})
@@ -731,7 +744,10 @@ func (b *Bot) admAskDuration(ctx context.Context, chat, msg int64, c admCand) {
 	who := admLabel(adminRec{ID: c.ID, Name: c.Name, User: c.User})
 	q := "На какой срок дать доступ администратора?"
 	if c.Reenable {
-		q = "На какой срок снова открыть доступ?"
+		q = "На какой срок возобновить доступ?"
+	}
+	if c.Change {
+		q = "Новый срок (считается от текущего момента):"
 	}
 	b.show(ctx, chat, msg, "👤 "+who+"\n\n"+q, rows)
 }
@@ -789,7 +805,7 @@ func (b *Bot) admConfirm(ctx context.Context, chat, msg int64, c admCand) {
 	d.WriteString("\nID: " + strconv.FormatInt(c.ID, 10))
 	q := "Вы уверены, что хотите добавить этого человека администратором?"
 	if c.Reenable {
-		q = "Этот человек уже есть в списке, но его доступ закрыт. Снова открыть ему доступ администратора?"
+		q = "Этот человек уже есть в списке, но его доступ приостановлен. Возобновить ему доступ администратора?"
 	}
 	b.showMode(ctx, chat, msg, q+"\n"+d.String(), [][]button{
 		{{"✅ Да, выбрать срок", "w:ady:"}},
@@ -803,11 +819,33 @@ func (b *Bot) admStep(ctx context.Context, chat, msg int64, step, arg string) {
 		b.admScreen(ctx, chat, msg, "")
 		return
 	}
+	if step == "adu" && !b.isTrueOwner(chat) && b.isOwner(chat) { // администратор: подробности без действий
+		id, _ := strconv.ParseInt(arg, 10, 64)
+		b.admDetail(ctx, chat, msg, id, "")
+		return
+	}
 	if b.admDenied(ctx, chat, msg) {
 		return
 	}
 	id, _ := strconv.ParseInt(arg, 10, 64)
 	switch step {
+	case "adu":
+		b.admDetail(ctx, chat, msg, id, "")
+	case "arq":
+		b.admReqDetail(ctx, chat, msg, id)
+	case "aip":
+		b.admInviteDetail(ctx, chat, msg, arg)
+	case "atd":
+		a, ok := b.admFind(id)
+		if !ok {
+			b.admScreen(ctx, chat, msg, "Не найден.")
+			return
+		}
+		st := b.state(chat)
+		b.mu.Lock()
+		st.admCand = &admCand{ID: a.ID, Name: a.Name, User: a.User, Change: true}
+		b.mu.Unlock()
+		b.admAskDuration(ctx, chat, msg, admCand{ID: a.ID, Name: a.Name, User: a.User, Change: true})
 	case "adm":
 		st := b.state(chat)
 		b.mu.Lock()
@@ -843,9 +881,9 @@ func (b *Bot) admStep(ctx context.Context, chat, msg int64, step, arg string) {
 	case "ads":
 		note := "Не найден."
 		if b.admSetOff(id) {
-			note = "⏸ Доступ закрыт. Администратор остался в списке, доступ можно открыть снова."
+			note = "⏸ Доступ приостановлен. Администратор остался в списке, доступ можно возобновить."
 		}
-		b.admScreen(ctx, chat, msg, note)
+		b.admDetail(ctx, chat, msg, id, note)
 	case "ado":
 		b.amu.Lock()
 		i := b.admFindLocked(id)
@@ -898,13 +936,16 @@ func (b *Bot) admStep(ctx context.Context, chat, msg int64, step, arg string) {
 		}
 		verb := "✅ Администратор добавлен: "
 		if c.Reenable {
-			verb = "▶️ Доступ снова открыт: "
+			verb = "▶️ Доступ возобновлён: "
+		}
+		if c.Change {
+			verb = "⏳ Срок изменён: "
 		}
 		term := "бессрочно"
 		if a.Until > 0 {
 			term = "до " + time.Unix(a.Until, 0).Local().Format("02.01.2006 15:04")
 		}
-		if !c.Reenable {
+		if !c.Reenable && !c.Change {
 			safe.Go("tgbot/admins-hello", func() {
 				ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 				defer cancel()
@@ -1156,6 +1197,16 @@ func (b *Bot) admAccessRequest(ctx context.Context, m *message) {
 		}
 	}
 	notify := !r.Notified && !r.Ignored
+	pend := false
+	for _, v := range b.invites {
+		if v.PendID == u.ID {
+			pend = true
+		}
+	}
+	if pend {
+		notify = false
+		reply = false
+	}
 	if notify {
 		r.Notified = true
 	}
@@ -1194,8 +1245,15 @@ func (b *Bot) admReqStep(ctx context.Context, chat, msg int64, step, arg string)
 		return
 	}
 	id, _ := strconv.ParseInt(arg, 10, 64)
-	b.amu.Lock()
+	if step == "adq" {
+		if inv, ok := b.admPendingInvite(id); ok {
+			// человек уже открыл приглашение: срок выбран при создании, второй раз не спрашиваем
+			b.admInviteDecide(ctx, chat, msg, inv.Code, true)
+			return
+		}
+	}
 	var found *accessReq
+	b.amu.Lock()
 	for i := range b.reqs {
 		if b.reqs[i].ID == id {
 			found = &b.reqs[i]

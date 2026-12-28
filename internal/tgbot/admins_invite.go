@@ -205,7 +205,14 @@ func (b *Bot) admInviteStart(ctx context.Context, m *message) bool {
 	chat := m.Chat.ID
 	bad := "Ссылка-приглашение недействительна, уже использована или устарела. Попросите владельца бота прислать новую."
 	if b.allowed(m.From.ID) {
-		_ = b.api(ctx, "sendMessage", url.Values{"chat_id": {strconv.FormatInt(chat, 10)}, "text": {"У вас уже есть доступ к этому боту. Отправьте /start, чтобы открыть меню."}}, nil)
+		// лишнего сообщения не шлём: просто открываем или обновляем меню
+		b.deleteMsg(ctx, chat, m.MessageID)
+		if p := b.panelOf(chat); p > 0 {
+			b.setRoute(chat, "menu")
+			b.mainMenu(ctx, chat, p)
+		} else {
+			b.liveMenu(ctx, chat, "")
+		}
 		return true
 	}
 	b.amu.Lock()
@@ -268,7 +275,7 @@ func (b *Bot) admInviteDecide(ctx context.Context, chat, msg int64, code string,
 	}
 	if idx < 0 {
 		b.amu.Unlock()
-		b.show(ctx, chat, msg, "Это приглашение уже обработано.", [][]button{{{"◀ К администраторам", "w:adm:"}}})
+		b.admInviteResult(ctx, chat, msg, "Это приглашение уже обработано.")
 		return
 	}
 	inv := b.invites[idx]
@@ -278,13 +285,13 @@ func (b *Bot) admInviteDecide(ctx context.Context, chat, msg int64, code string,
 	who := adminRec{ID: inv.PendID, Name: inv.PendNm, User: inv.PendUsr}
 	if !yes {
 		_ = b.api(ctx, "sendMessage", url.Values{"chat_id": {strconv.FormatInt(inv.PendID, 10)}, "text": {"Владелец не подтвердил приглашение. Доступ не выдан."}}, nil)
-		b.show(ctx, chat, msg, "❌ Приглашение отклонено: "+admLabel(who)+" не добавлен.", [][]button{{{"◀ К администраторам", "w:adm:"}}})
+		b.admInviteResult(ctx, chat, msg, "❌ Отклонено: "+admShortName(who.Name, who.User, who.ID))
 		return
 	}
 	d, _ := admDuration(inv.Dur)
 	a, err := b.admAdd(admCand{ID: inv.PendID, Name: inv.PendNm, User: inv.PendUsr}, d)
 	if err != nil {
-		b.show(ctx, chat, msg, "❌ "+err.Error(), [][]button{{{"◀ К администраторам", "w:adm:"}}})
+		b.admInviteResult(ctx, chat, msg, "❌ "+err.Error())
 		return
 	}
 	b.admDropReq(a.ID)
@@ -299,5 +306,23 @@ func (b *Bot) admInviteDecide(ctx context.Context, chat, msg int64, code string,
 	if a.Until > 0 {
 		term = "до " + time.Unix(a.Until, 0).Local().Format("02.01.2006 15:04")
 	}
-	b.show(ctx, chat, msg, "✅ Администратор добавлен: "+admLabel(a)+" — "+term+".", [][]button{{{"◀ К администраторам", "w:adm:"}}})
+	dl, _ := admDuration(inv.Dur)
+	_ = term
+	b.admInviteResult(ctx, chat, msg, "✅ "+admShortName(a.Name, a.User, a.ID)+" — администратор, "+dl.Label)
+}
+
+// admInviteResult — сообщение с подтверждением превращается в короткую строку без кнопок,
+// а экран «Администраторы» обновляется на месте (без новых сообщений).
+func (b *Bot) admInviteResult(ctx context.Context, chat, msg int64, line string) {
+	p := b.panelOf(chat)
+	if msg > 0 && p > 0 && msg != p {
+		b.show(ctx, chat, msg, line, nil)
+		b.admScreen(ctx, chat, p, "")
+		return
+	}
+	if msg > 0 && msg != p {
+		b.show(ctx, chat, msg, line, nil)
+		return
+	}
+	b.admScreen(ctx, chat, msg, line)
 }
