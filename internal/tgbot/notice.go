@@ -238,6 +238,13 @@ func (b *Bot) PostNotice(ctx context.Context, chat int64, key, route, text strin
 		st.notes = map[string]notice{}
 	}
 	n := notice{key: key, route: route, html: text, at: time.Now()}
+	if route == "debug" { // новости отладки не копятся: остаётся только последняя
+		for k, o := range st.notes {
+			if o.route == "debug" && k != key {
+				delete(st.notes, k)
+			}
+		}
+	}
 	st.notes[key] = n
 	st.addFeed(n)
 	b.mu.Unlock()

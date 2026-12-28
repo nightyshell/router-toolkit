@@ -1173,6 +1173,10 @@ func (b *Bot) admAccessRequest(ctx context.Context, m *message) {
 	if u.ID == 0 || u.IsBot || m.Chat.ID != u.ID {
 		return // только личные чаты людей
 	}
+	// команды /start и /menu постороннего удаляем, чтобы они не копились в чате
+	if f := strings.Fields(m.Text); len(f) > 0 && (strings.HasPrefix(f[0], "/start") || strings.HasPrefix(f[0], "/menu")) {
+		b.deleteMsg(ctx, m.Chat.ID, m.MessageID)
+	}
 	up := b.uptimeFn()
 	b.amu.Lock()
 	var r *accessReq
