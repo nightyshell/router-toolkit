@@ -69,31 +69,55 @@ const (
 	clockMinOK  = 1735689600 // 2025-01-01 00:00 UTC: раньше часы считаются не выставленными
 )
 
-var admDurations = []struct {
-	Code  string
-	Label string
-	D     time.Duration
-}{
-	{"0", "Навсегда", 0},
-	{"1h", "1 час", time.Hour},
-	{"3h", "3 часа", 3 * time.Hour},
-	{"6h", "6 часов", 6 * time.Hour},
-	{"12h", "12 часов", 12 * time.Hour},
-	{"1d", "1 день", 24 * time.Hour},
-	{"2d", "2 дня", 2 * 24 * time.Hour},
-	{"3d", "3 дня", 3 * 24 * time.Hour},
-	{"5d", "5 дней", 5 * 24 * time.Hour},
-	{"7d", "7 дней", 7 * 24 * time.Hour},
-	{"30d", "30 дней", 30 * 24 * time.Hour},
+// admDur — срок доступа. Months — календарные месяцы (time.AddDate), не 30-дневные отрезки.
+type admDur struct {
+	Code   string
+	Label  string
+	D      time.Duration
+	Months int
 }
 
-func admDuration(code string) (time.Duration, bool) {
+func (d admDur) timed() bool { return d.D > 0 || d.Months > 0 }
+
+// until — момент окончания срока от now (0 — бессрочно).
+func (d admDur) until(now int64) int64 {
+	if d.Months > 0 {
+		return time.Unix(now, 0).AddDate(0, d.Months, 0).Unix()
+	}
+	if d.D > 0 {
+		return now + int64(d.D/time.Second)
+	}
+	return 0
+}
+
+var admDurations = []admDur{
+	{Code: "0", Label: "Бессрочно"},
+	{Code: "1h", Label: "1 час", D: time.Hour},
+	{Code: "3h", Label: "3 часа", D: 3 * time.Hour},
+	{Code: "6h", Label: "6 часов", D: 6 * time.Hour},
+	{Code: "12h", Label: "12 часов", D: 12 * time.Hour},
+	{Code: "1d", Label: "1 день", D: 24 * time.Hour},
+	{Code: "2d", Label: "2 дня", D: 2 * 24 * time.Hour},
+	{Code: "3d", Label: "3 дня", D: 3 * 24 * time.Hour},
+	{Code: "5d", Label: "5 дней", D: 5 * 24 * time.Hour},
+	{Code: "7d", Label: "7 дней", D: 7 * 24 * time.Hour},
+	{Code: "14d", Label: "14 дней", D: 14 * 24 * time.Hour},
+	{Code: "21d", Label: "21 день", D: 21 * 24 * time.Hour},
+	{Code: "30d", Label: "30 дней", D: 30 * 24 * time.Hour},
+	{Code: "2m", Label: "2 месяца", Months: 2},
+	{Code: "3m", Label: "3 месяца", Months: 3},
+	{Code: "6m", Label: "6 месяцев", Months: 6},
+	{Code: "9m", Label: "9 месяцев", Months: 9},
+	{Code: "1y", Label: "1 год", Months: 12},
+}
+
+func admDuration(code string) (admDur, bool) {
 	for _, d := range admDurations {
 		if d.Code == code {
-			return d.D, true
+			return d, true
 		}
 	}
-	return 0, false
+	return admDur{}, false
 }
 
 // ---------- часы ----------
@@ -372,10 +396,25 @@ func (b *Bot) admNotifyExpired(list []adminRec) {
 	}
 }
 
+// sendPlain отправляет уведомление с кнопкой «🏠 Меню» и запоминает его (только в памяти),
+// чтобы потом превратить его в меню или удалить и не оставлять лишних сообщений.
 func (b *Bot) sendPlain(ctx context.Context, chat int64, text string) {
+	var m struct {
+		MessageID int64 `json:"message_id"`
+	}
 	if err := b.api(ctx, "sendMessage", url.Values{"chat_id": {strconv.FormatInt(chat, 10)}, "text": {text},
-		"reply_markup": {markup([][]button{{{"🏠 Меню", "nm:"}}})}}, nil); err != nil {
+		"reply_markup": {markup([][]button{{{"🏠 Меню", "ng:"}}})}}, &m); err != nil {
 		log.Printf("tg sendMessage (администраторы): %v", err)
+		return
+	}
+	if m.MessageID > 0 {
+		st := b.state(chat)
+		b.mu.Lock()
+		st.greetMsg = append(st.greetMsg, m.MessageID)
+		if len(st.greetMsg) > 5 {
+			st.greetMsg = st.greetMsg[len(st.greetMsg)-5:]
+		}
+		b.mu.Unlock()
 	}
 }
 
@@ -427,17 +466,17 @@ func (b *Bot) admFindLocked(id int64) int {
 	return -1
 }
 
-// admAdd добавляет администратора (или снова открывает доступ уже добавленному) на срок d (0 — навсегда).
-func (b *Bot) admAdd(c admCand, d time.Duration) (adminRec, error) {
+// admAdd добавляет администратора (или снова открывает доступ уже добавленному) на срок d (пустой — бессрочно).
+func (b *Bot) admAdd(c admCand, d admDur) (adminRec, error) {
 	b.amu.Lock()
 	defer b.amu.Unlock()
 	now, trusted := b.admNowLocked()
-	if d > 0 && !trusted {
-		return adminRec{}, fmt.Errorf("часы роутера сейчас не точны (ещё не синхронизированы), поэтому срок задать нельзя. Выберите «Навсегда» или повторите позже")
+	if d.timed() && !trusted {
+		return adminRec{}, fmt.Errorf("часы роутера сейчас не точны (ещё не синхронизированы), поэтому срок задать нельзя. Выберите «Бессрочно» или повторите позже")
 	}
 	var until int64
-	if d > 0 {
-		until = now + int64(d/time.Second)
+	if d.timed() {
+		until = d.until(now)
 	}
 	i := b.admFindLocked(c.ID)
 	if i < 0 {
@@ -555,7 +594,7 @@ func (b *Bot) admScreen(ctx context.Context, chat, msg int64, note string) {
 		case a.Off:
 			st = "⏸ доступ закрыт"
 		case a.Until == 0:
-			st = "✅ доступ открыт, навсегда"
+			st = "✅ доступ открыт, бессрочно"
 		case !trusted:
 			st = "⏳ доступ открыт до " + time.Unix(a.Until, 0).Local().Format("02.01 15:04") + " (часы роутера ещё не точны)"
 		default:
@@ -609,6 +648,12 @@ func (b *Bot) admClearMode(ctx context.Context, chat int64) {
 	}
 	b.mu.Unlock()
 	if kb {
+		b.mu.Lock()
+		id := st.admKBMsg
+		st.admKBMsg = 0
+		b.mu.Unlock()
+		// удаляем само сообщение-подсказку, которое несло клавиатуру: лишнего сообщения не остаётся
+		b.deleteMsg(ctx, chat, id)
 		b.admRemoveKB(ctx, chat)
 	}
 }
@@ -625,6 +670,7 @@ func (b *Bot) admRemoveKB(ctx context.Context, chat int64) {
 
 func (b *Bot) admContactsStart(ctx context.Context, chat, msg int64) {
 	st := b.state(chat)
+	b.admClearMode(ctx, chat) // убрать подсказку от прошлого нажатия
 	b.mu.Lock()
 	st.await = "adm:"
 	st.admKB = true
@@ -640,6 +686,9 @@ func (b *Bot) admContactsStart(ctx context.Context, chat, msg int64) {
 		"reply_markup": {kb}}, &m); err != nil {
 		log.Printf("tg sendMessage (выбор контакта): %v", err)
 	}
+	b.mu.Lock()
+	st.admKBMsg = m.MessageID
+	b.mu.Unlock()
 	b.show(ctx, chat, msg, "📇 Выберите человека кнопкой «Выбрать из контактов» внизу экрана.\n\nЕсли кнопки внизу нет, отправьте его контакт через скрепку → «Контакт», перешлите его сообщение или пришлите @ник.",
 		[][]button{{{"✖️ Отмена", "w:adm:"}}})
 }
@@ -660,9 +709,9 @@ func (b *Bot) admAskDuration(ctx context.Context, chat, msg int64, c admCand) {
 	b.mu.Lock()
 	st.admCand = &c
 	b.mu.Unlock()
-	var rows [][]button
+	rows := [][]button{{{"Бессрочно", "w:adt:0"}}}
 	var row []button
-	for _, d := range admDurations {
+	for _, d := range admDurations[1:] {
 		row = append(row, button{d.Label, "w:adt:" + d.Code})
 		if len(row) == 3 {
 			rows = append(rows, row)
@@ -835,7 +884,7 @@ func (b *Bot) admStep(ctx context.Context, chat, msg int64, step, arg string) {
 		if c.Reenable {
 			verb = "▶️ Доступ снова открыт: "
 		}
-		term := "навсегда"
+		term := "бессрочно"
 		if a.Until > 0 {
 			term = "до " + time.Unix(a.Until, 0).Local().Format("02.01.2006 15:04")
 		}
@@ -1208,4 +1257,31 @@ func reqShort(r accessReq) string {
 		return r.Name
 	}
 	return strconv.FormatInt(r.ID, 10)
+}
+
+func (b *Bot) greetForget(chat, msg int64) {
+	st := b.state(chat)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	out := st.greetMsg[:0]
+	for _, id := range st.greetMsg {
+		if id != msg {
+			out = append(out, id)
+		}
+	}
+	st.greetMsg = out
+}
+
+// greetDrop удаляет запомненные уведомления администратору (при /start или открытии меню).
+func (b *Bot) greetDrop(ctx context.Context, chat int64) {
+	st := b.state(chat)
+	b.mu.Lock()
+	ids := st.greetMsg
+	st.greetMsg = nil
+	b.mu.Unlock()
+	for _, id := range ids {
+		if id != b.panelOf(chat) {
+			b.deleteMsg(ctx, chat, id)
+		}
+	}
 }

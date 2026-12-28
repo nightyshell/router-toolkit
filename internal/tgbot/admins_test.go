@@ -111,7 +111,7 @@ func TestAdminsAddByNickForwardContacts(t *testing.T) {
 	}
 	b.dispatch(ctx, cbFrom(tOwner, tOwner, "w:ady:"))
 	c, _ = e.m.last("editMessageText")
-	for _, w := range []string{"Навсегда", "1 час", "3 часа", "6 часов", "12 часов", "1 день", "2 дня", "3 дня", "5 дней", "7 дней", "30 дней"} {
+	for _, w := range []string{"Бессрочно", "1 час", "3 часа", "6 часов", "12 часов", "1 день", "2 дня", "3 дня", "5 дней", "7 дней", "14 дней", "21 день", "30 дней", "2 месяца", "3 месяца", "6 месяцев", "9 месяцев", "1 год"} {
 		if !strings.Contains(c.Form["reply_markup"], w) {
 			t.Fatalf("нет кнопки срока %q: %s", w, c.Form["reply_markup"])
 		}

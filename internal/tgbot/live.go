@@ -478,6 +478,7 @@ func (b *Bot) onText(ctx context.Context, chat, msgID int64, text string) {
 		return
 	case "start", "menu":
 		b.deleteMsg(ctx, chat, msgID)
+		b.greetDrop(ctx, chat)
 		if name == "start" && len(f) > 1 { // ссылка из баннера: то же окно, без нового сообщения
 			b.onStartParam(ctx, chat, f[1])
 			return

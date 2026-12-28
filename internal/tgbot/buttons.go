@@ -53,6 +53,16 @@ func (b *Bot) onButton(ctx context.Context, chat, msg int64, data string) {
 		return
 	}
 	kind, rest, _ := strings.Cut(data, ":")
+	if kind == "ng" { // «🏠 Меню» под уведомлением администратору: само уведомление становится меню
+		b.greetForget(chat, msg)
+		if old := b.panelOf(chat); old > 0 && old != msg && !b.isDetached(chat, old) {
+			b.deleteMsg(ctx, chat, old)
+		}
+		b.setPanel(chat, msg)
+		b.setRoute(chat, "menu")
+		b.mainMenu(ctx, chat, msg)
+		return
+	}
 	if kind == "nm" {
 		if msg > 0 && msg == b.panelOf(chat) && !b.isDetached(chat, msg) { // «🏠 Меню» в окне — то же окно
 			b.setRoute(chat, "menu")
