@@ -309,7 +309,7 @@ func (b *Bot) Notify(ctx context.Context, text string) error {
 	}
 	var last error
 	okAny := false
-	for id := range b.Allowed {
+	for _, id := range b.allowedIDs() {
 		v := url.Values{"chat_id": {strconv.FormatInt(id, 10)}, "text": {prepText(text)}, "parse_mode": {"HTML"},
 			"reply_markup": {markup([][]button{{{"🏠 Меню", "nm:"}}})}}
 		if err := b.api(ctx, "sendMessage", v, nil); err != nil {
@@ -361,7 +361,7 @@ func (b *Bot) NotifyClient(ctx context.Context, text, mac string) error {
 	}
 	var last error
 	okAny := false
-	for id := range b.Allowed {
+	for _, id := range b.allowedIDs() {
 		rows := [][]button{{{"👤 Карточка клиента", "cl:c:" + mac}}}
 		if b.isOwner(id) {
 			rows = [][]button{
@@ -396,7 +396,7 @@ func (b *Bot) NotifyMsgs(ctx context.Context, text string) (map[int64]int64, err
 	}
 	ids := map[int64]int64{}
 	var last error
-	for id := range b.Allowed {
+	for _, id := range b.allowedIDs() {
 		v := url.Values{"chat_id": {strconv.FormatInt(id, 10)}, "text": {prepText(text)}, "parse_mode": {"HTML"},
 			"reply_markup": {markup([][]button{{{"🏠 Меню", "nm:"}}})}}
 		var m struct {

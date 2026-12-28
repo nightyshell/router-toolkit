@@ -239,6 +239,9 @@ func (b *Bot) onAwaited(ctx context.Context, chat, msgID int64, await, text stri
 		b.pkgSearch(ctx, chat, panel, kind == "pkgi", text)
 	case "clreg", "clname", "clrate", "clip":
 		b.clientText(ctx, chat, panel, kind, arg, text)
+	case "adm":
+		b.deleteMsg(ctx, chat, msgID)
+		b.admScreen(ctx, chat, panel, "Пришлите @ник, перешлите сообщение человека или выберите его из контактов.")
 	case "dgk":
 		b.debugKeyText(ctx, chat, panel, text)
 	case "cpk":

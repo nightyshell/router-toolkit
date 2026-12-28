@@ -46,6 +46,9 @@ func (tgMod) Start(ctx context.Context, env *core.Env) error {
 	return b.Run(ctx)
 }
 
+// botAdmins — бот, чей список администраторов проверяют права (nil до создания бота).
+var botAdmins = &tgbot.Bot{}
+
 func newBot(ctx context.Context, env *core.Env) (*tgbot.Bot, error) {
 	tok := env.Cfg.Str("bot.token", "")
 	if tok == "" {
@@ -89,6 +92,8 @@ func newBot(ctx context.Context, env *core.Env) (*tgbot.Bot, error) {
 	}
 	b.Hooks = botHooks(env, b.Route)
 	b.StatePath = env.Cfg.Str("state.bot_file", filepath.Join(runDir, "rtk-bot-state.json"))
+	botAdmins = b
+	b.LoadAdmins()
 	return b, nil
 }
 

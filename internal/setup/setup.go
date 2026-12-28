@@ -304,6 +304,9 @@ func (s *Setup) Run(ctx context.Context) (err error) {
 		"router.id":         rid,
 		"router.name":       name,
 	}
+	if oldOwner != 0 && owner != oldOwner {
+		kv["bot.admins"] = "" // сменился владелец — прежние администраторы больше не действуют
+	}
 	if !s.Cfg.Has("router.secret") {
 		kv["router.secret"] = RandHex(16) // резерв под режим общего бота + relay; сейчас не используется
 	}
@@ -638,7 +641,7 @@ func (s *Setup) Reset(ctx context.Context, assumeYes bool) error {
 		return err
 	}
 	if err := s.Cfg.Update(map[string]string{
-		"bot.token": "", "bot.username": "", "bot.enabled": "false", "bot.allowed_users": "", "bot.owner_id": "",
+		"bot.token": "", "bot.username": "", "bot.enabled": "false", "bot.allowed_users": "", "bot.owner_id": "", "bot.admins": "",
 		"router.id": "", "router.name": "", "router.secret": "",
 	}); err != nil {
 		return err

@@ -11,7 +11,10 @@ import (
 )
 
 func fillDebugHooks(h *tgbot.Hooks, env *core.Env) {
-	h.DebugAllowed = func(chat int64) bool { return debugOwner(env, chat) }
+	// владелец или действующий администратор: администратор может всё то же, кроме управления администраторами
+	h.DebugAllowed = func(chat int64) bool { return debugOwner(env, chat) || botAdmins.AdmActive(chat) }
+	h.IsBotOwner = func(chat int64) bool { return debugOwner(env, chat) }
+	h.OwnerChat = func() int64 { return ownerChatID(env) }
 	h.DebugKeys = func() []tgbot.DebugKey {
 		var r []tgbot.DebugKey
 		for _, k := range debugssh.LoadKeys(debugKeysPath) {

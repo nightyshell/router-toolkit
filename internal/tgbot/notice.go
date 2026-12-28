@@ -370,7 +370,7 @@ func (b *Bot) InWindow(chat, msg int64) bool {
 
 // PostNoticeAll — новость всем разрешённым пользователям (личные чаты: chat ID = user ID).
 func (b *Bot) PostNoticeAll(ctx context.Context, key, route, text string) {
-	for id := range b.Allowed {
+	for _, id := range b.allowedIDs() {
 		b.PostNotice(ctx, id, key, route, text)
 	}
 }

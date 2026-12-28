@@ -942,6 +942,19 @@ func cmdDebugKeyRm(ctx context.Context, env *core.Env, a []string) error {
 	return nil
 }
 
+// ownerChatID — Telegram ID владельца: bot.owner_id, иначе единственный разрешённый пользователь, иначе 0.
+func ownerChatID(env *core.Env) int64 {
+	if o, err := strconv.ParseInt(env.Cfg.Str("bot.owner_id", ""), 10, 64); err == nil && o != 0 {
+		return o
+	}
+	if ul := env.Cfg.List("bot.allowed_users", nil); len(ul) == 1 {
+		if o, err := strconv.ParseInt(ul[0], 10, 64); err == nil {
+			return o
+		}
+	}
+	return 0
+}
+
 // debugOwner — кто может открывать доступ: bot.owner_id, иначе единственный разрешённый пользователь.
 func debugOwner(env *core.Env, chat int64) bool {
 	if o, err := strconv.ParseInt(env.Cfg.Str("bot.owner_id", ""), 10, 64); err == nil && o != 0 {

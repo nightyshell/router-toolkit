@@ -44,7 +44,7 @@ func (b *Bot) RestoreUpdateNotice(text string, unread bool) {
 	if text == "" {
 		return
 	}
-	for id := range b.Allowed {
+	for _, id := range b.allowedIDs() {
 		b.recordUpdate(id, text, unread)
 	}
 }
@@ -63,7 +63,7 @@ func (b *Bot) PostUpdateNotice(ctx context.Context, text string, prev map[int64]
 	rows := [][]button{{{"✅ ОК", updateOKData}}}
 	out := map[int64]int64{}
 	var last error
-	for id := range b.Allowed {
+	for _, id := range b.allowedIDs() {
 		b.recordUpdate(id, text, true)
 		p := prev[id]
 		if id == reuseChat && reuseMsg > 0 {

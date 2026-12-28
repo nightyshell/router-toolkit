@@ -36,7 +36,9 @@ type chatState struct {
 	await    string // ждём текст: rename | arg:<команда> | pkgi | pkgr | clreg|clname|clrate|clip:<mac> | wpw:<n>
 	html     bool   // текущий результат — HTML
 	extra    [][]button
-	kbGone   bool // старая reply-клавиатура уже убрана в этом запуске
+	kbGone   bool     // старая reply-клавиатура уже убрана в этом запуске
+	admCand  *admCand // выбранный, но ещё без срока администратор
+	admKB    bool     // показана reply-клавиатура «Выбрать из контактов»
 
 	olds   []int64           // прежние меню, ещё не удалённые (пишутся в файл состояния только при изменении)
 	route  string            // открытый в окне экран: menu, m:<раздел>, debug, access_<app>…
@@ -344,6 +346,7 @@ func (b *Bot) extraRows(sec string) [][]button {
 		}
 	case menu.Access:
 		rows = append(rows, b.debugRows()...)
+		rows = append(rows, []button{{"👑 Администраторы", "w:adm:"}})
 	case menu.Entware:
 		if h.UpdateCheck != nil && h.UpdateRun != nil {
 			rows = append(rows, []button{{"🔄 Обновить rtk", "w:su:"}})

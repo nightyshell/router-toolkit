@@ -122,11 +122,15 @@ type Hooks struct {
 
 	// Доступ для отладки (SSH для помощника). DebugAllowed — может ли этот чат им управлять (только владелец).
 	DebugAllowed func(chat int64) bool
-	DebugKeys    func() []DebugKey
-	DebugKeyAdd  func(line string) (DebugKey, error)
-	DebugKeyDel  func(fp string) error
-	DebugState   func() (open bool, text string)
-	DebugOpen    func(chat, msg int64, hours int) error
+	// IsBotOwner — настоящий владелец бота (не администратор): только он управляет администраторами.
+	IsBotOwner func(chat int64) bool
+	// OwnerChat — Telegram ID владельца (для уведомлений), 0 — неизвестен.
+	OwnerChat   func() int64
+	DebugKeys   func() []DebugKey
+	DebugKeyAdd func(line string) (DebugKey, error)
+	DebugKeyDel func(fp string) error
+	DebugState  func() (open bool, text string)
+	DebugOpen   func(chat, msg int64, hours int) error
 	// DebugAct: refresh | extend | close (сообщение chat/msg становится сообщением сессии).
 	DebugAct func(chat, msg int64, act string)
 	// Rename сохраняет новое имя роутера (в конфиг).

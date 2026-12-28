@@ -257,9 +257,7 @@ func cb(chat, msg int64, data string) update {
 }
 
 func txt(chat int64, text string) update {
-	return update{Message: &message{From: struct {
-		ID int64 `json:"id"`
-	}{1}, Chat: struct {
+	return update{Message: &message{From: tgUser{ID: 1}, Chat: struct {
 		ID int64 `json:"id"`
 	}{chat}, Text: text}}
 }

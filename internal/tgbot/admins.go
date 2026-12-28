@@ -1,0 +1,960 @@
+package tgbot
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"log"
+	"net/url"
+	"os"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/nightyshell/router-toolkit/internal/menu"
+	"github.com/nightyshell/router-toolkit/internal/safe"
+)
+
+// Администраторы бота («⚙️ Управление» → «👤 Пользователи и доступ» → «👑 Администраторы»).
+// Администратор может всё то же, что владелец, кроме управления администраторами (это право только владельца).
+// Список хранится в rtk.conf, ключ bot.admins (JSON), запись только при изменении.
+//
+// Срок доступа. Until — абсолютное время окончания по стенным часам (unix, секунды), 0 — бессрочно.
+// Поэтому срок переживает перезагрузку и идёт, пока роутер был выключен.
+// Часы роутера после загрузки могут отставать, а потом скачком уйти вперёд (NTP). Правило доверия к часам:
+//   - «сейчас» — admNow: наибольшее из показаний стенных часов, продолженное монотонным временем работы
+//     роутера (/proc/uptime). Перевод часов назад не уменьшает admNow, поэтому не продлевает доступ;
+//   - часам не доверяем, если год < 2025 (часы не выставлены) или admNow раньше «нижней границы»:
+//     max(время создания/последнего изменения записей администраторов, mtime rtk.conf, mtime бинарника rtk);
+//   - пока часам не доверяем, срок ни у кого не истекает (никого не отключаем насовсем), но администраторы
+//     со сроком временно не пропускаются. Владелец и бессрочные администраторы работают как обычно;
+//   - когда часы стали достоверными, срок проверяется как обычно: если он прошёл, пока роутер был выключен,
+//     администратор сразу закрывается и владелец и он сам получают уведомление.
+// Отдельных записей на флешку ради часов нет.
+
+type adminRec struct {
+	ID    int64  `json:"id"`
+	Name  string `json:"name,omitempty"`
+	User  string `json:"user,omitempty"`
+	Until int64  `json:"until,omitempty"`
+	Off   bool   `json:"off,omitempty"` // доступ закрыт владельцем или истёк срок
+	Exp   bool   `json:"exp,omitempty"` // закрыт из-за окончания срока
+	Set   int64  `json:"set,omitempty"` // когда запись создана или изменена (для проверки часов)
+}
+
+type adminFile struct {
+	List []adminRec `json:"list"`
+}
+
+// admCand — человек, которого владелец выбрал, но ещё не назначил срок.
+type admCand struct {
+	ID       int64
+	Name     string
+	User     string
+	Reenable bool
+}
+
+type knownUser struct {
+	id    int64
+	name  string
+	isBot bool
+}
+
+const (
+	admReqID    = 71
+	admContacts = "📇 Выбрать из контактов"
+	admCancelKB = "✖️ Отмена"
+	knownMax    = 32
+	clockMinOK  = 1735689600 // 2025-01-01 00:00 UTC: раньше часы считаются не выставленными
+)
+
+var admDurations = []struct {
+	Code  string
+	Label string
+	D     time.Duration
+}{
+	{"0", "Навсегда", 0},
+	{"1h", "1 час", time.Hour},
+	{"3h", "3 часа", 3 * time.Hour},
+	{"6h", "6 часов", 6 * time.Hour},
+	{"12h", "12 часов", 12 * time.Hour},
+	{"1d", "1 день", 24 * time.Hour},
+	{"2d", "2 дня", 2 * 24 * time.Hour},
+	{"3d", "3 дня", 3 * 24 * time.Hour},
+	{"5d", "5 дней", 5 * 24 * time.Hour},
+	{"7d", "7 дней", 7 * 24 * time.Hour},
+	{"30d", "30 дней", 30 * 24 * time.Hour},
+}
+
+func admDuration(code string) (time.Duration, bool) {
+	for _, d := range admDurations {
+		if d.Code == code {
+			return d.D, true
+		}
+	}
+	return 0, false
+}
+
+// ---------- часы ----------
+
+var monoStart = time.Now()
+
+func uptimeSec() int64 {
+	if b, err := os.ReadFile("/proc/uptime"); err == nil {
+		f := strings.Fields(string(b))
+		if len(f) > 0 {
+			if v, err := strconv.ParseFloat(f[0], 64); err == nil {
+				return int64(v)
+			}
+		}
+	}
+	return int64(time.Since(monoStart) / time.Second)
+}
+
+// admFloorLocked — нижняя граница достоверного времени (под b.amu).
+func (b *Bot) admFloorLocked() int64 {
+	if !b.floorInit {
+		b.floorInit = true
+		if b.Env != nil && b.Env.Cfg != nil {
+			if fi, err := os.Stat(b.Env.Cfg.Path); err == nil {
+				b.floorFile = fi.ModTime().Unix()
+			}
+		}
+		if exe, err := os.Executable(); err == nil {
+			if fi, err := os.Stat(exe); err == nil {
+				b.floorFile = max(b.floorFile, fi.ModTime().Unix())
+			}
+		}
+	}
+	f := b.floorFile
+	for _, a := range b.admins {
+		f = max(f, a.Set)
+	}
+	return f
+}
+
+// admNowLocked — оценка текущего времени и доверие к ней (под b.amu).
+func (b *Bot) admNowLocked() (int64, bool) {
+	wall := b.wallNow()
+	up := b.uptimeFn()
+	if !b.clkInit {
+		b.clkInit = true
+		b.clkWall, b.clkUp = wall, up
+	} else if d := up - b.clkUp; d >= 0 {
+		b.clkWall += d
+		b.clkUp = up
+	}
+	if wall > b.clkWall {
+		b.clkWall = wall // часы ушли вперёд (в том числе перевод NTP) — принимаем
+	}
+	now := b.clkWall
+	ok := wall >= clockMinOK && now >= clockMinOK && now >= b.admFloorLocked()
+	return now, ok
+}
+
+func (b *Bot) wallNow() int64 {
+	if b.wallHook != nil {
+		return b.wallHook()
+	}
+	return time.Now().Unix()
+}
+
+func (b *Bot) uptimeFn() int64 {
+	if b.upHook != nil {
+		return b.upHook()
+	}
+	return uptimeSec()
+}
+
+// ---------- хранение ----------
+
+// LoadAdmins читает bot.admins из конфига и применяет список (вызывать при запуске бота).
+func (b *Bot) LoadAdmins() {
+	b.amu.Lock()
+	defer b.amu.Unlock()
+	if b.Env == nil || b.Env.Cfg == nil {
+		return
+	}
+	raw := strings.TrimSpace(b.Env.Cfg.Str("bot.admins", ""))
+	if raw != "" {
+		var f adminFile
+		if err := json.Unmarshal([]byte(raw), &f); err != nil {
+			log.Printf("администраторы: bot.admins не разобран, список пуст")
+		} else {
+			b.admins = f.List
+		}
+	}
+	var expired []adminRec
+	b.admApplyLocked(&expired)
+	b.admPending = append(b.admPending, expired...)
+	if len(b.admPending) > 0 {
+		// уведомления — позже, когда бот уже на связи с Telegram
+		time.AfterFunc(45*time.Second, func() { defer safe.Recover("tgbot/admins-pending"); b.admFlushPending() })
+	}
+}
+
+func (b *Bot) admFlushPending() {
+	b.amu.Lock()
+	p := b.admPending
+	b.admPending = nil
+	b.amu.Unlock()
+	b.admNotifyExpired(p)
+}
+
+func (b *Bot) admSaveLocked() error {
+	if b.Env == nil || b.Env.Cfg == nil {
+		return nil
+	}
+	v := ""
+	if len(b.admins) > 0 {
+		data, err := json.Marshal(adminFile{List: b.admins})
+		if err != nil {
+			return err
+		}
+		v = string(data)
+	}
+	return b.Env.Cfg.Update(map[string]string{"bot.admins": v})
+}
+
+func (b *Bot) baseAllowed(id int64) bool {
+	if b.Env != nil && b.Env.Cfg != nil {
+		for _, s := range b.Env.Cfg.List("bot.allowed_users", nil) {
+			if s == strconv.FormatInt(id, 10) {
+				return true
+			}
+		}
+		return false
+	}
+	return b.Allowed[id]
+}
+
+// admApplyLocked пересчитывает сроки и Allowed. Возвращает тех, у кого только что истёк срок.
+func (b *Bot) admApplyLocked(expired *[]adminRec) {
+	now, trusted := b.admNowLocked()
+	changed := false
+	for i := range b.admins {
+		a := &b.admins[i]
+		if !a.Off && a.Until > 0 && trusted && now >= a.Until {
+			a.Off, a.Exp = true, true
+			changed = true
+			if expired != nil {
+				*expired = append(*expired, *a)
+			}
+		}
+	}
+	if changed {
+		if err := b.admSaveLocked(); err != nil {
+			log.Printf("администраторы: не удалось сохранить окончание срока: %v", err)
+		}
+	}
+	b.mu.Lock()
+	if b.Allowed == nil {
+		b.Allowed = map[int64]bool{}
+	}
+	for _, a := range b.admins {
+		if a.Off { // закрыт или истёк: как посторонний, даже если есть в bot.allowed_users
+			delete(b.Allowed, a.ID)
+			continue
+		}
+		if a.Until > 0 && !trusted { // часам нельзя доверять: срочный доступ на паузе
+			if !b.baseAllowed(a.ID) {
+				delete(b.Allowed, a.ID)
+			}
+			continue
+		}
+		b.Allowed[a.ID] = true
+	}
+	b.mu.Unlock()
+	b.admScheduleLocked(now, trusted)
+}
+
+// admScheduleLocked — один таймер на ближайшее окончание срока (или повтор, пока часам нельзя доверять).
+func (b *Bot) admScheduleLocked(now int64, trusted bool) {
+	if b.admTimer != nil {
+		b.admTimer.Stop()
+		b.admTimer = nil
+	}
+	var wait int64 = -1
+	pending := false
+	for _, a := range b.admins {
+		if a.Off || a.Until == 0 {
+			continue
+		}
+		pending = true
+		if trusted {
+			d := a.Until - now
+			if d < 1 {
+				d = 1
+			}
+			if wait < 0 || d < wait {
+				wait = d
+			}
+		}
+	}
+	if pending && !trusted {
+		wait = 60
+	}
+	if wait < 0 {
+		return
+	}
+	b.admTimer = time.AfterFunc(time.Duration(wait)*time.Second+time.Second, func() {
+		defer safe.Recover("tgbot/admins")
+		b.admTick()
+	})
+}
+
+func (b *Bot) admTick() {
+	b.amu.Lock()
+	var expired []adminRec
+	b.admApplyLocked(&expired)
+	b.amu.Unlock()
+	b.admNotifyExpired(expired)
+}
+
+// admRefresh — ленивая проверка срока перед проверкой доступа.
+func (b *Bot) admRefresh() {
+	b.amu.Lock()
+	if len(b.admins) == 0 {
+		b.amu.Unlock()
+		return
+	}
+	var expired []adminRec
+	b.admApplyLocked(&expired)
+	b.amu.Unlock()
+	if len(expired) > 0 {
+		safe.Go("tgbot/admins-notify", func() { b.admNotifyExpired(expired) })
+	}
+}
+
+func (b *Bot) allowed(id int64) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.Allowed[id]
+}
+
+func (b *Bot) allowedIDs() []int64 {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	out := make([]int64, 0, len(b.Allowed))
+	for id := range b.Allowed {
+		out = append(out, id)
+	}
+	return out
+}
+
+// ---------- роли ----------
+
+// isTrueOwner — настоящий владелец (bot.owner_id). Только он управляет администраторами.
+func (b *Bot) isTrueOwner(chat int64) bool {
+	if b.Hooks.IsBotOwner != nil {
+		return b.Hooks.IsBotOwner(chat)
+	}
+	return b.Hooks.DebugAllowed != nil && b.Hooks.DebugAllowed(chat)
+}
+
+func (b *Bot) ownerChat() int64 {
+	if b.Hooks.OwnerChat != nil {
+		return b.Hooks.OwnerChat()
+	}
+	return 0
+}
+
+func (b *Bot) admNotifyExpired(list []adminRec) {
+	for _, a := range list {
+		log.Printf("администраторы: истёк срок доступа администратора")
+		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+		if o := b.ownerChat(); o != 0 {
+			b.sendPlain(ctx, o, "⌛ У администратора "+admLabel(a)+" закончился срок доступа. Он остался в списке «👑 Администраторы», доступ можно открыть снова.")
+		}
+		b.sendPlain(ctx, a.ID, "⌛ Срок вашего доступа администратора к боту роутера закончился. Владелец может открыть его снова.")
+		cancel()
+	}
+}
+
+func (b *Bot) sendPlain(ctx context.Context, chat int64, text string) {
+	if err := b.api(ctx, "sendMessage", url.Values{"chat_id": {strconv.FormatInt(chat, 10)}, "text": {text},
+		"reply_markup": {markup([][]button{{{"🏠 Меню", "nm:"}}})}}, nil); err != nil {
+		log.Printf("tg sendMessage (администраторы): %v", err)
+	}
+}
+
+func admLabel(a adminRec) string {
+	s := a.Name
+	if a.User != "" {
+		if s != "" {
+			s += " (@" + a.User + ")"
+		} else {
+			s = "@" + a.User
+		}
+	}
+	if s == "" {
+		s = "без имени"
+	}
+	return htmlEsc(s) + ", ID " + strconv.FormatInt(a.ID, 10)
+}
+
+func admShort(a adminRec) string {
+	switch {
+	case a.User != "":
+		return "@" + a.User
+	case a.Name != "":
+		return a.Name
+	}
+	return strconv.FormatInt(a.ID, 10)
+}
+
+func admRemain(sec int64) string {
+	switch {
+	case sec >= 86400:
+		return fmt.Sprintf("%d д %d ч", sec/86400, sec%86400/3600)
+	case sec >= 3600:
+		return fmt.Sprintf("%d ч %d мин", sec/3600, sec%3600/60)
+	case sec >= 60:
+		return fmt.Sprintf("%d мин", sec/60)
+	}
+	return "меньше минуты"
+}
+
+// ---------- изменение списка (только владелец) ----------
+
+func (b *Bot) admFindLocked(id int64) int {
+	for i, a := range b.admins {
+		if a.ID == id {
+			return i
+		}
+	}
+	return -1
+}
+
+// admAdd добавляет администратора (или снова открывает доступ уже добавленному) на срок d (0 — навсегда).
+func (b *Bot) admAdd(c admCand, d time.Duration) (adminRec, error) {
+	b.amu.Lock()
+	defer b.amu.Unlock()
+	now, trusted := b.admNowLocked()
+	if d > 0 && !trusted {
+		return adminRec{}, fmt.Errorf("часы роутера сейчас не точны (ещё не синхронизированы), поэтому срок задать нельзя. Выберите «Навсегда» или повторите позже")
+	}
+	var until int64
+	if d > 0 {
+		until = now + int64(d/time.Second)
+	}
+	i := b.admFindLocked(c.ID)
+	if i < 0 {
+		b.admins = append(b.admins, adminRec{ID: c.ID})
+		i = len(b.admins) - 1
+	}
+	a := &b.admins[i]
+	if c.Name != "" {
+		a.Name = c.Name
+	}
+	if c.User != "" {
+		a.User = c.User
+	}
+	a.Until, a.Off, a.Exp = until, false, false
+	if trusted || now >= clockMinOK {
+		a.Set = now
+	}
+	if err := b.admSaveLocked(); err != nil {
+		return adminRec{}, err
+	}
+	b.admApplyLocked(nil)
+	return *a, nil
+}
+
+func (b *Bot) admSetOff(id int64) bool {
+	b.amu.Lock()
+	defer b.amu.Unlock()
+	i := b.admFindLocked(id)
+	if i < 0 {
+		return false
+	}
+	b.admins[i].Off, b.admins[i].Exp = true, false
+	if now, trusted := b.admNowLocked(); trusted || now >= clockMinOK {
+		b.admins[i].Set = now
+	}
+	if err := b.admSaveLocked(); err != nil {
+		log.Printf("администраторы: не удалось сохранить: %v", err)
+	}
+	b.admApplyLocked(nil)
+	return true
+}
+
+func (b *Bot) admRemove(id int64) (adminRec, bool) {
+	b.amu.Lock()
+	defer b.amu.Unlock()
+	i := b.admFindLocked(id)
+	if i < 0 {
+		return adminRec{}, false
+	}
+	a := b.admins[i]
+	b.admins = append(b.admins[:i], b.admins[i+1:]...)
+	if err := b.admSaveLocked(); err != nil {
+		log.Printf("администраторы: не удалось сохранить: %v", err)
+	}
+	b.mu.Lock()
+	if b.baseAllowed(id) && !b.isTrueOwner(id) {
+		b.Allowed[id] = true
+	} else if !b.isTrueOwner(id) {
+		delete(b.Allowed, id)
+	}
+	b.mu.Unlock()
+	b.admApplyLocked(nil)
+	return a, true
+}
+
+func (b *Bot) admSnapshot() ([]adminRec, int64, bool) {
+	b.amu.Lock()
+	defer b.amu.Unlock()
+	var expired []adminRec
+	b.admApplyLocked(&expired)
+	now, trusted := b.admNowLocked()
+	out := append([]adminRec(nil), b.admins...)
+	go func() {
+		defer safe.Recover("tgbot/admins-notify")
+		b.admNotifyExpired(expired)
+	}()
+	return out, now, trusted
+}
+
+// ---------- экраны ----------
+
+func admBack() []button { return []button{{"◀ Назад", "m:" + menu.Access}} }
+
+func (b *Bot) admDenied(ctx context.Context, chat, msg int64) bool {
+	if b.isTrueOwner(chat) {
+		return false
+	}
+	b.show(ctx, chat, msg, "👑 Управлять администраторами может только владелец бота.", [][]button{admBack()})
+	return true
+}
+
+func (b *Bot) admScreen(ctx context.Context, chat, msg int64, note string) {
+	owner := b.isTrueOwner(chat)
+	if !owner && !b.isOwner(chat) {
+		b.show(ctx, chat, msg, "👑 Список администраторов видят только владелец и администраторы бота.", [][]button{admBack()})
+		return
+	}
+	b.admClearMode(ctx, chat)
+	list, now, trusted := b.admSnapshot()
+	var t strings.Builder
+	if note != "" {
+		t.WriteString(note + "\n\n")
+	}
+	t.WriteString("👑 <b>Администраторы</b>\nАдминистратор может делать всё то же, что владелец, но не может добавлять, закрывать и удалять администраторов.\n")
+	var rows [][]button
+	if len(list) == 0 {
+		t.WriteString("\nАдминистраторов пока нет.")
+	}
+	for _, a := range list {
+		id := strconv.FormatInt(a.ID, 10)
+		st := ""
+		switch {
+		case a.Exp:
+			st = "⌛ срок истёк, доступ закрыт"
+		case a.Off:
+			st = "⏸ доступ закрыт"
+		case a.Until == 0:
+			st = "✅ доступ открыт, навсегда"
+		case !trusted:
+			st = "⏳ доступ открыт до " + time.Unix(a.Until, 0).Local().Format("02.01 15:04") + " (часы роутера ещё не точны)"
+		default:
+			st = "✅ доступ открыт, осталось " + admRemain(a.Until-now)
+		}
+		fmt.Fprintf(&t, "\n• %s\n   %s", admLabel(a), st)
+		if owner {
+			if a.Off {
+				rows = append(rows, []button{{"▶️ Открыть доступ: " + truncRunes(admShort(a), 18), "w:ado:" + id},
+					{"🗑 " + truncRunes(admShort(a), 14), "w:add:" + id}})
+			} else {
+				rows = append(rows, []button{{"⏸ Закрыть доступ: " + truncRunes(admShort(a), 18), "w:ads:" + id},
+					{"🗑 " + truncRunes(admShort(a), 14), "w:add:" + id}})
+			}
+		}
+	}
+	if owner {
+		t.WriteString("\n\nДобавить можно тремя способами:\n📇 выбрать человека из контактов кнопкой внизу экрана;\n✉️ переслать сюда любое его сообщение;\n✏️ прислать его @ник — если он уже писал этому боту.")
+		rows = append(rows, []button{{"📇 Выбрать из контактов", "w:adc:"}}, []button{{"✉️ Переслать сообщение или ввести @ник", "w:adf:"}})
+	} else {
+		t.WriteString("\n\n<i>Изменять список может только владелец бота.</i>")
+	}
+	rows = append(rows, admBack())
+	b.showMode(ctx, chat, msg, t.String(), rows, true)
+}
+
+// admClearMode снимает ожидание и клавиатуру выбора контакта.
+func (b *Bot) admClearMode(ctx context.Context, chat int64) {
+	st := b.state(chat)
+	b.mu.Lock()
+	kb := st.admKB
+	st.admKB = false
+	if st.await == "adm:" {
+		st.await = ""
+	}
+	b.mu.Unlock()
+	if kb {
+		b.admRemoveKB(ctx, chat)
+	}
+}
+
+func (b *Bot) admRemoveKB(ctx context.Context, chat int64) {
+	var m struct {
+		MessageID int64 `json:"message_id"`
+	}
+	if err := b.api(ctx, "sendMessage", url.Values{"chat_id": {strconv.FormatInt(chat, 10)}, "text": {"⌨️"},
+		"reply_markup": {`{"remove_keyboard":true}`}, "disable_notification": {"true"}}, &m); err == nil && m.MessageID > 0 {
+		b.deleteMsg(ctx, chat, m.MessageID)
+	}
+}
+
+func (b *Bot) admContactsStart(ctx context.Context, chat, msg int64) {
+	st := b.state(chat)
+	b.mu.Lock()
+	st.await = "adm:"
+	st.admKB = true
+	st.admCand = nil
+	b.mu.Unlock()
+	kb := fmt.Sprintf(`{"keyboard":[[{"text":%q,"request_users":{"request_id":%d,"user_is_bot":false,"max_quantity":1,"request_name":true,"request_username":true}}],[{"text":%q}]],"resize_keyboard":true,"one_time_keyboard":true}`,
+		admContacts, admReqID, admCancelKB)
+	var m struct {
+		MessageID int64 `json:"message_id"`
+	}
+	if err := b.api(ctx, "sendMessage", url.Values{"chat_id": {strconv.FormatInt(chat, 10)},
+		"text":         {"📇 Нажмите кнопку «Выбрать из контактов» внизу экрана и выберите человека. Можно также переслать его сообщение или прислать @ник."},
+		"reply_markup": {kb}}, &m); err != nil {
+		log.Printf("tg sendMessage (выбор контакта): %v", err)
+	}
+	b.show(ctx, chat, msg, "📇 Выберите человека кнопкой внизу экрана.\n\nЕсли кнопки не видно, нажмите значок клавиатуры справа в поле ввода.",
+		[][]button{{{"✖️ Отмена", "w:adm:"}}})
+}
+
+func (b *Bot) admForwardStart(ctx context.Context, chat, msg int64) {
+	st := b.state(chat)
+	b.mu.Lock()
+	st.await = "adm:"
+	st.admCand = nil
+	b.mu.Unlock()
+	b.show(ctx, chat, msg, "✉️ Перешлите сюда любое сообщение человека, которого хотите сделать администратором,\nили пришлите его @ник (например, @username).\n\nПо @нику бот найдёт человека, только если тот уже писал этому боту. Если не найдёт — выберите его из контактов или перешлите его сообщение.",
+		[][]button{{{"✖️ Отмена", "w:adm:"}}})
+}
+
+func (b *Bot) admAskDuration(ctx context.Context, chat, msg int64, c admCand) {
+	b.admClearMode(ctx, chat)
+	st := b.state(chat)
+	b.mu.Lock()
+	st.admCand = &c
+	b.mu.Unlock()
+	var rows [][]button
+	var row []button
+	for _, d := range admDurations {
+		row = append(row, button{d.Label, "w:adt:" + d.Code})
+		if len(row) == 3 {
+			rows = append(rows, row)
+			row = nil
+		}
+	}
+	if len(row) > 0 {
+		rows = append(rows, row)
+	}
+	rows = append(rows, []button{{"✖️ Отмена", "w:adm:"}})
+	who := admLabel(adminRec{ID: c.ID, Name: c.Name, User: c.User})
+	q := "На какой срок дать доступ администратора?"
+	if c.Reenable {
+		q = "На какой срок снова открыть доступ?"
+	}
+	b.show(ctx, chat, msg, "👤 "+who+"\n\n"+q, rows)
+}
+
+// admCandidate проверяет кандидата и предлагает выбрать срок.
+func (b *Bot) admCandidate(ctx context.Context, chat, msg int64, c admCand, isBot bool) {
+	switch {
+	case c.ID == 0:
+		b.admScreen(ctx, chat, msg, "❌ Не удалось определить человека.")
+		return
+	case isBot:
+		b.admScreen(ctx, chat, msg, "❌ Ботов нельзя сделать администраторами.")
+		return
+	case b.isTrueOwner(c.ID):
+		b.admScreen(ctx, chat, msg, "ℹ️ Это владелец бота — он и так может всё.")
+		return
+	}
+	b.amu.Lock()
+	i := b.admFindLocked(c.ID)
+	var ex adminRec
+	if i >= 0 {
+		ex = b.admins[i]
+	}
+	b.amu.Unlock()
+	if i >= 0 && !ex.Off {
+		b.admScreen(ctx, chat, msg, "ℹ️ "+admLabel(ex)+" уже администратор.")
+		return
+	}
+	if i >= 0 {
+		c.Reenable = true
+		if c.Name == "" {
+			c.Name = ex.Name
+		}
+		if c.User == "" {
+			c.User = ex.User
+		}
+	}
+	b.admAskDuration(ctx, chat, msg, c)
+}
+
+func (b *Bot) admStep(ctx context.Context, chat, msg int64, step, arg string) {
+	if step == "adm" && !b.isTrueOwner(chat) && b.isOwner(chat) { // администратор: список только для чтения
+		b.admScreen(ctx, chat, msg, "")
+		return
+	}
+	if b.admDenied(ctx, chat, msg) {
+		return
+	}
+	id, _ := strconv.ParseInt(arg, 10, 64)
+	switch step {
+	case "adm":
+		st := b.state(chat)
+		b.mu.Lock()
+		st.admCand = nil
+		b.mu.Unlock()
+		b.admScreen(ctx, chat, msg, "")
+	case "adc":
+		b.admContactsStart(ctx, chat, msg)
+	case "adf":
+		b.admForwardStart(ctx, chat, msg)
+	case "ads":
+		note := "Не найден."
+		if b.admSetOff(id) {
+			note = "⏸ Доступ закрыт. Администратор остался в списке, доступ можно открыть снова."
+		}
+		b.admScreen(ctx, chat, msg, note)
+	case "ado":
+		b.amu.Lock()
+		i := b.admFindLocked(id)
+		var a adminRec
+		if i >= 0 {
+			a = b.admins[i]
+		}
+		b.amu.Unlock()
+		if i < 0 {
+			b.admScreen(ctx, chat, msg, "Не найден.")
+			return
+		}
+		b.admAskDuration(ctx, chat, msg, admCand{ID: a.ID, Name: a.Name, User: a.User, Reenable: true})
+	case "add":
+		b.amu.Lock()
+		i := b.admFindLocked(id)
+		var a adminRec
+		if i >= 0 {
+			a = b.admins[i]
+		}
+		b.amu.Unlock()
+		if i < 0 {
+			b.admScreen(ctx, chat, msg, "Не найден.")
+			return
+		}
+		b.show(ctx, chat, msg, "🗑 Удалить администратора "+admLabel(a)+" из списка? Он потеряет доступ к боту.",
+			[][]button{{{"🗑 Да, удалить", "w:adr:" + arg}}, {{"✖️ Отмена", "w:adm:"}}})
+	case "adr":
+		note := "Не найден."
+		if a, ok := b.admRemove(id); ok {
+			note = "🗑 Администратор " + admLabel(a) + " удалён."
+		}
+		b.admScreen(ctx, chat, msg, note)
+	case "adt":
+		d, ok := admDuration(arg)
+		st := b.state(chat)
+		b.mu.Lock()
+		c := st.admCand
+		st.admCand = nil
+		b.mu.Unlock()
+		if !ok || c == nil {
+			b.admScreen(ctx, chat, msg, "Выбор устарел. Добавьте администратора ещё раз.")
+			return
+		}
+		a, err := b.admAdd(*c, d)
+		if err != nil {
+			b.admScreen(ctx, chat, msg, "❌ "+err.Error())
+			return
+		}
+		verb := "✅ Администратор добавлен: "
+		if c.Reenable {
+			verb = "▶️ Доступ снова открыт: "
+		}
+		term := "навсегда"
+		if a.Until > 0 {
+			term = "до " + time.Unix(a.Until, 0).Local().Format("02.01.2006 15:04")
+		}
+		if !c.Reenable {
+			safe.Go("tgbot/admins-hello", func() {
+				ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+				defer cancel()
+				b.sendPlain(ctx, a.ID, "👑 Владелец дал вам доступ администратора к боту этого роутера. Отправьте /start, чтобы открыть меню.")
+			})
+		}
+		b.admScreen(ctx, chat, msg, verb+admLabel(a)+" — "+term+".")
+	}
+}
+
+// ---------- входящие сообщения ----------
+
+func userName(u tgUser) string {
+	return strings.TrimSpace(u.FirstName + " " + u.LastName)
+}
+
+// rememberUser запоминает @ник писавшего боту (в том числе постороннего) — только в памяти, не на флешке.
+func (b *Bot) rememberUser(u tgUser) {
+	if u.Username == "" || u.ID == 0 {
+		return
+	}
+	k := strings.ToLower(u.Username)
+	b.amu.Lock()
+	defer b.amu.Unlock()
+	if b.known == nil {
+		b.known = map[string]knownUser{}
+	}
+	if _, ok := b.known[k]; !ok {
+		b.knownOrd = append(b.knownOrd, k)
+		if len(b.knownOrd) > knownMax {
+			delete(b.known, b.knownOrd[0])
+			b.knownOrd = b.knownOrd[1:]
+		}
+	}
+	b.known[k] = knownUser{id: u.ID, name: userName(u), isBot: u.IsBot}
+}
+
+func (b *Bot) admAwaiting(chat int64) bool {
+	st := b.state(chat)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return st.await == "adm:"
+}
+
+// admIncoming обрабатывает выбор контакта, пересланное сообщение и @ник в режиме добавления администратора.
+// true — сообщение обработано здесь.
+func (b *Bot) admIncoming(ctx context.Context, m *message) bool {
+	chat := m.Chat.ID
+	if m.UsersShared != nil && m.UsersShared.RequestID == admReqID {
+		b.deleteMsg(ctx, chat, m.MessageID)
+		if !b.isTrueOwner(chat) {
+			return true
+		}
+		if len(m.UsersShared.Users) == 0 {
+			b.admScreen(ctx, chat, b.panelOf(chat), "❌ Никто не выбран.")
+			return true
+		}
+		u := m.UsersShared.Users[0]
+		b.admCandidate(ctx, chat, b.panelOf(chat), admCand{ID: u.ID, Name: userName(u), User: u.Username}, u.IsBot)
+		return true
+	}
+	if !b.admAwaiting(chat) {
+		return false
+	}
+	trim := strings.TrimSpace(m.Text)
+	if isCommandText(trim) {
+		b.admClearMode(ctx, chat)
+		return false
+	}
+	if !b.isTrueOwner(chat) {
+		b.admClearMode(ctx, chat)
+		return false
+	}
+	panel := b.panelOf(chat)
+	if trim == admCancelKB {
+		b.deleteMsg(ctx, chat, m.MessageID)
+		b.admScreen(ctx, chat, panel, "")
+		return true
+	}
+	if trim == admContacts { // нажата кнопка выбора, но контакт не передан
+		return true
+	}
+	fwd := m.ForwardFrom
+	hidden := false
+	if m.ForwardOrigin != nil {
+		switch m.ForwardOrigin.Type {
+		case "user":
+			fwd = m.ForwardOrigin.SenderUser
+		case "hidden_user":
+			hidden = true
+			fwd = nil
+		default:
+			b.deleteMsg(ctx, chat, m.MessageID)
+			b.show(ctx, chat, panel, "❌ Это сообщение из канала или группы, а не от человека. Перешлите сообщение, которое человек написал сам, или выберите его из контактов.",
+				[][]button{{{"✖️ Отмена", "w:adm:"}}})
+			return true
+		}
+	}
+	if hidden {
+		b.deleteMsg(ctx, chat, m.MessageID)
+		b.show(ctx, chat, panel, "❌ Этот человек запретил в настройках конфиденциальности показывать себя при пересылке, поэтому бот не может узнать, кто это.\n\nВыберите его кнопкой «📇 Выбрать из контактов» или попросите его написать этому боту /start и пришлите его @ник.",
+			[][]button{{{"📇 Выбрать из контактов", "w:adc:"}}, {{"✖️ Отмена", "w:adm:"}}})
+		return true
+	}
+	if fwd != nil {
+		b.deleteMsg(ctx, chat, m.MessageID)
+		b.admCandidate(ctx, chat, panel, admCand{ID: fwd.ID, Name: userName(*fwd), User: fwd.Username}, fwd.IsBot)
+		return true
+	}
+	if strings.HasPrefix(trim, "@") || admNickRe.MatchString(trim) {
+		b.deleteMsg(ctx, chat, m.MessageID)
+		b.admResolveNick(ctx, chat, panel, strings.TrimPrefix(trim, "@"))
+		return true
+	}
+	return false
+}
+
+var admNickRe = regexpNick()
+
+func regexpNick() *regexp.Regexp { return regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]{3,31}$`) }
+
+func (b *Bot) admResolveNick(ctx context.Context, chat, panel int64, nick string) {
+	nick = strings.TrimSpace(nick)
+	if !regexpNick().MatchString(nick) {
+		b.show(ctx, chat, panel, "❌ Это не похоже на @ник. Пришлите ник вида @username, перешлите сообщение человека или выберите его из контактов.",
+			[][]button{{{"✖️ Отмена", "w:adm:"}}})
+		return
+	}
+	b.amu.Lock()
+	k, ok := b.known[strings.ToLower(nick)]
+	b.amu.Unlock()
+	if ok {
+		b.admCandidate(ctx, chat, panel, admCand{ID: k.id, Name: k.name, User: nick}, k.isBot)
+		return
+	}
+	var c tgUser
+	cctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	err := b.api(cctx, "getChat", url.Values{"chat_id": {"@" + nick}}, &c)
+	cancel()
+	if err != nil || c.ID == 0 {
+		b.show(ctx, chat, panel, "❌ Не нашёл @"+htmlEsc(nick)+". По @нику бот узнаёт человека, только если тот уже открывал этого бота (нажимал «Старт»).\n\nПопросите его написать боту /start и пришлите ник ещё раз, либо выберите его из контактов или перешлите его сообщение.",
+			[][]button{{{"📇 Выбрать из контактов", "w:adc:"}}, {{"✖️ Отмена", "w:adm:"}}})
+		return
+	}
+	if c.Username == "" {
+		c.Username = nick
+	}
+	b.admCandidate(ctx, chat, panel, admCand{ID: c.ID, Name: userName(c), User: c.Username}, c.IsBot || strings.HasSuffix(strings.ToLower(nick), "bot"))
+}
+
+// admActive — id сейчас действующий администратор (есть в списке, не закрыт, срок не истёк, часам можно доверять для срочного).
+func (b *Bot) AdmActive(id int64) bool {
+	b.amu.Lock()
+	defer b.amu.Unlock()
+	i := b.admFindLocked(id)
+	if i < 0 {
+		return false
+	}
+	a := b.admins[i]
+	if a.Off {
+		return false
+	}
+	now, trusted := b.admNowLocked()
+	if a.Until > 0 && (!trusted || now >= a.Until) {
+		return false
+	}
+	return true
+}
+
+// Privileged — владелец или действующий администратор.
+func (b *Bot) Privileged(owner bool, chat int64) bool {
+	return owner || b.AdmActive(chat)
+}

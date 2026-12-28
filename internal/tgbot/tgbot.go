@@ -75,15 +75,45 @@ type Bot struct {
 	chats    map[int64]*chatState
 	wizs     map[int64]*wizState
 
+	// администраторы бота (admins.go); amu защищает список, Allowed читается под b.mu
+	amu        sync.Mutex
+	admins     []adminRec
+	floorInit  bool
+	admPending []adminRec
+	floorFile  int64
+	admTimer   *time.Timer
+	clkInit    bool
+	clkWall    int64
+	clkUp      int64
+	wallHook   func() int64         // тесты
+	upHook     func() int64         // тесты
+	known      map[string]knownUser // @username (нижний регистр) → кто писал боту, только в памяти
+	knownOrd   []string
+
 	Hooks Hooks
 }
 
+type tgUser struct {
+	ID        int64  `json:"id"`
+	IsBot     bool   `json:"is_bot"`
+	FirstName string `json:"first_name"`
+	LastName  string `json:"last_name"`
+	Username  string `json:"username"`
+}
+
 type message struct {
-	MessageID int64 `json:"message_id"`
-	From      struct {
-		ID int64 `json:"id"`
-	} `json:"from"`
-	Chat struct {
+	MessageID   int64  `json:"message_id"`
+	From        tgUser `json:"from"`
+	UsersShared *struct {
+		RequestID int      `json:"request_id"`
+		Users     []tgUser `json:"users"`
+	} `json:"users_shared"`
+	ForwardOrigin *struct {
+		Type       string  `json:"type"`
+		SenderUser *tgUser `json:"sender_user"`
+	} `json:"forward_origin"`
+	ForwardFrom *tgUser `json:"forward_from"` // старый формат (до Bot API 7.0)
+	Chat        struct {
 		ID int64 `json:"id"`
 	} `json:"chat"`
 	Text string `json:"text"`
@@ -433,7 +463,9 @@ func (b *Bot) pollOnce(ctx, ictx context.Context, st *pollState) time.Duration {
 func (b *Bot) dispatch(ctx context.Context, u update) {
 	switch {
 	case u.Message != nil:
-		if !b.Allowed[u.Message.From.ID] {
+		b.admRefresh()
+		b.rememberUser(u.Message.From)
+		if !b.allowed(u.Message.From.ID) {
 			log.Printf("tg: отклонён user %d", u.Message.From.ID)
 			return
 		}
@@ -442,16 +474,20 @@ func (b *Bot) dispatch(ctx context.Context, u update) {
 			b.updBlockText(ctx, u.Message.Chat.ID)
 			return
 		}
+		if b.admIncoming(ctx, u.Message) {
+			return
+		}
 		b.onText(ctx, u.Message.Chat.ID, u.Message.MessageID, u.Message.Text)
 	case u.Callback != nil:
 		cb := u.Callback
-		if b.updating() && b.Allowed[cb.From.ID] {
+		b.admRefresh()
+		if b.updating() && b.allowed(cb.From.ID) {
 			log.Printf("обновление: кнопка не выполнена (идёт обновление)")
 			b.answer(ctx, cb.ID, updatingText) // всплывающая подсказка, новых сообщений нет
 			return
 		}
 		b.answer(ctx, cb.ID, "") // всегда отвечаем, иначе у пользователя крутится «часики»
-		if !b.Allowed[cb.From.ID] || cb.Message == nil {
+		if !b.allowed(cb.From.ID) || cb.Message == nil {
 			return
 		}
 		log.Printf("кнопка: %s", callbackName(cb.Data))
