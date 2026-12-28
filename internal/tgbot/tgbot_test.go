@@ -92,7 +92,7 @@ func TestAllowlistAndConfirm(t *testing.T) {
 		t.Fatalf("команда не выполнена после подтверждения; sent=%v", sent)
 	}
 	for _, s := range sent {
-		if strings.HasPrefix(s, "999|") {
+		if strings.HasPrefix(s, "999|") && !strings.Contains(s, "Запрос отправлен владельцу") {
 			t.Fatalf("бот ответил пользователю не из белого списка: %s", s)
 		}
 	}
@@ -149,7 +149,7 @@ func TestStatusReadyAndTokenScrub(t *testing.T) {
 		if s == "123456789|STATUS-OK" {
 			okOwner = true
 		}
-		if strings.HasPrefix(s, "999|") {
+		if strings.HasPrefix(s, "999|") && !strings.Contains(s, "Запрос отправлен владельцу") {
 			okStranger = true
 		}
 	}

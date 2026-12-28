@@ -89,12 +89,14 @@ type Bot struct {
 	upHook     func() int64         // тесты
 	known      map[string]knownUser // @username (нижний регистр) → кто писал боту, только в памяти
 	knownOrd   []string
+	reqs       []accessReq
 
 	Hooks Hooks
 }
 
 type tgUser struct {
 	ID        int64  `json:"id"`
+	SharedID  int64  `json:"user_id"` // SharedUser в users_shared: поле называется user_id, а не id
 	IsBot     bool   `json:"is_bot"`
 	FirstName string `json:"first_name"`
 	LastName  string `json:"last_name"`
@@ -477,8 +479,10 @@ func (b *Bot) dispatch(ctx context.Context, u update) {
 		b.rememberUser(u.Message.From)
 		if !b.allowed(u.Message.From.ID) {
 			log.Printf("tg: отклонён user %d", u.Message.From.ID)
+			b.admAccessRequest(ctx, u.Message)
 			return
 		}
+		b.admLogKind(u.Message)
 		if b.updating() {
 			log.Printf("обновление: сообщение не выполнено (идёт обновление)")
 			b.updBlockText(ctx, u.Message.Chat.ID)

@@ -573,7 +573,23 @@ func (b *Bot) admScreen(ctx context.Context, chat, msg int64, note string) {
 		}
 	}
 	if owner {
-		t.WriteString("\n\nДобавить можно тремя способами:\n📇 выбрать человека из контактов кнопкой внизу экрана;\n✉️ переслать сюда любое его сообщение;\n✏️ прислать его @ник — если он уже писал этому боту.")
+		b.amu.Lock()
+		reqs := append([]accessReq(nil), b.reqs...)
+		b.amu.Unlock()
+		n := 0
+		for _, r := range reqs {
+			if r.Ignored {
+				continue
+			}
+			if n == 0 {
+				t.WriteString("\n\n🙋 <b>Запросы доступа:</b>")
+			}
+			n++
+			t.WriteString("\n• " + reqLabel(r))
+			id := strconv.FormatInt(r.ID, 10)
+			rows = append(rows, []button{{"👑 Сделать администратором: " + truncRunes(reqShort(r), 16), "w:adq:" + id}, {"🚫", "w:adi:" + id}})
+		}
+		t.WriteString("\n\nСамый простой способ: попросите человека написать этому боту /start. Вам придёт запрос с кнопкой «Сделать администратором».\n\nДругие способы:\n📇 выбрать человека из контактов кнопкой внизу экрана;\n📇 выбрать человека из контактов кнопкой внизу экрана;\n✉️ переслать сюда любое его сообщение;\n✏️ прислать его @ник — если он уже писал этому боту.")
 		rows = append(rows, []button{{"📇 Выбрать из контактов", "w:adc:"}}, []button{{"✉️ Переслать сообщение или ввести @ник", "w:adf:"}})
 	} else {
 		t.WriteString("\n\n<i>Изменять список может только владелец бота.</i>")
@@ -743,6 +759,8 @@ func (b *Bot) admStep(ctx context.Context, chat, msg int64, step, arg string) {
 		st.admCand = nil
 		b.mu.Unlock()
 		b.admScreen(ctx, chat, msg, "")
+	case "adq", "adi":
+		b.admReqStep(ctx, chat, msg, step, arg)
 	case "ady":
 		st := b.state(chat)
 		b.mu.Lock()
@@ -808,6 +826,7 @@ func (b *Bot) admStep(ctx context.Context, chat, msg int64, step, arg string) {
 			return
 		}
 		a, err := b.admAdd(*c, d)
+		b.admDropReq(c.ID)
 		if err != nil {
 			b.admScreen(ctx, chat, msg, "❌ "+err.Error())
 			return
@@ -832,6 +851,14 @@ func (b *Bot) admStep(ctx context.Context, chat, msg int64, step, arg string) {
 }
 
 // ---------- входящие сообщения ----------
+
+// uid — ID пользователя: у обычного User поле id, у SharedUser (users_shared) — user_id.
+func (u tgUser) uid() int64 {
+	if u.ID != 0 {
+		return u.ID
+	}
+	return u.SharedID
+}
 
 func userName(u tgUser) string {
 	return strings.TrimSpace(u.FirstName + " " + u.LastName)
@@ -885,7 +912,7 @@ func (b *Bot) admIncoming(ctx context.Context, m *message) bool {
 			return true
 		}
 		u := m.UsersShared.Users[0]
-		b.admCandidate(ctx, chat, b.panelOf(chat), admCand{ID: u.ID, Name: userName(u), User: u.Username}, u.IsBot)
+		b.admCandidate(ctx, chat, b.panelOf(chat), admCand{ID: u.uid(), Name: userName(u), User: u.Username}, u.IsBot)
 		return true
 	}
 	if m.Contact != nil && b.admAwaiting(chat) && b.isTrueOwner(chat) {
@@ -945,7 +972,7 @@ func (b *Bot) admIncoming(ctx context.Context, m *message) bool {
 	}
 	if fwd != nil {
 		b.deleteMsg(ctx, chat, m.MessageID)
-		b.admCandidate(ctx, chat, panel, admCand{ID: fwd.ID, Name: userName(*fwd), User: fwd.Username}, fwd.IsBot)
+		b.admCandidate(ctx, chat, panel, admCand{ID: fwd.uid(), Name: userName(*fwd), User: fwd.Username}, fwd.IsBot)
 		return true
 	}
 	if strings.HasPrefix(trim, "@") || admNickRe.MatchString(trim) {
@@ -1015,4 +1042,170 @@ func (b *Bot) AdmActive(id int64) bool {
 // Privileged — владелец или действующий администратор.
 func (b *Bot) Privileged(owner bool, chat int64) bool {
 	return owner || b.AdmActive(chat)
+}
+
+// ---------- запросы доступа ----------
+// Человек, которому бот не разрешён, пишет боту — владелец получает запрос с кнопкой «Сделать администратором».
+// Запросы хранятся только в памяти (до ~20), на флешку не пишутся.
+
+type accessReq struct {
+	ID       int64
+	Name     string
+	User     string
+	Replied  int64 // uptime последнего ответа этому человеку
+	Notified bool
+	Ignored  bool
+}
+
+const reqMax = 20
+
+// admAccessRequest обрабатывает сообщение постороннего.
+func (b *Bot) admAccessRequest(ctx context.Context, m *message) {
+	u := m.From
+	if u.ID == 0 || u.IsBot || m.Chat.ID != u.ID {
+		return // только личные чаты людей
+	}
+	up := b.uptimeFn()
+	b.amu.Lock()
+	var r *accessReq
+	for i := range b.reqs {
+		if b.reqs[i].ID == u.ID {
+			r = &b.reqs[i]
+		}
+	}
+	if r == nil {
+		if len(b.reqs) >= reqMax {
+			b.reqs = b.reqs[1:]
+		}
+		b.reqs = append(b.reqs, accessReq{ID: u.ID})
+		r = &b.reqs[len(b.reqs)-1]
+	}
+	r.Name, r.User = userName(u), u.Username
+	reply := r.Replied == 0 || up-r.Replied >= 600
+	if reply {
+		r.Replied = up
+		if r.Replied == 0 {
+			r.Replied = 1
+		}
+	}
+	notify := !r.Notified && !r.Ignored
+	if notify {
+		r.Notified = true
+	}
+	cp := *r
+	b.amu.Unlock()
+	if reply {
+		_ = b.api(ctx, "sendMessage", url.Values{"chat_id": {strconv.FormatInt(u.ID, 10)},
+			"text": {"🙋 Запрос отправлен владельцу бота. Если он разрешит, вы получите сообщение."}}, nil)
+	}
+	if notify {
+		if o := b.ownerChat(); o != 0 {
+			b.api(ctx, "sendMessage", url.Values{"chat_id": {strconv.FormatInt(o, 10)},
+				"text":         {"🙋 " + reqLabel(cp) + " хочет доступ к боту."},
+				"reply_markup": {markup([][]button{{{"👑 Сделать администратором", "w:adq:" + strconv.FormatInt(cp.ID, 10)}, {"🚫 Игнорировать", "w:adi:" + strconv.FormatInt(cp.ID, 10)}}})}}, nil)
+		}
+	}
+}
+
+func reqLabel(r accessReq) string {
+	s := r.Name
+	if r.User != "" {
+		if s != "" {
+			s += " (@" + r.User + ")"
+		} else {
+			s = "@" + r.User
+		}
+	}
+	if s == "" {
+		s = "без имени"
+	}
+	return htmlEsc(s) + ", ID " + strconv.FormatInt(r.ID, 10)
+}
+
+func (b *Bot) admReqStep(ctx context.Context, chat, msg int64, step, arg string) {
+	if b.admDenied(ctx, chat, msg) {
+		return
+	}
+	id, _ := strconv.ParseInt(arg, 10, 64)
+	b.amu.Lock()
+	var found *accessReq
+	for i := range b.reqs {
+		if b.reqs[i].ID == id {
+			found = &b.reqs[i]
+		}
+	}
+	var cp accessReq
+	if found != nil {
+		cp = *found
+		if step == "adi" {
+			found.Ignored = true
+		}
+	}
+	b.amu.Unlock()
+	if found == nil {
+		b.admScreen(ctx, chat, msg, "Этот запрос уже неактуален (бот перезапускался). Попросите человека написать боту ещё раз.")
+		return
+	}
+	if step == "adi" {
+		b.admScreen(ctx, chat, msg, "🚫 Запрос от "+reqLabel(cp)+" пропущен.")
+		return
+	}
+	b.admCandidate(ctx, chat, msg, admCand{ID: cp.ID, Name: cp.Name, User: cp.User}, false)
+}
+
+// admDropReq убирает запрос после добавления.
+func (b *Bot) admDropReq(id int64) {
+	b.amu.Lock()
+	defer b.amu.Unlock()
+	out := b.reqs[:0]
+	for _, r := range b.reqs {
+		if r.ID != id {
+			out = append(out, r)
+		}
+	}
+	b.reqs = out
+}
+
+// admLogKind — в режиме добавления администратора записывает вид входящего сообщения (без имён и ников).
+func (b *Bot) admLogKind(m *message) {
+	if !b.admAwaiting(m.Chat.ID) && m.UsersShared == nil && m.UserShared == nil && m.Contact == nil {
+		return
+	}
+	var k []string
+	if m.UsersShared != nil {
+		k = append(k, "users_shared")
+	}
+	if m.UserShared != nil {
+		k = append(k, "user_shared")
+	}
+	if m.Contact != nil {
+		if m.Contact.UserID != 0 {
+			k = append(k, "contact с user_id")
+		} else {
+			k = append(k, "contact без user_id")
+		}
+	}
+	if m.ForwardOrigin != nil {
+		k = append(k, "forward_origin="+m.ForwardOrigin.Type)
+	} else if m.ForwardFrom != nil {
+		k = append(k, "forward_from")
+	}
+	if len(k) == 0 {
+		if strings.TrimSpace(m.Text) == "" {
+			k = append(k, "без текста")
+		} else {
+			k = append(k, "текст")
+		}
+	}
+	log.Printf("администраторы: в режиме добавления пришло сообщение: %s", strings.Join(k, ", "))
+}
+
+func reqShort(r accessReq) string {
+	switch {
+	case r.User != "":
+		return "@" + r.User
+	case r.Name != "":
+		return r.Name
+	}
+	return strconv.FormatInt(r.ID, 10)
 }
