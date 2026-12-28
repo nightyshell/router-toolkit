@@ -828,6 +828,7 @@ func Uninstall(ctx context.Context, root string, a App, usbMount string, out io.
 	if usbMount != "" {
 		_ = os.RemoveAll(filepath.Join(usbMount, "rtk-apps", a.ID))
 	}
+	RemoveLaterPkgs(ctx, root, a, out)
 	if m, ok := LoadManifest(root, a.ID); ok {
 		removeManifestItems(ctx, root, a, m, false, out)
 	}

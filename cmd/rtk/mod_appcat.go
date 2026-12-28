@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"log"
 	"net"
 	"os"
 	"os/exec"
@@ -20,6 +21,7 @@ import (
 	"github.com/nightyshell/router-toolkit/internal/memlimit"
 	"github.com/nightyshell/router-toolkit/internal/menu"
 	"github.com/nightyshell/router-toolkit/internal/rlog"
+	"github.com/nightyshell/router-toolkit/internal/safe"
 	"github.com/nightyshell/router-toolkit/internal/storage"
 )
 
@@ -27,8 +29,12 @@ type appcatMod struct{}
 
 func init() { core.Register(appcatMod{}) }
 
-func (appcatMod) Name() string                           { return "apps" }
-func (appcatMod) Start(context.Context, *core.Env) error { return nil }
+func (appcatMod) Name() string { return "apps" }
+func (appcatMod) Start(ctx context.Context, _ *core.Env) error {
+	// слежение за пакетами, которые приложения каталога доустанавливают сами (перенос на USB)
+	safe.Go("apps: слежение за opkg", func() { appcat.WatchOpkg(ctx, appRoot, log.Writer()) })
+	return nil
+}
 
 func (appcatMod) Commands() []core.Command {
 	return []core.Command{
@@ -157,6 +163,17 @@ func cmdAppCatalog(ctx context.Context, env *core.Env, a []string) error {
 	if cur.Installed && usbMount != "" && appcat.NeedsMove("/", appcat.AppPaths("/", app)) {
 		acts = append(acts, core.Choice{ID: "tousb", Label: "📦 Перенести на USB"})
 	}
+	var later []appcat.LaterCandidate
+	if cur.Installed && usbMount != "" {
+		later = appcat.ExistingLaterCandidates(appRoot, app)
+	}
+	if len(later) > 0 {
+		info.WriteString("\nПакеты, которые " + app.Name + " доустановил сам и которые лежат во встроенной памяти:\n")
+		for _, c := range later {
+			fmt.Fprintf(&info, "• %s (%s)\n", c.Pkg, storage.Human(uint64(c.Bytes)))
+		}
+		acts = append(acts, core.Choice{ID: "laterusb", Label: "📦 Перенести доустановленное на USB"})
+	}
 	if app.ID == "z2k" && cur.Installed {
 		info.WriteString(z2kStatus("/"))
 		acts = append(z2kActs("/"), acts...)
@@ -215,6 +232,32 @@ func cmdAppCatalog(ctx context.Context, env *core.Env, a []string) error {
 			return core.ErrCancelled
 		}
 		title = "📦 Перенос " + app.Name + " на USB"
+	case "laterusb":
+		var names []string
+		for _, c := range appcat.ExistingLaterCandidates(appRoot, app) {
+			names = append(names, c.Pkg)
+		}
+		if len(names) == 0 {
+			fmt.Fprintln(env.Out, "Переносить нечего.")
+			return nil
+		}
+		ok, err := env.UI.Confirm(ctx, "Перенести на USB ("+usbMount+") пакеты, которые "+app.Name+" доустановил сам: "+strings.Join(names, ", ")+"? На прежних местах останутся ссылки. При удалении "+app.Name+" эти пакеты тоже будут удалены.", app.ID)
+		if err != nil || !ok {
+			return core.ErrCancelled
+		}
+		env.SetLog()
+		release, err := appcat.Begin("перенос доустановленных пакетов " + app.Name)
+		if err != nil {
+			return err
+		}
+		defer release()
+		n, err := appcat.MoveLaterPkgs(appRoot, app, names, env.Out)
+		rlog.PersistEvent("apps later to usb: %s — %d файлов", app.ID, n)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(env.Out, "✅ Перенесено на USB файлов: %d (%s).\n", n, strings.Join(names, ", "))
+		return nil
 	case "uninstall":
 		ok, err := env.UI.Confirm(ctx, "Остановить и удалить "+app.Name+"?", app.ID)
 		if err != nil || !ok {

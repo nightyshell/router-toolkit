@@ -17,16 +17,20 @@ var ManifestDir = "opt/var/lib/rtk/manifests"
 
 // Manifest — что появилось при установке приложения (для чистого удаления, даже если файлы на USB пропали).
 type Manifest struct {
-	ID         string   `json:"id"`
-	Inits      []string `json:"inits,omitempty"`   // имена в opt/etc/init.d
-	Repos      []string `json:"repos,omitempty"`   // имена *.conf в opt/etc/opkg
-	Pkgs       []string `json:"pkgs,omitempty"`    // пакеты opkg
-	Links      []string `json:"links,omitempty"`   // симлинки (относительно root)
-	USBDir     string   `json:"usb_dir,omitempty"` // <usb>/rtk-apps/<id>
-	Panel      []string `json:"panel,omitempty"`   // что добавила веб-панель z2k (init/пакеты), чтобы убрать при её удалении
-	PanelPkg   []string `json:"panel_pkgs,omitempty"`
-	ExtraPaths []string `json:"extra_paths,omitempty"` // найденные при установке пути вне Paths каталога
-	Updated    int64    `json:"updated"`
+	ID            string              `json:"id"`
+	Inits         []string            `json:"inits,omitempty"`   // имена в opt/etc/init.d
+	Repos         []string            `json:"repos,omitempty"`   // имена *.conf в opt/etc/opkg
+	Pkgs          []string            `json:"pkgs,omitempty"`    // пакеты opkg
+	Links         []string            `json:"links,omitempty"`   // симлинки (относительно root)
+	USBDir        string              `json:"usb_dir,omitempty"` // <usb>/rtk-apps/<id>
+	Panel         []string            `json:"panel,omitempty"`   // что добавила веб-панель z2k (init/пакеты), чтобы убрать при её удалении
+	PanelPkg      []string            `json:"panel_pkgs,omitempty"`
+	ExtraPaths    []string            `json:"extra_paths,omitempty"`     // найденные при установке пути вне Paths каталога
+	LaterPkgs     []string            `json:"later_pkgs,omitempty"`      // пакеты, которые приложение доустановило само (перенесены на USB)
+	LaterPending  []string            `json:"later_pending,omitempty"`   // опознанные доустановленные пакеты, ещё не перенесённые (USB недоступен)
+	LaterFiles    []string            `json:"later_files,omitempty"`     // их файлы, перенесённые на USB
+	LaterPkgFiles map[string][]string `json:"later_pkg_files,omitempty"` // файлы каждого доустановленного пакета
+	Updated       int64               `json:"updated"`
 }
 
 // protectedPkgs — базовые пакеты Entware/rtk: никогда не записываем и не удаляем.
