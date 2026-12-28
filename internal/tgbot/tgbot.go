@@ -80,6 +80,8 @@ type Bot struct {
 	admins     []adminRec
 	floorInit  bool
 	admPending []adminRec
+	invites    []adminInvite
+	inviteBad  map[int64]int64
 	floorFile  int64
 	admTimer   *time.Timer
 	clkInit    bool
@@ -477,6 +479,9 @@ func (b *Bot) dispatch(ctx context.Context, u update) {
 	case u.Message != nil:
 		b.admRefresh()
 		b.rememberUser(u.Message.From)
+		if b.admInviteStart(ctx, u.Message) {
+			return
+		}
 		if !b.allowed(u.Message.From.ID) {
 			log.Printf("tg: отклонён user %d", u.Message.From.ID)
 			b.admAccessRequest(ctx, u.Message)

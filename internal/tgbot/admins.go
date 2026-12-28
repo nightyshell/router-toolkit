@@ -3,6 +3,7 @@ package tgbot
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/url"
@@ -44,7 +45,8 @@ type adminRec struct {
 }
 
 type adminFile struct {
-	List []adminRec `json:"list"`
+	List    []adminRec    `json:"list"`
+	Invites []adminInvite `json:"invites,omitempty"`
 }
 
 // admCand — человек, которого владелец выбрал, но ещё не назначил срок.
@@ -207,6 +209,7 @@ func (b *Bot) LoadAdmins() {
 			log.Printf("администраторы: bot.admins не разобран, список пуст")
 		} else {
 			b.admins = f.List
+			b.invites = f.Invites
 		}
 	}
 	var expired []adminRec
@@ -231,8 +234,8 @@ func (b *Bot) admSaveLocked() error {
 		return nil
 	}
 	v := ""
-	if len(b.admins) > 0 {
-		data, err := json.Marshal(adminFile{List: b.admins})
+	if len(b.admins) > 0 || len(b.invites) > 0 {
+		data, err := json.Marshal(adminFile{List: b.admins, Invites: b.invites})
 		if err != nil {
 			return err
 		}
@@ -391,21 +394,23 @@ func (b *Bot) admNotifyExpired(list []adminRec) {
 		if o := b.ownerChat(); o != 0 {
 			b.sendPlain(ctx, o, "⌛ У администратора "+admLabel(a)+" закончился срок доступа. Он остался в списке «👑 Администраторы», доступ можно открыть снова.")
 		}
-		b.sendPlain(ctx, a.ID, "⌛ Срок вашего доступа администратора к боту роутера закончился. Владелец может открыть его снова.")
+		if err := b.sendPlain(ctx, a.ID, "⌛ Срок вашего доступа администратора к боту роутера закончился. Владелец может открыть его снова."); admUnreachable(err) {
+			b.admTellOwnerUnreachable(ctx, a, false)
+		}
 		cancel()
 	}
 }
 
 // sendPlain отправляет уведомление с кнопкой «🏠 Меню» и запоминает его (только в памяти),
 // чтобы потом превратить его в меню или удалить и не оставлять лишних сообщений.
-func (b *Bot) sendPlain(ctx context.Context, chat int64, text string) {
+func (b *Bot) sendPlain(ctx context.Context, chat int64, text string) error {
 	var m struct {
 		MessageID int64 `json:"message_id"`
 	}
 	if err := b.api(ctx, "sendMessage", url.Values{"chat_id": {strconv.FormatInt(chat, 10)}, "text": {text},
 		"reply_markup": {markup([][]button{{{"🏠 Меню", "ng:"}}})}}, &m); err != nil {
 		log.Printf("tg sendMessage (администраторы): %v", err)
-		return
+		return err
 	}
 	if m.MessageID > 0 {
 		st := b.state(chat)
@@ -416,6 +421,7 @@ func (b *Bot) sendPlain(ctx context.Context, chat int64, text string) {
 		}
 		b.mu.Unlock()
 	}
+	return nil
 }
 
 func admLabel(a adminRec) string {
@@ -628,8 +634,8 @@ func (b *Bot) admScreen(ctx context.Context, chat, msg int64, note string) {
 			id := strconv.FormatInt(r.ID, 10)
 			rows = append(rows, []button{{"👑 Сделать администратором: " + truncRunes(reqShort(r), 16), "w:adq:" + id}, {"🚫", "w:adi:" + id}})
 		}
-		t.WriteString("\n\nСамый простой способ: попросите человека написать этому боту /start. Вам придёт запрос с кнопкой «Сделать администратором».\n\nДругие способы:\n📇 выбрать человека из контактов кнопкой внизу экрана;\n📇 выбрать человека из контактов кнопкой внизу экрана;\n✉️ переслать сюда любое его сообщение;\n✏️ прислать его @ник — если он уже писал этому боту.")
-		rows = append(rows, []button{{"📇 Выбрать из контактов", "w:adc:"}}, []button{{"✉️ Переслать сообщение или ввести @ник", "w:adf:"}})
+		t.WriteString("\n\nСамый простой способ: «🔗 Пригласить по ссылке» — бот сделает одноразовую ссылку, отправьте её нужному человеку.\n\nДругие способы:\n🙋 попросить человека написать этому боту /start — вам придёт запрос с кнопкой «Сделать администратором»;\n📇 выбрать человека из контактов кнопкой внизу экрана;\n✉️ переслать сюда любое его сообщение;\n✏️ прислать его @ник — если он уже писал этому боту.")
+		rows = append(rows, []button{{"🔗 Пригласить по ссылке", "w:aiv:"}}, []button{{"📇 Выбрать из контактов", "w:adc:"}}, []button{{"✉️ Переслать сообщение или ввести @ник", "w:adf:"}})
 	} else {
 		t.WriteString("\n\n<i>Изменять список может только владелец бота.</i>")
 	}
@@ -820,6 +826,16 @@ func (b *Bot) admStep(ctx context.Context, chat, msg int64, step, arg string) {
 			return
 		}
 		b.admAskDuration(ctx, chat, msg, *c)
+	case "aiv":
+		b.admInviteAsk(ctx, chat, msg)
+	case "ait":
+		b.admInviteCreate(ctx, chat, msg, arg)
+	case "aix":
+		b.admInviteCancel(ctx, chat, msg, arg)
+	case "aik":
+		b.admInviteDecide(ctx, chat, msg, arg, true)
+	case "ain":
+		b.admInviteDecide(ctx, chat, msg, arg, false)
 	case "adc":
 		b.admContactsStart(ctx, chat, msg)
 	case "adf":
@@ -892,7 +908,9 @@ func (b *Bot) admStep(ctx context.Context, chat, msg int64, step, arg string) {
 			safe.Go("tgbot/admins-hello", func() {
 				ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 				defer cancel()
-				b.sendPlain(ctx, a.ID, "👑 Владелец дал вам доступ администратора к боту этого роутера. Отправьте /start, чтобы открыть меню.")
+				if err := b.sendPlain(ctx, a.ID, "👑 Владелец дал вам доступ администратора к боту этого роутера. Отправьте /start, чтобы открыть меню."); admUnreachable(err) {
+					b.admTellOwnerUnreachable(ctx, a, true)
+				}
 			})
 		}
 		b.admScreen(ctx, chat, msg, verb+admLabel(a)+" — "+term+".")
@@ -1283,5 +1301,51 @@ func (b *Bot) greetDrop(ctx context.Context, chat int64) {
 		if id != b.panelOf(chat) {
 			b.deleteMsg(ctx, chat, id)
 		}
+	}
+}
+
+// admUnreachable — Telegram не даёт боту написать человеку: он ещё не запускал бота
+// («chat not found», «bot can't initiate conversation») или заблокировал его («bot was blocked», 403).
+func admUnreachable(err error) bool {
+	var ae *apiError
+	if err == nil || !errors.As(err, &ae) {
+		return false
+	}
+	d := strings.ToLower(ae.desc)
+	for _, k := range []string{"chat not found", "forbidden", "blocked", "can't initiate", "user is deactivated"} {
+		if strings.Contains(d, k) {
+			return true
+		}
+	}
+	return false
+}
+
+// admTellOwnerUnreachable сообщает владельцу, что администратору не удалось написать.
+func (b *Bot) admTellOwnerUnreachable(ctx context.Context, a adminRec, granted bool) {
+	o := b.ownerChat()
+	if o == 0 || o == a.ID {
+		return
+	}
+	who := a.Name
+	if who == "" && a.User != "" {
+		who = "@" + a.User
+	}
+	if who == "" {
+		who = "администратору (ID " + strconv.FormatInt(a.ID, 10) + ")"
+	}
+	text := "⚠️ Не удалось написать " + who + ": он ещё не запускал бота (или заблокировал его). "
+	if granted {
+		text += "Доступ уже выдан — перешлите ему ссылку"
+	} else {
+		text += "Сообщение об окончании срока доступа не доставлено. Перешлите ему ссылку"
+	}
+	if u := b.username(ctx); u != "" {
+		text += ": https://t.me/" + u
+	} else {
+		text += " на этого бота и попросите нажать /start"
+	}
+	text += "."
+	if err := b.api(ctx, "sendMessage", url.Values{"chat_id": {strconv.FormatInt(o, 10)}, "text": {text}}, nil); err != nil {
+		log.Printf("tg sendMessage (администраторы): %v", err)
 	}
 }
