@@ -64,7 +64,7 @@ type knownUser struct {
 const (
 	admReqID    = 71
 	admContacts = "📇 Выбрать из контактов"
-	admCancelKB = "✖️ Отмена"
+	admCancelKB = "❌ Отмена"
 	knownMax    = 32
 	clockMinOK  = 1735689600 // 2025-01-01 00:00 UTC: раньше часы считаются не выставленными
 )
@@ -620,11 +620,11 @@ func (b *Bot) admContactsStart(ctx context.Context, chat, msg int64) {
 		MessageID int64 `json:"message_id"`
 	}
 	if err := b.api(ctx, "sendMessage", url.Values{"chat_id": {strconv.FormatInt(chat, 10)},
-		"text":         {"📇 Нажмите кнопку «Выбрать из контактов» внизу экрана и выберите человека. Можно также переслать его сообщение или прислать @ник."},
+		"text":         {"📇 Нажмите кнопку «Выбрать из контактов» внизу экрана и выберите человека.\n\nЕсли такой кнопки внизу не видно (так бывает в Telegram на компьютере), отправьте контакт человека через скрепку → «Контакт». Можно также переслать его сообщение или прислать @ник."},
 		"reply_markup": {kb}}, &m); err != nil {
 		log.Printf("tg sendMessage (выбор контакта): %v", err)
 	}
-	b.show(ctx, chat, msg, "📇 Выберите человека кнопкой внизу экрана.\n\nЕсли кнопки не видно, нажмите значок клавиатуры справа в поле ввода.",
+	b.show(ctx, chat, msg, "📇 Выберите человека кнопкой «Выбрать из контактов» внизу экрана.\n\nЕсли кнопки внизу нет, отправьте его контакт через скрепку → «Контакт», перешлите его сообщение или пришлите @ник.",
 		[][]button{{{"✖️ Отмена", "w:adm:"}}})
 }
 
@@ -698,7 +698,33 @@ func (b *Bot) admCandidate(ctx context.Context, chat, msg int64, c admCand, isBo
 			c.User = ex.User
 		}
 	}
-	b.admAskDuration(ctx, chat, msg, c)
+	b.admConfirm(ctx, chat, msg, c)
+}
+
+// admConfirm — подтверждение выбранного человека до выбора срока и сохранения.
+func (b *Bot) admConfirm(ctx context.Context, chat, msg int64, c admCand) {
+	b.admClearMode(ctx, chat)
+	st := b.state(chat)
+	b.mu.Lock()
+	st.admCand = &c
+	b.mu.Unlock()
+	var d strings.Builder
+	if c.Name != "" {
+		d.WriteString("\nИмя: " + htmlEsc(c.Name))
+	}
+	if c.User != "" {
+		d.WriteString("\nНик: @" + htmlEsc(c.User))
+	}
+	d.WriteString("\nID: " + strconv.FormatInt(c.ID, 10))
+	q := "Вы уверены, что хотите добавить этого человека администратором?"
+	if c.Reenable {
+		q = "Этот человек уже есть в списке, но его доступ закрыт. Снова открыть ему доступ администратора?"
+	}
+	b.showMode(ctx, chat, msg, q+"\n"+d.String(), [][]button{
+		{{"✅ Да, выбрать срок", "w:ady:"}},
+		{{"↩️ Выбрать другого", "w:adm:"}},
+		{{"❌ Отмена", "w:adm:"}},
+	}, true)
 }
 
 func (b *Bot) admStep(ctx context.Context, chat, msg int64, step, arg string) {
@@ -717,6 +743,16 @@ func (b *Bot) admStep(ctx context.Context, chat, msg int64, step, arg string) {
 		st.admCand = nil
 		b.mu.Unlock()
 		b.admScreen(ctx, chat, msg, "")
+	case "ady":
+		st := b.state(chat)
+		b.mu.Lock()
+		c := st.admCand
+		b.mu.Unlock()
+		if c == nil {
+			b.admScreen(ctx, chat, msg, "Выбор устарел. Добавьте администратора ещё раз.")
+			return
+		}
+		b.admAskDuration(ctx, chat, msg, *c)
 	case "adc":
 		b.admContactsStart(ctx, chat, msg)
 	case "adf":
@@ -833,7 +869,13 @@ func (b *Bot) admAwaiting(chat int64) bool {
 // true — сообщение обработано здесь.
 func (b *Bot) admIncoming(ctx context.Context, m *message) bool {
 	chat := m.Chat.ID
-	if m.UsersShared != nil && m.UsersShared.RequestID == admReqID {
+	if m.UserShared != nil && m.UsersShared == nil {
+		m.UsersShared = &struct {
+			RequestID int      `json:"request_id"`
+			Users     []tgUser `json:"users"`
+		}{RequestID: m.UserShared.RequestID, Users: []tgUser{{ID: m.UserShared.UserID}}}
+	}
+	if m.UsersShared != nil && (m.UsersShared.RequestID == admReqID || b.admAwaiting(chat)) {
 		b.deleteMsg(ctx, chat, m.MessageID)
 		if !b.isTrueOwner(chat) {
 			return true
@@ -844,6 +886,18 @@ func (b *Bot) admIncoming(ctx context.Context, m *message) bool {
 		}
 		u := m.UsersShared.Users[0]
 		b.admCandidate(ctx, chat, b.panelOf(chat), admCand{ID: u.ID, Name: userName(u), User: u.Username}, u.IsBot)
+		return true
+	}
+	if m.Contact != nil && b.admAwaiting(chat) && b.isTrueOwner(chat) {
+		b.deleteMsg(ctx, chat, m.MessageID)
+		c := m.Contact
+		if c.UserID == 0 {
+			b.show(ctx, chat, b.panelOf(chat), "❌ У этого контакта нет привязанного аккаунта Telegram, поэтому бот не может узнать, кто это.\n\nПопросите человека написать этому боту /start и пришлите его @ник, либо перешлите его сообщение.",
+				[][]button{{{"✖️ Отмена", "w:adm:"}}})
+			return true
+		}
+		name := strings.TrimSpace(c.FirstName + " " + c.LastName)
+		b.admCandidate(ctx, chat, b.panelOf(chat), admCand{ID: c.UserID, Name: name}, false)
 		return true
 	}
 	if !b.admAwaiting(chat) {
@@ -859,7 +913,7 @@ func (b *Bot) admIncoming(ctx context.Context, m *message) bool {
 		return false
 	}
 	panel := b.panelOf(chat)
-	if trim == admCancelKB {
+	if trim == admCancelKB || trim == "✖️ Отмена" {
 		b.deleteMsg(ctx, chat, m.MessageID)
 		b.admScreen(ctx, chat, panel, "")
 		return true
@@ -899,7 +953,11 @@ func (b *Bot) admIncoming(ctx context.Context, m *message) bool {
 		b.admResolveNick(ctx, chat, panel, strings.TrimPrefix(trim, "@"))
 		return true
 	}
-	return false
+	// в режиме добавления бот не молчит: объясняем, что прислать
+	b.deleteMsg(ctx, chat, m.MessageID)
+	b.show(ctx, chat, panel, "❌ Не понял. Выберите человека кнопкой «Выбрать из контактов», отправьте его контакт через скрепку → «Контакт», перешлите его сообщение или пришлите @ник.",
+		[][]button{{{"📇 Выбрать из контактов", "w:adc:"}}, {{"✖️ Отмена", "w:adm:"}}})
+	return true
 }
 
 var admNickRe = regexpNick()

@@ -103,6 +103,14 @@ func TestAdminsAddByNickForwardContacts(t *testing.T) {
 	b.dispatch(ctx, cbFrom(tOwner, tOwner, "w:adf:"))
 	b.dispatch(ctx, msgFrom(tOwner, tOwner, "@fake_nick"))
 	c, _ := e.m.last("editMessageText")
+	if !strings.Contains(c.Form["text"], "Вы уверены, что хотите добавить этого человека администратором?") || !strings.Contains(c.Form["text"], "@fake_nick") {
+		t.Fatalf("нет подтверждения: %s", c.Form["text"])
+	}
+	if b.allowed(tAdm) {
+		t.Fatal("до подтверждения и срока администратор не должен сохраняться")
+	}
+	b.dispatch(ctx, cbFrom(tOwner, tOwner, "w:ady:"))
+	c, _ = e.m.last("editMessageText")
 	for _, w := range []string{"Навсегда", "1 час", "3 часа", "6 часов", "12 часов", "1 день", "2 дня", "3 дня", "5 дней", "7 дней", "30 дней"} {
 		if !strings.Contains(c.Form["reply_markup"], w) {
 			t.Fatalf("нет кнопки срока %q: %s", w, c.Form["reply_markup"])
@@ -125,6 +133,7 @@ func TestAdminsAddByNickForwardContacts(t *testing.T) {
 		SenderUser *tgUser `json:"sender_user"`
 	}{Type: "user", SenderUser: &tgUser{ID: tAdm2, FirstName: "Second", Username: "second_fake"}}
 	b.dispatch(ctx, f)
+	b.dispatch(ctx, cbFrom(tOwner, tOwner, "w:ady:"))
 	b.dispatch(ctx, cbFrom(tOwner, tOwner, "w:adt:0"))
 	if !b.AdmActive(tAdm2) {
 		t.Fatal("пересланное сообщение: администратор не добавлен")
@@ -161,6 +170,7 @@ func TestAdminsAddByNickForwardContacts(t *testing.T) {
 		Users     []tgUser `json:"users"`
 	}{RequestID: admReqID, Users: []tgUser{{ID: 3003, FirstName: "Third"}}}
 	b.dispatch(ctx, us)
+	b.dispatch(ctx, cbFrom(tOwner, tOwner, "w:ady:"))
 	b.dispatch(ctx, cbFrom(tOwner, tOwner, "w:adt:7d"))
 	if !b.AdmActive(3003) {
 		t.Fatal("контакты: администратор не добавлен")
@@ -292,5 +302,96 @@ func TestAdminsExpiryAndClock(t *testing.T) {
 	e.b.admRefresh()
 	if e.b.allowed(tAdm) {
 		t.Fatal("перевод часов назад продлил доступ")
+	}
+}
+
+func TestAdminsContactCardAndShared(t *testing.T) {
+	e := newAdmEnv(t, "")
+	b := e.b
+	ctx := context.Background()
+
+	// кнопка контактов: новое сообщение с reply-клавиатурой request_users и «❌ Отмена»
+	b.dispatch(ctx, cbFrom(tOwner, tOwner, "w:adc:"))
+	kb := ""
+	for _, s := range e.m.callsOf("sendMessage") {
+		if strings.Contains(s.Form["reply_markup"], "request_users") {
+			kb = s.Form["reply_markup"]
+		}
+	}
+	for _, w := range []string{`"request_id":71`, `"user_is_bot":false`, `"max_quantity":1`, `"request_name":true`, `"request_username":true`, `"resize_keyboard":true`, "❌ Отмена"} {
+		if !strings.Contains(kb, w) {
+			t.Fatalf("клавиатура без %s: %s", w, kb)
+		}
+	}
+
+	// карточка контакта со скрепки
+	c := msgFrom(tOwner, tOwner, "")
+	c.Message.Contact = &struct {
+		PhoneNumber string `json:"phone_number"`
+		FirstName   string `json:"first_name"`
+		LastName    string `json:"last_name"`
+		UserID      int64  `json:"user_id"`
+	}{FirstName: "Card", UserID: tAdm}
+	b.dispatch(ctx, c)
+	r, _ := e.m.last("editMessageText")
+	if !strings.Contains(r.Form["text"], "Вы уверены") || !strings.Contains(r.Form["text"], "Card") {
+		t.Fatalf("контакт: %s", r.Form["text"])
+	}
+	if len(e.saved(t)) != 0 {
+		t.Fatal("сохранено до подтверждения")
+	}
+	// выбрать другого — ничего не сохранено
+	b.dispatch(ctx, cbFrom(tOwner, tOwner, "w:adm:"))
+	if len(e.saved(t)) != 0 {
+		t.Fatal("сохранено после «выбрать другого»")
+	}
+
+	// контакт без аккаунта Telegram
+	b.dispatch(ctx, cbFrom(tOwner, tOwner, "w:adc:"))
+	c.Message.Contact.UserID = 0
+	b.dispatch(ctx, c)
+	r, _ = e.m.last("editMessageText")
+	if !strings.Contains(r.Form["text"], "нет привязанного аккаунта") {
+		t.Fatalf("контакт без user_id: %s", r.Form["text"])
+	}
+
+	// непонятное сообщение в режиме добавления — бот отвечает
+	b.dispatch(ctx, msgFrom(tOwner, tOwner, "???"))
+	r, _ = e.m.last("editMessageText")
+	if !strings.Contains(r.Form["text"], "Не понял") {
+		t.Fatalf("непонятное сообщение: %s", r.Form["text"])
+	}
+
+	// старый формат user_shared
+	u := msgFrom(tOwner, tOwner, "")
+	u.Message.UserShared = &struct {
+		RequestID int   `json:"request_id"`
+		UserID    int64 `json:"user_id"`
+	}{RequestID: admReqID, UserID: tAdm2}
+	b.dispatch(ctx, u)
+	r, _ = e.m.last("editMessageText")
+	if !strings.Contains(r.Form["text"], "Вы уверены") {
+		t.Fatalf("user_shared: %s", r.Form["text"])
+	}
+	b.dispatch(ctx, cbFrom(tOwner, tOwner, "w:ady:"))
+	b.dispatch(ctx, cbFrom(tOwner, tOwner, "w:adt:0"))
+	if !b.AdmActive(tAdm2) || len(e.saved(t)) != 1 {
+		t.Fatal("после подтверждения и срока администратор должен быть сохранён")
+	}
+
+	// users_shared
+	b.dispatch(ctx, cbFrom(tOwner, tOwner, "w:adc:"))
+	us := msgFrom(tOwner, tOwner, "")
+	us.Message.UsersShared = &struct {
+		RequestID int      `json:"request_id"`
+		Users     []tgUser `json:"users"`
+	}{RequestID: admReqID, Users: []tgUser{{ID: tAdm, FirstName: "Shared"}}}
+	b.dispatch(ctx, us)
+	r, _ = e.m.last("editMessageText")
+	if !strings.Contains(r.Form["text"], "Вы уверены") || !strings.Contains(r.Form["text"], "Shared") {
+		t.Fatalf("users_shared: %s", r.Form["text"])
+	}
+	if b.allowed(tAdm) {
+		t.Fatal("сохранено до подтверждения")
 	}
 }

@@ -9,8 +9,14 @@ OUT=${OUT:-artifacts}
 TAGS=${TAGS:-}
 # Короткий список изменений для уведомления об обновлении (dev-сборки и запасной вариант):
 # последние 5 тем коммитов через «|», в base64 (без пробелов и кавычек). NOTES=... переопределяет.
+# Пользователю показывается список изменений по-русски, простыми словами: CHANGES-ru.txt (строка = пункт).
+# Темы коммитов пишутся по-английски, поэтому по умолчанию не используются.
 if [ -z "${NOTES+x}" ]; then
-  NOTES=$(git log -5 --pretty=%s 2>/dev/null | tr '|' '/' | paste -sd '|' -)
+  if [ -f CHANGES-ru.txt ]; then
+    NOTES=$(grep -v '^[[:space:]]*$' CHANGES-ru.txt | head -5 | tr '|' '/' | paste -sd '|' -)
+  else
+    NOTES=""
+  fi
 fi
 NOTES_B64=$(printf '%s' "$NOTES" | base64 | tr -d '\n')
 

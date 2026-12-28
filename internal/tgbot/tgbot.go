@@ -113,7 +113,17 @@ type message struct {
 		SenderUser *tgUser `json:"sender_user"`
 	} `json:"forward_origin"`
 	ForwardFrom *tgUser `json:"forward_from"` // старый формат (до Bot API 7.0)
-	Chat        struct {
+	UserShared  *struct {
+		RequestID int   `json:"request_id"`
+		UserID    int64 `json:"user_id"`
+	} `json:"user_shared"` // формат Bot API 6.5–6.x
+	Contact *struct {
+		PhoneNumber string `json:"phone_number"`
+		FirstName   string `json:"first_name"`
+		LastName    string `json:"last_name"`
+		UserID      int64  `json:"user_id"`
+	} `json:"contact"`
+	Chat struct {
 		ID int64 `json:"id"`
 	} `json:"chat"`
 	Text string `json:"text"`
