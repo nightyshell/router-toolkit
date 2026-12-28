@@ -29,6 +29,8 @@ var (
 // updateLock — содержимое файла блокировки.
 type updateLock struct {
 	At       time.Time
+	Up       int64 // /proc/uptime в момент записи
+	hasUp    bool  // в файле есть up= (нет — файл старой версии)
 	From, To string
 	Chat     int64
 	Msg      int64
@@ -42,6 +44,14 @@ func writeUpdateLock(l updateLock) error {
 		return err
 	}
 	s := fmt.Sprintf("ts=%d\nfrom=%s\nto=%s\nchat=%d\nmsg=%d\n", l.At.Unix(), l.From, l.To, l.Chat, l.Msg)
+	if !l.hasUp {
+		if u := uptimeSec(); u >= 0 {
+			l.Up, l.hasUp = u, true
+		}
+	}
+	if l.hasUp {
+		s += fmt.Sprintf("up=%d\n", l.Up) // монотонное время записи: возраст не зависит от перевода часов
+	}
 	tmp := updateLockPath + ".tmp"
 	if err := os.WriteFile(tmp, []byte(s), 0o644); err != nil {
 		return err
@@ -65,6 +75,10 @@ func readUpdateLock() (l updateLock, ok, stale bool) {
 	for sc.Scan() {
 		k, v, _ := strings.Cut(strings.TrimSpace(sc.Text()), "=")
 		switch k {
+		case "up":
+			if n, err := strconv.ParseInt(v, 10, 64); err == nil && n >= 0 {
+				l.Up, l.hasUp = n, true
+			}
 		case "ts":
 			n, _ := strconv.ParseInt(v, 10, 64)
 			l.At = time.Unix(n, 0)
@@ -80,7 +94,20 @@ func readUpdateLock() (l updateLock, ok, stale bool) {
 	}
 	f.Close()
 	age := updNow().Sub(l.At)
-	if l.At.IsZero() || age > updateLockMax || age < -updateLockMax {
+	if l.hasUp {
+		if now := uptimeSec(); now >= 0 {
+			// Монотонный возраст: скачок часов после загрузки (NTP) не делает свежую блокировку «брошенной».
+			age = time.Duration(now-l.Up) * time.Second
+			if age < 0 {
+				age = 0
+			}
+		}
+	}
+	if age < 0 {
+		// Часы переведены назад: возраст неизвестен, блокировку не удаляем.
+		age = 0
+	}
+	if l.At.IsZero() || age > updateLockMax {
 		clearUpdateLock()
 		return l, false, true
 	}

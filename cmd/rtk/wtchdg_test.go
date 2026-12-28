@@ -137,9 +137,8 @@ func TestWtchdgRestartsDead(t *testing.T) {
 func TestWtchdgKillsStale(t *testing.T) {
 	e := newWd(t)
 	pid := e.startDaemon(t)
-	old := time.Now().Add(-time.Hour)
-	os.Chtimes(filepath.Join(e.run, "rtk-alive"), old, old)
-	os.Chtimes(filepath.Join(e.run, "rtk-daemon.pid"), old, old)
+	// пульс записан «при загрузке» (uptime 0) и больше не обновлялся
+	os.WriteFile(filepath.Join(e.run, "rtk-alive"), []byte("0\n"), 0o644)
 	e.startWd(t)
 	if !waitFor(12*time.Second, func() bool { return !alive(pid) && e.nStarts() >= 2 }) {
 		t.Fatal("зависший демон не перезапущен", alive(pid), e.nStarts())
@@ -195,5 +194,77 @@ func TestWtchdgIntentionalStop(t *testing.T) {
 	time.Sleep(1500 * time.Millisecond)
 	if e.nStarts() != 0 {
 		t.Fatal("после остановки — запуск")
+	}
+}
+
+// uptimeNow — целые секунды /proc/uptime.
+func uptimeNow(t *testing.T) int64 {
+	t.Helper()
+	u := uptimeSec()
+	if u < 0 {
+		t.Skip("нет /proc/uptime")
+	}
+	return u
+}
+
+func fakeDate(t *testing.T, e *wdEnv, body string) string {
+	t.Helper()
+	fakebin := filepath.Join(filepath.Dir(e.run), "fakebin")
+	os.MkdirAll(fakebin, 0o755)
+	realDate, err := exec.LookPath("date")
+	if err != nil {
+		t.Skip("нет date")
+	}
+	os.WriteFile(filepath.Join(fakebin, "date"), []byte("#!/bin/sh\n"+strings.ReplaceAll(body, "@DATE@", realDate)), 0o755)
+	return fakebin
+}
+
+func (e *wdEnv) startWdPath(t *testing.T, fakebin string) {
+	script := filepath.Join(e.run, wdName)
+	os.WriteFile(script, []byte(wdScript("/bin/sh")), 0o755)
+	e.wd = exec.Command(script)
+	e.wd.Env = append(os.Environ(), "PATH="+fakebin+":"+os.Getenv("PATH"))
+	if err := e.wd.Start(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Скачок системных часов вперёд (NTP после загрузки) и старые mtime не должны выглядеть как зависший демон.
+func TestWtchdgClockJumpNoKill(t *testing.T) {
+	e := newWd(t)
+	u := uptimeNow(t)
+	pid := e.startDaemon(t)
+	aliveF := filepath.Join(e.run, "rtk-alive")
+	os.WriteFile(aliveF, []byte(strconv.FormatInt(u, 10)+"\n"), 0o644)
+	// mtime «до перевода часов»: на 30 минут раньше текущего времени
+	old := time.Now().Add(-30 * time.Minute)
+	os.Chtimes(aliveF, old, old)
+	os.Chtimes(filepath.Join(e.run, "rtk-daemon.pid"), old, old)
+	fb := fakeDate(t, e, "if [ \"$1\" = \"+%s\" ]; then echo $(( $(@DATE@ +%s) + 1770 )); exit 0; fi\nexec @DATE@ \"$@\"\n")
+	e.startWdPath(t, fb)
+	stop := time.Now().Add(6 * time.Second)
+	for time.Now().Before(stop) {
+		os.WriteFile(aliveF, []byte(strconv.FormatInt(uptimeSec(), 10)+"\n"), 0o644)
+		os.Chtimes(aliveF, old, old) // mtime остаётся «старым»
+		time.Sleep(300 * time.Millisecond)
+	}
+	logb, _ := os.ReadFile(e.log)
+	if !alive(pid) || e.nStarts() != 1 || strings.Contains(string(logb), "без пульса") {
+		t.Fatalf("скачок часов принят за зависание: alive=%v starts=%d log=%s", alive(pid), e.nStarts(), logb)
+	}
+}
+
+// Даже если пульс устарел, скачок часов между проверками сторожа запрещает убийство в этот раз.
+func TestWtchdgClockJumpSkipsStaleCheck(t *testing.T) {
+	e := newWd(t)
+	uptimeNow(t)
+	pid := e.startDaemon(t)
+	os.WriteFile(filepath.Join(e.run, "rtk-alive"), []byte("0\n"), 0o644) // пульс «устарел»
+	cnt := filepath.Join(filepath.Dir(e.run), "cnt")
+	fb := fakeDate(t, e, "if [ \"$1\" = \"+%s\" ]; then n=$(cat "+shq(cnt)+" 2>/dev/null || echo 0); n=$((n+1)); echo $n > "+shq(cnt)+"; echo $(( $(@DATE@ +%s) + n * 1770 )); exit 0; fi\nexec @DATE@ \"$@\"\n")
+	e.startWdPath(t, fb)
+	time.Sleep(7 * time.Second)
+	if !alive(pid) {
+		t.Fatal("при скачущих часах сторож убил демон")
 	}
 }

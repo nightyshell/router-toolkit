@@ -11,10 +11,16 @@ import (
 	"time"
 )
 
-var progress atomic.Int64 // unix-секунды последнего «признака жизни» цикла опроса Telegram
+var progress atomic.Int64 // монотонные наносекунды последнего «признака жизни» цикла опроса Telegram (+1)
+
+// MonoNano — монотонное время (нс с запуска процесса). В отличие от time.Now().Unix() не прыгает,
+// когда NTP переводит системные часы (после загрузки часы роутера часто отстают на десятки минут).
+var monoStart = time.Now()
+
+func MonoNano() int64 { return int64(time.Since(monoStart)) }
 
 // Progress отмечает, что основной цикл бота жив (вызывается на каждой итерации опроса).
-func Progress() { progress.Store(time.Now().Unix()) }
+func Progress() { progress.Store(MonoNano() + 1) }
 
 // SinceProgress — сколько прошло с последней отметки; 0, если отметок ещё не было.
 func SinceProgress() time.Duration {
@@ -22,7 +28,11 @@ func SinceProgress() time.Duration {
 	if p == 0 {
 		return 0
 	}
-	return time.Since(time.Unix(p, 0))
+	d := time.Duration(MonoNano() + 1 - p)
+	if d < 0 {
+		return 0
+	}
+	return d
 }
 
 func Report(what string, p any) {

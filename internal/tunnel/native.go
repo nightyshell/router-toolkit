@@ -102,7 +102,8 @@ type health struct {
 	last atomic.Int64
 }
 
-func (h *health) ok() { h.last.Store(time.Now().UnixNano()) }
+// Монотонное время: перевод системных часов (NTP после загрузки) не должен делать живое соединение «несвежим».
+func (h *health) ok() { h.last.Store(safe.MonoNano() + 1) }
 func (h *health) fresh(max time.Duration) bool {
-	return time.Since(time.Unix(0, h.last.Load())) < max
+	return time.Duration(safe.MonoNano()+1-h.last.Load()) < max
 }

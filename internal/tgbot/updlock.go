@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nightyshell/router-toolkit/internal/rlog"
+	"github.com/nightyshell/router-toolkit/internal/safe"
 )
 
 const updatingText = "⏳ Идёт обновление rtk, подожди полминуты"
@@ -19,7 +20,7 @@ var updPauseMax = 5 * time.Minute // переопределяется в тес�
 
 type updPause struct {
 	on        atomic.Bool
-	startedAt atomic.Int64 // unix-наносекунды включения паузы
+	startedAt atomic.Int64 // монотонные наносекунды включения паузы (+1)
 	lastNote  atomic.Int64 // unix-время последнего сообщения «идёт обновление» в ответ на текст
 }
 
@@ -27,7 +28,7 @@ func (b *Bot) updating() bool {
 	if !b.upd.on.Load() {
 		return false
 	}
-	if st := b.upd.startedAt.Load(); st > 0 && time.Since(time.Unix(0, st)) >= updPauseMax {
+	if st := b.upd.startedAt.Load(); st > 0 && time.Duration(safe.MonoNano()+1-st) >= updPauseMax {
 		// Предохранитель: перезапуск не произошёл за 5 минут — снимаем паузу автоматически.
 		b.endUpdate()
 		rlog.PersistEvent("обновление: пауза бота истекла (%v) — снята автоматически", updPauseMax)
@@ -41,7 +42,7 @@ func (b *Bot) beginUpdate(chat, msg int64, tag string) bool {
 	if !b.upd.on.CompareAndSwap(false, true) {
 		return false
 	}
-	b.upd.startedAt.Store(time.Now().UnixNano())
+	b.upd.startedAt.Store(safe.MonoNano() + 1)
 	if b.Hooks.BeginUpdate != nil && !b.Hooks.BeginUpdate(chat, msg, tag) {
 		b.upd.startedAt.Store(0)
 		b.upd.on.Store(false)

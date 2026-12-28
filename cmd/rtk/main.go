@@ -103,7 +103,23 @@ func main() {
 	}
 }
 
-func runDaemon(ctx context.Context, env *core.Env) {
+func runDaemon(pctx context.Context, env *core.Env) {
+	// SIGUSR1 шлёт сторож rtk-wtchdg зависшему демону: завершаемся так же, как по SIGTERM,
+	// но не отмечаем rtk-stopped — сторож запустит демон снова.
+	ctx, cancel := context.WithCancel(pctx)
+	defer cancel()
+	usrc := make(chan os.Signal, 1)
+	signal.Notify(usrc, syscall.SIGUSR1)
+	defer signal.Stop(usrc)
+	safe.Go("сторож: SIGUSR1", func() {
+		select {
+		case <-usrc:
+			WatchdogRestart()
+			log.Print("сторож: получен SIGUSR1 — перезапуск, без отметки остановки")
+			cancel()
+		case <-ctx.Done():
+		}
+	})
 	logPath := rlog.PickLogPath("/tmp/mnt/DATA", "/tmp/mnt/BACKUP", "/tmp/mnt/RTK", "/tmp/mnt/RTKDATA", "/tmp/mnt/RTKBACK")
 	if err := rlog.SetupWithLimit(logPath, ramTier.LogMaxBytes); err != nil {
 		log.Printf("журнал %s недоступен: %v", logPath, err)
@@ -145,6 +161,9 @@ func runDaemon(ctx context.Context, env *core.Env) {
 	case <-ctx.Done():
 	case err := <-errc:
 		log.Print(err)
+	}
+	if ctx.Err() != nil {
+		markStoppedUnlessWatchdogRestart() // SIGTERM/SIGINT — остановка; SIGUSR1 от сторожа — нет
 	}
 	log.Print("остановка")
 	// Дать модулям прибраться (туннели — дочерние процессы, без этого они остаются сиротами), но не зависнуть.

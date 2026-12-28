@@ -43,7 +43,8 @@ func TestUpdateLockRoundTrip(t *testing.T) {
 
 func TestUpdateLockStale(t *testing.T) {
 	lockTmp(t)
-	if err := writeUpdateLock(updateLock{At: time.Now().Add(-6 * time.Minute), From: "a", To: "b"}); err != nil {
+	// брошенная блокировка: и часы, и монотонное время записи — 6 минут назад
+	if err := writeUpdateLock(updateLock{At: time.Now().Add(-6 * time.Minute), Up: uptimeSec() - 360, hasUp: true, From: "a", To: "b"}); err != nil {
 		t.Fatal(err)
 	}
 	if _, ok, stale := readUpdateLock(); ok || !stale {
@@ -91,4 +92,18 @@ func TestBackgroundPausedDuringUpdate(t *testing.T) {
 	}
 	// сверка отладки во время паузы ничего не делает (не падает и не меняет состояние)
 	debugReconcile()
+}
+
+// Скачок часов вперёд (NTP после загрузки) не делает свежую блокировку брошенной.
+func TestUpdateLockClockJump(t *testing.T) {
+	lockTmp(t)
+	if err := writeUpdateLock(updateLock{From: "a", To: "b"}); err != nil {
+		t.Fatal(err)
+	}
+	old := updNow
+	updNow = func() time.Time { return old().Add(30 * time.Minute) }
+	defer func() { updNow = old }()
+	if _, ok, stale := readUpdateLock(); !ok || stale {
+		t.Fatalf("свежая блокировка удалена после скачка часов: ok=%v stale=%v", ok, stale)
+	}
 }
