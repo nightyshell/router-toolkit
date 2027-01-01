@@ -56,6 +56,9 @@ func WatchOpkg(ctx context.Context, root string, out io.Writer) {
 			}
 			for off := 0; off+syscall.SizeofInotifyEvent <= n; {
 				raw := (*syscall.InotifyEvent)(unsafe.Pointer(&buf[off]))
+				if int(raw.Len) > n-off-syscall.SizeofInotifyEvent {
+					break // неполное или повреждённое событие — не выходим за границы буфера
+				}
 				name := ""
 				if raw.Len > 0 {
 					b := buf[off+syscall.SizeofInotifyEvent : off+syscall.SizeofInotifyEvent+int(raw.Len)]
