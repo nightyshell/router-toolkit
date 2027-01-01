@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"path/filepath"
 	"sort"
@@ -58,12 +59,43 @@ func claimedByOther(root, id, pkg string) bool {
 }
 
 // eligible — пакет можно отнести к приложению: не базовый, не пакет каталога, не чужой.
-func eligible(root string, a App, pkg string, st pkgStatus) bool {
-	if protectedPkgs[pkg] || catalogOwner(pkg) || claimedByOther(root, a.ID, pkg) {
-		return false
+// catalogInstalledSeparately — пакет другого приложения каталога, поставленный через каталог rtk
+// (есть его собственный манифест): им управляет его собственная установка.
+func catalogInstalledSeparately(root string, a App, pkg string) bool {
+	for _, c := range Catalog {
+		if c.ID != a.ID && appOwnPkgs(c)[pkg] {
+			if _, ok := LoadManifest(root, c.ID); ok {
+				return true
+			}
+		}
 	}
-	_, installed := st[pkg]
-	return installed
+	return false
+}
+
+// eligibleWhy — почему пакет нельзя отнести к приложению ("" — можно).
+// Пакет другого приложения каталога (например, firc, поставленный AWG Manager как зависимость)
+// можно отнести к приложению, если тот не ставился через каталог rtk.
+func eligibleWhy(root string, a App, pkg string, st pkgStatus) string {
+	if protectedPkgs[pkg] {
+		return "базовый пакет"
+	}
+	if appOwnPkgs(a)[pkg] {
+		return "пакет самого приложения"
+	}
+	if catalogInstalledSeparately(root, a, pkg) {
+		return "приложение каталога, поставленное отдельно через rtk"
+	}
+	if claimedByOther(root, a.ID, pkg) {
+		return "уже записан за другим приложением"
+	}
+	if _, installed := st[pkg]; !installed {
+		return "не установлен"
+	}
+	return ""
+}
+
+func eligible(root string, a App, pkg string, st pkgStatus) bool {
+	return eligibleWhy(root, a, pkg, st) == ""
 }
 
 // safeForApp — пакет не нужен никому, кроме приложения и пакетов allowed.
@@ -176,6 +208,12 @@ func linkTargetOurs(root, usbDir, rel string) bool {
 	return strings.HasPrefix(t, usbDir+"/")
 }
 
+// keepInternal — небольшие файлы в /opt/etc (настройки, init-скрипты, хуки /opt/etc/ndm/*.d):
+// они должны быть на месте, даже если USB недоступен, поэтому на USB не переносятся.
+func keepInternal(rel string) bool {
+	return strings.HasPrefix(rel, "opt/etc/")
+}
+
 // MoveLaterPkgs записывает пакеты за приложением и переносит их файлы на USB.
 // Возвращает число перенесённых файлов.
 func MoveLaterPkgs(root string, a App, pkgs []string, out io.Writer) (int, error) {
@@ -193,6 +231,9 @@ func MoveLaterPkgs(root string, a App, pkgs []string, out io.Writer) (int, error
 			continue
 		}
 		for _, f := range files {
+			if keepInternal(f) {
+				continue // настройки, init-скрипты и хуки ndm остаются во встроенной памяти
+			}
 			ok, err := moveFile(root, usbDir, f)
 			if err != nil {
 				_ = saveManifest(root, m)
@@ -256,17 +297,26 @@ func HandlePkgChanges(root string, changed, removed []string, apps map[string]bo
 				_, _ = MoveLaterPkgs(root, a, []string{pkg}, out)
 			}
 		}
-		if owned || len(apps) != 1 {
+		if owned {
+			continue // уже записан: перенесён повторно выше, если файлы вернулись
+		}
+		if len(apps) != 1 {
+			if len(apps) == 0 {
+				log.Printf("opkg: %s не перенесён: не видно, что его поставило приложение каталога (поставлен вручную или rtk)", pkg)
+			} else {
+				log.Printf("opkg: %s не перенесён: opkg запускали несколько приложений (%d)", pkg, len(apps))
+			}
 			continue
 		}
 		var a App
 		for id := range apps {
 			a, _ = Find(id)
 		}
-		if a.ID == "" || !eligible(root, a, pkg, st) {
+		if a.ID == "" {
 			continue
 		}
-		if appUSBDir(root, a) == "" && !Installed(root, a) {
+		if why := eligibleWhy(root, a, pkg, st); why != "" {
+			log.Printf("opkg: %s не перенесён к %s: %s", pkg, a.Name, why)
 			continue
 		}
 		set := withDeps(root, a, []string{pkg}, st, time.Time{}, changedSet)
@@ -293,10 +343,24 @@ func HandlePkgChanges(root string, changed, removed []string, apps map[string]bo
 		}
 		if !safeForApp(root, a, pkg, allowed, st) {
 			// сам пакет нужен другим — не трогаем всю группу
+			log.Printf("opkg: %s не перенесён к %s: нужен другим установленным пакетам или его библиотеки держат чужие процессы", pkg, a.Name)
 			continue
 		}
 		if mm, ok := LoadManifest(root, a.ID); !ok || mm.USBDir == "" {
+			log.Printf("opkg: %s не перенесён к %s: приложение не на USB", pkg, a.Name)
 			continue // приложение не на USB — переносить некуда
+		}
+		for _, d := range st[pkg] {
+			if !inSet(keep, d) && changedSet[d] {
+				if why := eligibleWhy(root, a, d, st); why != "" {
+					log.Printf("opkg: %s (зависимость %s) не перенесён к %s: %s", d, pkg, a.Name, why)
+				} else if !safeForApp(root, a, d, allowed, st) {
+					log.Printf("opkg: %s (зависимость %s) не перенесён к %s: нужен другим пакетам", d, pkg, a.Name)
+				}
+			}
+		}
+		if appUSBDir(root, a) == "" {
+			log.Printf("opkg: %s: USB приложения %s сейчас недоступен — перенос отложен", pkg, a.Name)
 		}
 		// если USB сейчас недоступен, MoveLaterPkgs запишет пакеты как отложенные
 		_, _ = MoveLaterPkgs(root, a, keep, out)
@@ -320,6 +384,9 @@ func ReconcileLater(root string, out io.Writer) {
 		todo = append(todo, m.LaterPending...)
 		for _, pkg := range m.LaterPkgs {
 			for _, f := range pkgFiles(root, pkg) {
+				if keepInternal(f) {
+					continue // такие файлы намеренно остаются во встроенной памяти
+				}
 				if st, err := os.Lstat(filepath.Join(root, f)); err == nil && st.Mode().IsRegular() {
 					todo = append(todo, pkg)
 					break
@@ -330,6 +397,33 @@ func ReconcileLater(root string, out io.Writer) {
 			_, _ = MoveLaterPkgs(root, a, merge(nil, todo), out)
 		}
 	}
+}
+
+// markedByApp — в каталоге одного из файлов пакета лежит файл с приставкой приложения
+// (awgm-… или .awgm-… для AWG Manager, z2k-… для z2k): приложение само управляет этим пакетом.
+func markedByApp(root string, a App, pkg string) bool {
+	prefs := loosePrefixes(a)
+	if len(prefs) == 0 {
+		return false
+	}
+	dirs := map[string]bool{}
+	for _, f := range pkgFiles(root, pkg) {
+		if !strings.HasPrefix(f, "opt/lib/opkg/") {
+			dirs[filepath.Dir(f)] = true
+		}
+	}
+	for d := range dirs {
+		ents, _ := os.ReadDir(filepath.Join(root, d))
+		for _, e := range ents {
+			name := strings.TrimPrefix(e.Name(), ".")
+			for _, p := range prefs {
+				if strings.HasPrefix(name, p) && len(name) > len(p) {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 // LaterCandidate — пакет, который приложение доустановило раньше и который можно перенести.
@@ -392,6 +486,21 @@ func ExistingLaterCandidates(root string, a App) []LaterCandidate {
 		}
 		if chainApp(p.pid) == a.ID || parentApp(p) == a.ID {
 			launched[pkg] = true
+		}
+	}
+	// другое приложение каталога, поставленное этим приложением не через rtk (например, firc
+	// для «AWGM Route»): своей службы может не быть или её запускает init, поэтому процесса не ждём.
+	// Признак того, что пакет поставило именно это приложение, — файл с его приставкой
+	// (awgm-…, .awgm-…) в каталоге файлов пакета, например /opt/etc/firc/awgm-ext.json.
+	// Без такого признака чужое приложение каталога, поставленное вручную, не предлагается.
+	for _, c := range Catalog {
+		if c.ID == a.ID {
+			continue
+		}
+		for pkg := range appOwnPkgs(c) {
+			if _, ok := st[pkg]; ok && markedByApp(root, a, pkg) {
+				launched[pkg] = true
+			}
 		}
 	}
 

@@ -1,5 +1,6 @@
 #!/bin/sh
 # Установка и обновление rtk одной командой (консоль Entware):
+#   opkg update && opkg install curl ca-bundle   # на свежем Entware curl ещё нет
 #   curl -fsSL https://raw.githubusercontent.com/nightyshell/router-toolkit/main/scripts/install.sh | sh
 # Повторный запуск = обновление до новейшего релиза (конфиг сохраняется, демон перезапускается).
 #

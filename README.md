@@ -18,10 +18,12 @@
 Что проверено, а что нет — `docs/ARCHITECTURE.md` (раздел «Статус проверки»).
 
 ## Установка
-Нужен Entware на роутере (консоль: SSH на порт Entware или терминал на USB-накопителе). Одна команда:
+Нужен Entware на роутере (консоль: SSH на порт Entware или терминал на USB-накопителе). На свежем Entware нет программы `curl`, поэтому сначала поставьте её, а потом запустите установку:
 ```sh
+opkg update && opkg install curl ca-bundle
 curl -fsSL https://raw.githubusercontent.com/nightyshell/router-toolkit/main/scripts/install.sh | sh
 ```
+Если `curl` уже стоит, первая строка ничего не сломает — её можно выполнять всегда.
 Скрипт сам определяет архитектуру (aarch64 / mipsel), берёт **новейший релиз выбранного канала** (по умолчанию `main` — стабильные версии; `RTK_CHANNEL=dev` — тестовые сборки; пока стабильных релизов нет, `main` получает новейший предрелиз), проверяет SHA256 по `SHA256SUMS`,
 ставит бинарник, init-скрипт и хук netfilter, сохраняет существующий `rtk.conf` и перезапускает демон. Повторный запуск = обновление.
 Если на роутере нет `curl` или он не принимает сертификаты, скрипт ставит/обновляет `curl` и `ca-bundle` через opkg.
@@ -38,7 +40,7 @@ curl -fsSL https://raw.githubusercontent.com/nightyshell/router-toolkit/main/scr
 
 Переменные: `RTK_VERSION=v0.1.25` (конкретная версия), `RTK_DRY_RUN=1` (только скачать и проверить суммы),
 `RTK_FORCE=1` (переустановить ту же версию), `RTK_REPO=владелец/репозиторий`, `RTK_ARCH=aarch64-3.10` (архитектура вручную).
-Пример: `curl -fsSL …/install.sh | RTK_VERSION=v0.1.25 sh`.
+Пример (конкретная версия): `curl -fsSL …/install.sh | RTK_VERSION=v0.1.25 sh`; если `curl` ещё нет — сначала `opkg update && opkg install curl ca-bundle`.
 
 Вручную: скачайте `rtk_<версия>_<архитектура>.ipk` со [страницы релизов](https://github.com/nightyshell/router-toolkit/releases) и `opkg install` его.
 

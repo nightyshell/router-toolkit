@@ -1,6 +1,7 @@
 package appcat
 
 import (
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -346,5 +347,130 @@ func TestExistingCandidatesAWGMTtyd(t *testing.T) {
 	want := []string{"libjson-c", "libubox", "libuv", "libwebsockets-full", "ttyd"}
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("AWGM: кандидаты %v, ожидались %v", got, want)
+	}
+}
+
+func isRegular(p string) bool {
+	st, err := os.Lstat(p)
+	return err == nil && st.Mode().IsRegular()
+}
+
+func captureLog(t *testing.T) *strings.Builder {
+	var b strings.Builder
+	old := log.Writer()
+	log.SetOutput(&b)
+	t.Cleanup(func() { log.SetOutput(old) })
+	return &b
+}
+
+func fircRoot(t *testing.T) string {
+	return setupRoot(t, []fakePkg{
+		{"awg-manager", "", []string{"opt/bin/awg-manager"}},
+		{"firc", "libc, socat, cJSON, libyaml", []string{"opt/bin/tunvless", "opt/bin/fircd",
+			"opt/usr/share/firc/skins/default/index.html", "opt/etc/firc/firc.conf", "opt/etc/init.d/S99firc",
+			"opt/etc/ndm/netfilter.d/100-firc", "opt/etc/ndm/iflayerchanged.d/100-firc"}},
+		{"socat", "libc", []string{"opt/bin/socat"}},
+		{"cJSON", "libc", []string{"opt/lib/libcjson.so.1"}},
+		{"libyaml", "libc", []string{"opt/lib/libyaml-0.so.2"}},
+		{"libc", "", nil},
+	})
+}
+
+// AWG Manager ставит «AWGM Route» (пакет firc — сам приложение каталога, но не через rtk)
+// вместе с socat, cJSON и libyaml: всё записывается за AWG Manager, программы, библиотеки и
+// данные уходят на USB, а настройки, init-скрипт и хуки ndm остаются во встроенной памяти.
+func TestAWGMRouteFircMovedToUSB(t *testing.T) {
+	root := fircRoot(t)
+	dir := usbApp(t, root, "awg-manager")
+	fakeProc(t, nil)
+	HandlePkgChanges(root, []string{"socat", "cJSON", "libyaml", "firc"}, nil, map[string]bool{"awg-manager": true}, nil)
+	for _, f := range []string{"opt/bin/tunvless", "opt/bin/fircd", "opt/usr/share/firc/skins/default/index.html",
+		"opt/bin/socat", "opt/lib/libcjson.so.1", "opt/lib/libyaml-0.so.2"} {
+		if !isLinkTo(t, filepath.Join(root, f), dir) {
+			t.Errorf("%s не перенесён на USB", f)
+		}
+	}
+	for _, f := range []string{"opt/etc/firc/firc.conf", "opt/etc/init.d/S99firc",
+		"opt/etc/ndm/netfilter.d/100-firc", "opt/etc/ndm/iflayerchanged.d/100-firc"} {
+		if !isRegular(filepath.Join(root, f)) {
+			t.Errorf("%s должен остаться во встроенной памяти", f)
+		}
+	}
+	m, _ := LoadManifest(root, "awg-manager")
+	for _, p := range []string{"firc", "socat", "cJSON", "libyaml"} {
+		if !inSet(m.LaterPkgs, p) {
+			t.Errorf("%s не записан за AWG Manager: %v", p, m.LaterPkgs)
+		}
+	}
+	// повторная сверка не должна снова и снова переписывать манифест из-за файлов в /opt/etc
+	mp := manifestPath(root, "awg-manager")
+	old := time.Now().Add(-time.Hour)
+	_ = os.Chtimes(mp, old, old)
+	ReconcileLater(root, nil)
+	if fi, _ := os.Stat(mp); !fi.ModTime().Equal(old) {
+		t.Fatal("ReconcileLater переписал манифест, хотя переносить нечего")
+	}
+}
+
+// firc поставлен отдельно через каталог rtk (есть его манифест) — AWG Manager его не забирает,
+// а в журнале есть причина.
+func TestFircInstalledViaCatalogNotTaken(t *testing.T) {
+	root := fircRoot(t)
+	usbApp(t, root, "awg-manager")
+	_ = saveManifest(root, Manifest{ID: "firc"})
+	fakeProc(t, nil)
+	lg := captureLog(t)
+	HandlePkgChanges(root, []string{"firc"}, nil, map[string]bool{"awg-manager": true}, nil)
+	if !isRegular(filepath.Join(root, "opt/bin/tunvless")) {
+		t.Fatal("firc, поставленный через каталог rtk, перенесён к AWG Manager")
+	}
+	if !strings.Contains(lg.String(), "firc не перенесён к AWG Manager: приложение каталога, поставленное отдельно через rtk") {
+		t.Fatalf("нет причины в журнале: %q", lg.String())
+	}
+}
+
+// Ручная установка firc не переносится, причина пишется в журнал.
+func TestManualFircNotMovedLogged(t *testing.T) {
+	root := fircRoot(t)
+	usbApp(t, root, "awg-manager")
+	fakeProc(t, nil)
+	lg := captureLog(t)
+	HandlePkgChanges(root, []string{"firc", "socat"}, nil, map[string]bool{}, nil)
+	if !isRegular(filepath.Join(root, "opt/bin/tunvless")) {
+		t.Fatal("ручная установка перенесена")
+	}
+	if !strings.Contains(lg.String(), "firc не перенесён: не видно, что его поставило приложение каталога") {
+		t.Fatalf("нет причины в журнале: %q", lg.String())
+	}
+}
+
+// Кнопка «Перенести доустановленное на USB»: firc, которым управляет AWG Manager (есть
+// /opt/etc/firc/awgm-ext.json), предлагается вместе с его зависимостями, даже если fircd
+// запущен не из AWG Manager. Другое приложение каталога без такого признака не предлагается.
+func TestExistingCandidatesAWGMRouteFirc(t *testing.T) {
+	root := fircRoot(t)
+	usbApp(t, root, "awg-manager")
+	base := time.Now().Add(-2 * time.Hour)
+	setListTime(t, root, "awg-manager", base)
+	for _, p := range []string{"firc", "socat", "cJSON", "libyaml"} {
+		setListTime(t, root, p, base.Add(time.Hour))
+	}
+	fakeProc(t, map[string][3]string{
+		"100": {"1", filepath.Join(root, "usb/rtk-apps/awg-manager/opt/bin/awg-manager"), "awg-manager"},
+		"101": {"1", filepath.Join(root, "opt/bin/fircd"), "fircd"},
+	})
+	if got := candNames(ExistingLaterCandidates(root, mustApp(t, "awg-manager"))); len(got) != 0 {
+		t.Fatalf("firc без признака AWG Manager предложен: %v", got)
+	}
+	_ = os.WriteFile(filepath.Join(root, "opt/etc/firc/awgm-ext.json"), []byte("{}"), 0o644)
+	got := candNames(ExistingLaterCandidates(root, mustApp(t, "awg-manager")))
+	want := []string{"cJSON", "firc", "libyaml", "socat"}
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("кандидаты %v, ожидались %v", got, want)
+	}
+	// firc поставлен через каталог rtk — не предлагается
+	_ = saveManifest(root, Manifest{ID: "firc"})
+	if got := candNames(ExistingLaterCandidates(root, mustApp(t, "awg-manager"))); len(got) != 0 {
+		t.Fatalf("firc из каталога rtk предложен: %v", got)
 	}
 }
